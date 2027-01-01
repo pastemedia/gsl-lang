@@ -283,6 +283,12 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
             }
         }
     }
+    if let Some(bm_raw) = prop_val(n, "blend") {
+        let bm = bm_raw.trim();
+        if !bm.is_empty() && bm != "normal" {
+            extra.push_str(&format!(" style=\"mix-blend-mode:{}\"", xml_escape(bm)));
+        }
+    }
     if let Some(rot_raw) = prop_val(n, "rotate") {
         let rt = rot_raw.trim();
         let deg_opt = if let Some(v) = rt.strip_suffix("rad") {
@@ -462,20 +468,32 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
     }
 }
 
-pub fn document_to_svg(doc: &DocumentAst) -> String {
+pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> Result<String, String> {
     let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
-    let mut defs: Vec<String> = Vec::new();
-    if let Some(page) = doc.pages.first() {
-        for layer in &page.layers {
-            for n in &layer.nodes {
-                collect_svg_defs(n, &mut defs);
+    let page = match page_selector {
+        None => doc.pages.first(),
+        Some(sel) => {
+            if let Ok(idx) = sel.parse::<usize>() {
+                doc.pages.get(idx)
+            } else {
+                doc.pages.iter().find(|p| p.id == sel)
             }
+        }
+    };
+    let Some(page) = page else {
+        let sel = page_selector.unwrap_or("0");
+        return Err(format!("Page '{}' not found in document '{}'", sel, doc.id));
+    };
+    let mut defs: Vec<String> = Vec::new();
+    for layer in &page.layers {
+        for n in &layer.nodes {
+            collect_svg_defs(n, &mut defs);
         }
     }
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"0 0 {} {}\" data-gsl-engine=\"rust-core\">\n",
-        w_mm, h_mm, w_mm, h_mm
+         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"0 0 {} {}\" data-gsl-engine=\"rust-core\" data-page-id=\"{}\">\n",
+        w_mm, h_mm, w_mm, h_mm, xml_escape(&page.id)
     );
     if !defs.is_empty() {
         out.push_str("  <defs>\n");
@@ -484,22 +502,44 @@ pub fn document_to_svg(doc: &DocumentAst) -> String {
         }
         out.push_str("  </defs>\n");
     }
-    if let Some(page) = doc.pages.first() {
-        for layer in &page.layers {
-            out.push_str(&format!("  <g id=\"layer-{}\">\n", xml_escape(&layer.id)));
-            for n in &layer.nodes {
-                node_to_svg(n, &mut out, "    ");
+    for layer in &page.layers {
+        let mut lattrs = String::new();
+        if let Some(op_p) = layer.props.iter().find(|p| p.key == "opacity") {
+            if let Ok(op) = op_p.value.trim().parse::<f64>() {
+                if op < 1.0 {
+                    lattrs.push_str(&format!(" opacity=\"{:.3}\"", op));
+                }
             }
-            out.push_str("  </g>\n");
         }
+        if let Some(bm_p) = layer.props.iter().find(|p| p.key == "blend") {
+            let bm = bm_p.value.trim();
+            if !bm.is_empty() && bm != "normal" {
+                lattrs.push_str(&format!(" style=\"mix-blend-mode:{}\"", xml_escape(bm)));
+            }
+        }
+        out.push_str(&format!("  <g id=\"layer-{}\"{}>\n", xml_escape(&layer.id), lattrs));
+        for n in &layer.nodes {
+            node_to_svg(n, &mut out, "    ");
+        }
+        out.push_str("  </g>\n");
     }
     out.push_str("</svg>\n");
-    out
+    Ok(out)
+}
+
+pub fn document_to_svg(doc: &DocumentAst) -> String {
+    document_to_svg_page(doc, None).unwrap_or_else(|_| {
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" data-gsl-engine=\"rust-core\"></svg>\n".to_string()
+    })
+}
+
+pub fn compile_to_svg_page(src: &str, page_selector: Option<&str>) -> Result<String, String> {
+    let ast = parse_document(src)?;
+    document_to_svg_page(&ast, page_selector)
 }
 
 pub fn compile_to_svg(src: &str) -> Result<String, String> {
-    let ast = parse_document(src)?;
-    Ok(document_to_svg(&ast))
+    compile_to_svg_page(src, None)
 }
 
 #[cfg(test)]
@@ -570,5 +610,23 @@ mod tests {
         assert!(svg.contains("<g id=\"items\">"));
         assert!(svg.contains(">Item</text>"));
         assert!(svg.contains(">120.00</text>"));
+    }
+
+    #[test]
+    fn renders_blend_modes_and_multipage_svg() {
+        let src = r#"document deck { size: 100mm 60mm; page cover { layer hero { blend: multiply; opacity: 0.85; rect r1 { at: 0mm 0mm; size: 100mm 60mm; fill: #0ea5e9; blend: screen; } } } page back { layer info { text t2 { at: 10mm 20mm; content: "PAGE TWO"; font-size: 12pt; fill: #111827; } } } }"#;
+        let svg_p0 = compile_to_svg_page(src, None).expect("page 0");
+        assert!(svg_p0.contains("data-page-id=\"cover\""));
+        assert!(svg_p0.contains("id=\"layer-hero\" opacity=\"0.850\" style=\"mix-blend-mode:multiply\""));
+        assert!(svg_p0.contains("style=\"mix-blend-mode:screen\""));
+
+        let svg_by_id = compile_to_svg_page(src, Some("back")).expect("page back");
+        assert!(svg_by_id.contains("data-page-id=\"back\""));
+        assert!(svg_by_id.contains("PAGE TWO"));
+
+        let svg_by_idx = compile_to_svg_page(src, Some("1")).expect("page index 1");
+        assert!(svg_by_idx.contains("PAGE TWO"));
+
+        assert!(compile_to_svg_page(src, Some("missing")).is_err());
     }
 }

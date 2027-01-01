@@ -8,9 +8,9 @@ fn print_usage() {
          Usage:\n\
            gsl-cli lex <file.gsl>              Tokenize GSL source\n\
            gsl-cli gir <file.gsl>              Compile GSL source to unified GIR v0.2 JSON\n\
-           gsl-cli svg <file.gsl>              Render GSL source to standalone SVG natively\n\
-           gsl-cli geom <w_mm> <h_mm> <ppi>    Compute exact pixel dimensions\n\
-           gsl-cli --help                      Show this help message"
+           gsl-cli svg <file.gsl> [--page <id|index>]  Render GSL source to standalone SVG natively\n\
+           gsl-cli geom <w_mm> <h_mm> <ppi>            Compute exact pixel dimensions\n\
+           gsl-cli --help                              Show this help message"
     );
 }
 
@@ -55,7 +55,17 @@ fn main() {
                 eprintln!("I/O error: {}", e);
                 process::exit(3);
             });
-            match gsl_gir::compile_to_svg(&src) {
+            let mut page_sel: Option<&str> = None;
+            let mut i = 3;
+            while i < args.len() {
+                if args[i] == "--page" && i + 1 < args.len() {
+                    page_sel = Some(args[i + 1].as_str());
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            match gsl_gir::compile_to_svg_page(&src, page_sel) {
                 Ok(svg) => print!("{}", svg),
                 Err(e) => {
                     eprintln!("SVG render error: {}", e);
