@@ -276,3 +276,42 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
             pdf_p = export_pdf(gir, Path(td) / "rot.pdf")
             self.assertTrue(png_p.exists())
             self.assertTrue(pdf_p.exists())
+
+    def test_polygon_and_star_primitives_all_backends(self) -> None:
+        gsl_src = """
+        document shapes_doc {
+          size: 120mm 80mm;
+          page front {
+            layer art {
+              polygon hex {
+                at: 35mm 40mm;
+                sides: 6;
+                radius: 18mm;
+                fill: #2563eb;
+                stroke: #1e3a8a;
+                stroke-width: 0.6mm;
+              }
+              star badge {
+                at: 85mm 40mm;
+                sides: 5;
+                inner-radius: 9mm;
+                outer-radius: 20mm;
+                fill: #f59e0b;
+                rotate: 12deg;
+              }
+            }
+          }
+        }
+        """
+        comp = SemanticCompiler(base_dir=".")
+        gir = comp.compile(parse_source(gsl_src, filename="shapes.gsl"), raw_source=gsl_src)
+        self.assertEqual(len([d for d in comp.diagnostics if d.severity == "warning"]), 0)
+        svg = export_svg_string(gir)
+        self.assertIn('id="hex"', svg)
+        self.assertIn('id="badge"', svg)
+        self.assertIn("<path ", svg)
+        with tempfile.TemporaryDirectory() as td:
+            png_p, _ = render_raster(gir, Path(td) / "shapes.png", ppi=72.0)
+            pdf_p = export_pdf(gir, Path(td) / "shapes.pdf")
+            self.assertTrue(png_p.exists())
+            self.assertTrue(pdf_p.exists())

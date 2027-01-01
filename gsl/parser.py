@@ -39,6 +39,8 @@ NODE_KINDS = frozenset(
         "qrcode",
         "barcode",
         "table",
+        "polygon",
+        "star",
         "output",
         "use",
     }

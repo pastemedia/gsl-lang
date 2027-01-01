@@ -36,7 +36,9 @@
         "qrcode",
         "barcode",
         "use",
-        "table"
+        "table",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "0mm 0mm",
@@ -55,7 +57,9 @@
       "type": "length",
       "applies_to": [
         "circle",
-        "rect"
+        "rect",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "0mm",
@@ -169,7 +173,9 @@
         "text",
         "qrcode",
         "barcode",
-        "table"
+        "table",
+        "polygon",
+        "star"
       ],
       "inherited": true,
       "default": "#000000",
@@ -183,7 +189,9 @@
         "ellipse",
         "line",
         "path",
-        "table"
+        "table",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "none",
@@ -197,7 +205,9 @@
         "ellipse",
         "line",
         "path",
-        "table"
+        "table",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "0.25mm",
@@ -638,7 +648,9 @@
         "image",
         "qrcode",
         "barcode",
-        "table"
+        "table",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "",
@@ -651,7 +663,9 @@
         "circle",
         "ellipse",
         "line",
-        "path"
+        "path",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": [],
@@ -669,7 +683,9 @@
         "circle",
         "ellipse",
         "line",
-        "path"
+        "path",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "butt",
@@ -687,7 +703,9 @@
         "circle",
         "ellipse",
         "line",
-        "path"
+        "path",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "miter",
@@ -701,7 +719,9 @@
         "ellipse",
         "path",
         "text",
-        "image"
+        "image",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": null,
@@ -815,11 +835,44 @@
         "group",
         "qrcode",
         "barcode",
-        "table"
+        "table",
+        "polygon",
+        "star"
       ],
       "inherited": false,
       "default": "0deg",
       "description": "Clockwise 2D rotation around the node center (e.g. -12deg, 45deg, 0.5rad)."
+    },
+    "sides": {
+      "type": "number",
+      "applies_to": [
+        "polygon",
+        "star"
+      ],
+      "inherited": false,
+      "default": 5,
+      "min": 3,
+      "description": "Number of sides (polygon) or points (star)."
+    },
+    "inner-radius": {
+      "type": "length",
+      "applies_to": [
+        "star"
+      ],
+      "inherited": false,
+      "default": "10mm",
+      "min": 0,
+      "description": "Inner valley radius of a star primitive."
+    },
+    "outer-radius": {
+      "type": "length",
+      "applies_to": [
+        "star"
+      ],
+      "inherited": false,
+      "default": "20mm",
+      "min": 0,
+      "description": "Outer tip radius of a star primitive."
     }
   }
 }

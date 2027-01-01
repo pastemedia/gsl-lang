@@ -527,6 +527,28 @@ class SemanticCompiler:
             else:
                 self._error("GSL-TYPE-012", "path 'd' property must be a string", v.span, ast_node.name)
 
+        if ast_node.kind == "polygon":
+            sides = max(3, int(self.eval_number(decls["sides"].values[0], 3, 64, ast_node.name))) if "sides" in decls else 6
+            r = gn.radius_mm if gn.radius_mm > 0 else 15.0
+            pts = []
+            for k in range(sides):
+                ang = math.radians(-90.0 + k * (360.0 / sides))
+                pts.append((math.cos(ang) * r, math.sin(ang) * r))
+            gn.kind = "path"
+            gn.path_d = f"M {pts[0][0]:.4f} {pts[0][1]:.4f} " + " ".join(f"L {px:.4f} {py:.4f}" for px, py in pts[1:]) + " Z"
+
+        if ast_node.kind == "star":
+            sides = max(3, int(self.eval_number(decls["sides"].values[0], 3, 64, ast_node.name))) if "sides" in decls else 5
+            outer_r = self.eval_length_mm(decls["outer-radius"].values[0], ast_node.name) if "outer-radius" in decls else (gn.radius_mm if gn.radius_mm > 0 else 20.0)
+            inner_r = self.eval_length_mm(decls["inner-radius"].values[0], ast_node.name) if "inner-radius" in decls else outer_r * 0.45
+            pts = []
+            for k in range(sides * 2):
+                ang = math.radians(-90.0 + k * (180.0 / sides))
+                rr = outer_r if k % 2 == 0 else inner_r
+                pts.append((math.cos(ang) * rr, math.sin(ang) * rr))
+            gn.kind = "path"
+            gn.path_d = f"M {pts[0][0]:.4f} {pts[0][1]:.4f} " + " ".join(f"L {px:.4f} {py:.4f}" for px, py in pts[1:]) + " Z"
+
         if ast_node.kind in ("qrcode", "barcode"):
             gn.code_type = "qr" if ast_node.kind == "qrcode" else "code128"
             if "data" in decls and isinstance(decls["data"].values[0], StringValue):
