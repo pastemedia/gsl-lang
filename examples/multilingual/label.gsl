@@ -1,0 +1,55 @@
+@version 0.7;
+@tokens brand {
+  ink: cmyk(95%, 50%, 10%, 20%);
+  gap: 3mm;
+  title: 16pt;
+}
+@component price_tag(price, colour) {
+  rect background { size: 30mm 12mm; fill: colour; }
+  text amount { at: 2mm 2mm; size: 26mm 9mm; content: price; font-size: 14pt; fill: white; }
+}
+document label {
+  size: 150mm 85mm;
+  page front {
+    layer art {
+      text heading {
+        at: 8mm 8mm;
+        size: 134mm 12mm;
+        content: "ꯃꯤꯇꯩ বাংলা অসমীয়া हिन्दी தமிழ் മലയാളം";
+        font-family: "Noto Sans", "Noto Sans Meetei Mayek";
+        font-size: brand.title;
+        font-features: "kern=1,liga=1";
+        fill: brand.ink;
+      }
+      text subtitle {
+        left: heading.left;
+        top: heading.bottom + 3mm;
+        width: heading.width;
+        height: 12mm;
+        content: "العربية اردو 中文 日本語 한국어";
+        direction: rtl;
+        font-size: brand.title;
+        fill: brand.ink;
+      }
+      instance small {
+        component: price_tag;
+        at: 8mm 42mm;
+        price: "₹ 100";
+        colour: brand.ink;
+      }
+      instance large {
+        component: price_tag;
+        at: 44mm 42mm;
+        price: "₹ 200";
+        colour: brand.ink;
+      }
+    }
+  }
+  output press {
+    format: pdf;
+    maximum-ink-coverage: 280%;
+    missing-font: error;
+    missing-profile: error;
+    unsupported-effect: error;
+  }
+}

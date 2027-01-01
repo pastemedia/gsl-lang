@@ -60,10 +60,10 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
     if path == "/api/patch":
         from .patch import apply_patches
         try:
-            ops = payload.get("patches") or []
+            ops = payload.get("patches")
             if not isinstance(ops, list):
                 return 400, {"ok": False, "error": "'patches' must be a list of patch operations"}
-            patched_source = apply_patches(source, ops, filename="studio.gsl")
+            patched_source = apply_patches(source, ops, filename="studio.gsl", base_dir=work_dir, expected_revision=payload.get("expected_revision"))
             mod = parse_source(patched_source, filename="studio.gsl")
             compiler = SemanticCompiler(base_dir=work_dir)
             gir = compiler.compile(mod, raw_source=patched_source)
@@ -71,6 +71,8 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
             return 200, {
                 "ok": True,
                 "source": patched_source,
+                "revision": gir.source_hash,
+                "preflight": run_preflight(gir).to_dict(),
                 "document_id": gir.id,
                 "pages": len(gir.pages),
                 "gir": gir.to_dict(),
@@ -88,7 +90,7 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
             compiler = SemanticCompiler(base_dir=work_dir)
             gir = compiler.compile(mod, raw_source=source)
             report = critique_gir(gir)
-            return 200, {"ok": True, "critique": report}
+            return 200, {"ok": True, "revision": gir.source_hash, "critique": report}
         except GSLError as err:
             return 400, {"ok": False, "diagnostics": [d.to_dict() for d in err.diagnostics]}
         except Exception as exc:
@@ -109,6 +111,7 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
                 "pages": len(gir.pages),
                 "gir": gir.to_dict(),
                 "svg": svg,
+                "revision": gir.source_hash,
                 "warnings": [w.to_dict() for w in [d for d in compiler.diagnostics if d.severity == "warning"]],
             }
         except GSLError as err:

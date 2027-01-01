@@ -46,8 +46,13 @@ class GSLProject:
             return self.compile()
         return self._gir
 
-    def patch(self, ops: List[Dict[str, Any]]) -> "GSLProject":
-        self.source = apply_patches(self.source, ops)
+    @property
+    def revision(self) -> str:
+        from hashlib import sha256
+        return sha256(self.source.encode()).hexdigest()
+
+    def patch(self, ops: List[Dict[str, Any]], *, expected_revision=None, strict=False) -> "GSLProject":
+        self.source = apply_patches(self.source, ops, base_dir=self.base_dir, expected_revision=expected_revision, strict=strict)
         self.source_path = None
         self._gir = None
         return self
@@ -58,8 +63,8 @@ class GSLProject:
     def export_svg(self, out_path: str | Path, include_bleed: bool = False, page_index: int = 0) -> Path:
         return export_svg(self.gir, out_path, page_index=page_index, include_bleed=include_bleed)
 
-    def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None) -> Path:
-        return export_pdf(self.gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks)
+    def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None, *, validator: Optional[str] = None) -> Path:
+        return export_pdf(self.gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks, validator=validator)
 
     def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False, page_index: int = 0):
         return render_raster(self.gir, out_path, fmt="png", ppi=ppi, page_index=page_index, include_bleed=include_bleed)

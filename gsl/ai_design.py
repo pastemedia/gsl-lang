@@ -218,7 +218,6 @@ def generate_design_gsl(
         size: {qr_sz}mm {qr_sz}mm;
         data: "{_escape_str(use_qr)}";
         fill: {text_on_bg if is_dark_bg else pal['primary']};
-        shadow: 0.8mm 1.2mm 2mm rgba(0, 0, 0, 0.22);
       }}"""
         )
 
@@ -290,7 +289,7 @@ def generate_design_gsl(
 
     card_shadow = "1.2mm 2mm 3.5mm rgba(0, 0, 0, 0.24)" if not is_compact else "0.5mm 0.8mm 1.6mm rgba(0, 0, 0, 0.18)"
 
-    gsl_src = f"""@version 0.6;
+    gsl_src = f"""@version 0.7;
 
 @palette theme {{
   primary: {pal['primary']};

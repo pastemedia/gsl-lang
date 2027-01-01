@@ -64,6 +64,8 @@ class SemanticCompiler:
         self.palettes: Dict[str, Dict[str, GSLColor]] = {}
         self.plates: Dict[str, GIRPlate] = {}
         self.masters: Dict[str, Directive] = {}
+        self.template_stack = []
+        self.template_counts = {}
         self.templates: Dict[str, Directive] = {}
         self.variables: Dict[str, str] = dict(variables or {})
         self.rules: List[Rule] = []
@@ -153,7 +155,7 @@ class SemanticCompiler:
             if rel.startswith(("http://", "https://", "file://")):
                 self._error("GSL-SEC-001", f"Remote asset fetch forbidden by default: '{rel}'", expr.span, node_id)
                 return None
-            if Path(rel).is_absolute() or ".." in Path(rel).parts:
+            if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
                 self._error("GSL-SEC-002", f"Asset path must stay within project directory: '{rel}'", expr.span, node_id)
                 return None
             return rel
@@ -286,7 +288,12 @@ class SemanticCompiler:
     # --- Layout helpers ---
 
     def _layout_text_node(self, node: GIRNode) -> None:
-        resolved = resolve_font(node.font_family, node.font_weight)
+        from .typography import wrap, shaped, layout
+        if node.font_size_pt <= 0:
+            self._error("GSL-TEXT-002", "Font size must be positive", node.source_span)
+            return
+        fonts = [resolve_font(name.strip(), node.font_weight) for name in node.font_family.split(",")]
+        resolved = next((font for font in fonts if not font.is_fallback), fonts[0])
         node.resolved_font_path = resolved.path
         node.font_is_fallback = resolved.is_fallback
 
@@ -303,12 +310,16 @@ class SemanticCompiler:
                 pil_font = None
 
         def measure_width(txt: str) -> float:
+            if shaped(node):
+                return layout(node, txt)[1].get_size()[0] * font_px / 131072
             if pil_font is not None:
                 return float(pil_font.getlength(txt))
             return len(txt) * font_px * 0.56
 
         wrapped: List[str] = []
-        for para in node.content.split("\n"):
+        if shaped(node):
+            wrapped = wrap(node)
+        for para in ([] if shaped(node) else node.content.split("\n")):
             words = para.split(" ")
             cur = ""
             for w in words:
@@ -426,16 +437,27 @@ class SemanticCompiler:
                         child_vars[item.name] = f"{v0.raw}{v0.unit or ''}"
                     elif isinstance(v0, IdentValue):
                         child_vars[item.name] = v0.name
-            gn = GIRNode(id=f"use_{ast_node.name}", kind="group", source_span=ast_node.span)
+            if ast_node.name in self.template_stack:
+                raise GSLError([Diagnostic("GSL-TPL-002", "error", "Recursive template", ast_node.span)])
+            count = self.template_counts.get(ast_node.name, 0) + 1
+            self.template_counts[ast_node.name] = count
+            gn = GIRNode(id=f"use_{ast_node.name}_{count}", kind="group", source_span=ast_node.span)
             if "at" in decls:
                 gn.x_mm, gn.y_mm = self.eval_length_pair_mm(decls["at"].values, decls["at"].span, ast_node.name)
             if "opacity" in decls:
                 gn.opacity = self.eval_number(decls["opacity"].values[0], 0.0, 1.0, ast_node.name)
             if "visible" in decls:
                 gn.visible = self.eval_bool(decls["visible"].values[0], ast_node.name)
+            self.template_stack.append(ast_node.name)
             for sub in tpl.body:
                 if isinstance(sub, Node):
                     gn.children.append(self._compile_graphic_node(sub, inherited, child_vars))
+            self.template_stack.pop()
+            pending = list(gn.children)
+            while pending:
+                child = pending.pop()
+                child.id = f"{gn.id}__{child.id}"
+                pending.extend(child.children)
             return gn
 
         decls = self._collect_declarations(ast_node, inherited)
@@ -618,8 +640,24 @@ class SemanticCompiler:
         if ast_node.kind == "text":
             if "content" in decls and isinstance(decls["content"].values[0], StringValue):
                 gn.content = self._interpolate(decls["content"].values[0].value, local_vars)
-            if "font-family" in decls and isinstance(decls["font-family"].values[0], StringValue):
-                gn.font_family = decls["font-family"].values[0].value
+            elif "content" in decls:
+                self._error("GSL-TEXT-005", "Expected string content", decls["content"].span)
+            if "font-family" in decls:
+                families = decls["font-family"].values
+                if not all(isinstance(v, StringValue) and v.value.strip() for v in families):
+                    self._error("GSL-TEXT-006", "Expected quoted font family names", decls["font-family"].span)
+                else:
+                    gn.font_family = ", ".join(v.value for v in families)
+            if "direction" in decls:
+                gn.direction = getattr(decls["direction"].values[0], "name", "")
+                if gn.direction not in ("ltr", "rtl", "auto"):
+                    self._error("GSL-TEXT-003", "Invalid text direction", ast_node.span)
+            if "font-features" in decls:
+                features = decls["font-features"].values[0]
+                if isinstance(features, StringValue):
+                    gn.font_features = features.value
+                else:
+                    self._error("GSL-TEXT-004", "Expected OpenType feature string", ast_node.span)
             if "font-size" in decls:
                 gn.font_size_pt = self.eval_length_pt(decls["font-size"].values[0], ast_node.name)
             if "font-weight" in decls:
@@ -673,6 +711,8 @@ class SemanticCompiler:
                         fill=orig_fill,
                         content=" ".join(chunk),
                         font_family=gn.font_family,
+                        direction=gn.direction,
+                        font_features=gn.font_features,
                         font_size_pt=gn.font_size_pt,
                         font_weight=gn.font_weight,
                         line_height=gn.line_height,
@@ -811,6 +851,8 @@ class SemanticCompiler:
         if "conformance" in decls:
             v = decls["conformance"].values[0]
             prof.conformance = v.value if isinstance(v, StringValue) else (v.name if isinstance(v, IdentValue) else None)
+            if prof.conformance != "PDF/X-4":
+                self._warn("GSL-OUTPUT-003", "Only PDF/X-4 metadata is supported", v.span)
         if "output-intent" in decls:
             prof.output_intent = self.eval_asset(decls["output-intent"].values[0], ast_out.name)
         if "minimum-effective-ppi" in decls:
@@ -819,6 +861,24 @@ class SemanticCompiler:
             prof.crop_marks = self.eval_bool(decls["crop-marks"].values[0], ast_out.name)
         if "font-policy" in decls and isinstance(decls["font-policy"].values[0], IdentValue):
             prof.font_policy = decls["font-policy"].values[0].name
+        for key in ("missing-profile", "missing-font", "unsupported-effect"):
+            if key not in decls:
+                continue
+            values = decls[key].values
+            allowed = ("error", "warn") if key == "unsupported-effect" else ("error", "allow-fallback")
+            if len(values) != 1 or not isinstance(values[0], IdentValue) or values[0].name not in allowed:
+                self._error("GSL-OUTPUT-001", f"Expected {allowed} for {key}", decls[key].span)
+            elif key == "missing-font":
+                prof.font_policy = "embed-required" if values[0].name == "error" else "allow-fallback"
+            else:
+                setattr(prof, key.replace("-", "_"), values[0].name)
+        if "maximum-ink-coverage" in decls:
+            d = decls["maximum-ink-coverage"]
+            v = d.values[0]
+            if len(d.values) != 1 or not isinstance(v, NumberValue) or v.unit != "%" or not 0 < v.value <= 400:
+                self._error("GSL-OUTPUT-002", "Expected ink coverage in (0%, 400%]", d.span)
+            else:
+                prof.max_total_ink_coverage = v.value
         return prof
 
     # --- Top-level compile ---
@@ -826,7 +886,8 @@ class SemanticCompiler:
     def compile(self, module: Module, raw_source: Optional[str] = None) -> GIRDocument:
         doc_node: Optional[Node] = None
 
-        for item in module.items:
+        from .lowering import lower
+        for item in lower(module, self):
             if isinstance(item, Directive):
                 if item.name == "version" and item.args:
                     v = item.args[0]
@@ -946,6 +1007,17 @@ class SemanticCompiler:
                 )
             )
 
+        for page in pages:
+            seen = set()
+            for layer in page.layers:
+                pending = [layer, *layer.nodes]
+                while pending:
+                    graphic = pending.pop()
+                    if graphic.id in seen:
+                        self._error("GSL-ID-001", f"Duplicate rendered ID '{graphic.id}' on {page.id}")
+                    seen.add(graphic.id)
+                    if isinstance(graphic, GIRNode):
+                        pending.extend(graphic.children)
         errors = [d for d in self.diagnostics if d.severity == "error"]
         if errors:
             raise GSLError(self.diagnostics, ExitCode.SYNTAX_OR_TYPE_ERROR)

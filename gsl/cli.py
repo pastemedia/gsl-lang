@@ -1,4 +1,4 @@
-"""GSL CLI — Graphic Styling Language v0.4 command-line compiler, proofing, duplex imposition, separations, VDP, and AI-first patcher."""
+"""GSL CLI — Graphic Styling Language v0.7 command-line compiler, proofing, duplex imposition, separations, VDP, and AI-first patcher."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from .separations import generate_separations
 from .vdp import run_vdp_batch_pdf
 
 TEMPLATES = {
-    "a4-poster": """@version 0.4;
+    "a4-poster": """@version 0.7;
 
 @palette brand {
   ink: cmyk(100%, 76%, 0%, 18%);
@@ -104,7 +104,11 @@ def _load_gir(
 
     p = Path(source_path).resolve()
     if p.suffix.lower() == ".gir":
-        return GIRDocument.from_json(p.read_text(encoding="utf-8")), []
+        from .lowering import SUPPORTED
+        gir = GIRDocument.from_json(p.read_text(encoding="utf-8"))
+        if strict and (gir.gsl_version not in SUPPORTED or gir.gir_version not in ("0.1", "0.2")):
+            raise GSLError([Diagnostic("GSL-VERSION-002", "error", "Unsupported GSL or GIR version")])
+        return gir, []
 
     mod = parse_file(p)
     comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables)
@@ -121,7 +125,7 @@ def _emit_diagnostics(diags: List[Diagnostic], as_json: bool) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="gsl", description="GSL — Graphic Styling Language v0.4 CLI")
+    p = argparse.ArgumentParser(prog="gsl", description="GSL — Graphic Styling Language v0.7 CLI")
     p.add_argument("--version", action="version", version=f"gsl {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -165,6 +169,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--var", action="append")
     p_exp.add_argument("--out", required=True)
 
+    p_exp.add_argument("--pdfx-validator", metavar="EXECUTABLE", help="Require an independent PDF/X-4 validator to accept the staged PDF")
+    p_exp.add_argument("--strict", action="store_true", help="Require strict compilation and preflight")
     p_pre = sub.add_parser("preflight", help="Run print preflight verification")
     p_pre.add_argument("input")
     p_pre.add_argument("--profile")
@@ -179,6 +185,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_upk.add_argument("--out", required=True)
 
     p_pat = sub.add_parser("patch", help="Apply deterministic AI-first JSON AST patches")
+    p_pat.add_argument("--expected-revision")
+    p_pat.add_argument("--strict", action="store_true")
     p_pat.add_argument("input")
     p_pat.add_argument("--ops", required=True)
     p_pat.add_argument("--out")
@@ -306,11 +314,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "export":
-            gir, _ = _load_gir(args.input, variables=_parse_kv_vars(args.var))
+            gir, _ = _load_gir(args.input, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
+            if args.pdfx_validator and args.format != "pdf":
+                raise GSLError([Diagnostic("GSL-EXP-002", "error", "PDF/X validation requires PDF output")])
+            if args.strict or args.pdfx_validator:
+                from .preflight import enforce_output
+                enforce_output(gir, strict=True)
             if args.format == "svg":
                 out = export_svg(gir, args.out, page_index=args.page, include_bleed=args.bleed)
             elif args.format == "pdf":
-                out = export_pdf(gir, args.out, include_bleed=args.bleed or True, crop_marks=args.crop_marks)
+                from .icc import output_profile
+                selected, description = output_profile(gir)
+                print(f"Output intent: {description} ({selected.name})")
+                out = export_pdf(gir, args.out, include_bleed=True, crop_marks=args.crop_marks,
+                                 validator=args.pdfx_validator)
+                print("External validator accepted PDF." if args.pdfx_validator else
+                      "PDF/X-4 metadata only, conformance unverified.")
             else:
                 raise GSLError([Diagnostic("GSL-EXP-001", "error", f"Unsupported format '{args.format}'")], ExitCode.UNSUPPORTED_OUTPUT)
             print(f"Exported {args.format.upper()} -> {out}")
@@ -322,7 +341,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.profile:
                 prof_data = json.loads(Path(args.profile).read_text(encoding="utf-8"))
                 kwargs["min_effective_ppi"] = prof_data.get("minimum_effective_ppi")
-                kwargs["max_total_ink_coverage"] = prof_data.get("max_total_ink_coverage", 300.0)
+                kwargs["max_total_ink_coverage"] = prof_data.get("max_total_ink_coverage")
                 kwargs["require_cmyk"] = prof_data.get("require_cmyk", False)
                 kwargs["profile_name"] = prof_data.get("name", Path(args.profile).stem)
             report = run_preflight(gir, **kwargs)
@@ -348,10 +367,17 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "patch":
             src_p = Path(args.input)
-            ops = json.loads(Path(args.ops).read_text(encoding="utf-8"))
-            patched = apply_patches(src_p.read_text(encoding="utf-8"), ops, filename=str(src_p))
+            try:
+                ops = json.loads(Path(args.ops).read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise GSLError([Diagnostic("GSL-PATCH-012", "error", str(exc))]) from exc
+            patched = apply_patches(src_p.read_text(encoding="utf-8"), ops, filename=str(src_p), expected_revision=args.expected_revision, strict=args.strict)
             if args.out:
-                Path(args.out).write_text(patched, encoding="utf-8")
+                from tempfile import NamedTemporaryFile
+                destination = Path(args.out)
+                with NamedTemporaryFile("w", dir=destination.parent, encoding="utf-8", delete=False) as tmp:
+                    tmp.write(patched)
+                Path(tmp.name).replace(destination)
                 print(f"Patched -> {args.out}")
             else:
                 sys.stdout.write(patched)

@@ -22,14 +22,14 @@
     },
     "directives": {
       "patterns": [
-        { "name": "keyword.control.directive.gsl", "match": "@(version|palette|plate|master|template|var|import)\\b" }
+        { "name": "keyword.control.directive.gsl", "match": "@(version|palette|tokens|component|plate|master|template|var|import)\\b" }
       ]
     },
     "nodes": {
       "patterns": [
         {
           "name": "keyword.declaration.node.gsl",
-          "match": "\\b(document|page|layer|group|rect|circle|ellipse|line|path|text|image|mask|output|use)\\b"
+          "match": "\\b(document|page|layer|group|rect|circle|ellipse|line|path|text|image|mask|output|use|instance|qrcode|barcode|star|polygon|table)\\b"
         }
       ]
     },

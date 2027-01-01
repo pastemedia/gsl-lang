@@ -1,4 +1,4 @@
-"""Property registry loader for GSL v0.1."""
+"""Property registry loader for GSL v0.7."""
 
 from __future__ import annotations
 

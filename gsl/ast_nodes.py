@@ -1,4 +1,4 @@
-"""Typed AST dataclasses for GSL v0.1."""
+"""Typed AST dataclasses for GSL v0.7."""
 
 from __future__ import annotations
 

@@ -833,12 +833,14 @@ document.getElementById("btnAiCritique").addEventListener("click", async () => {
       const applyBtn = document.getElementById("btnApplyFixes");
       if (applyBtn) {
         applyBtn.addEventListener("click", async () => {
+          const original = editor.value;
           const pr = await fetch("/api/patch", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source: editor.value, patches: lastCritiquePatches }),
+            body: JSON.stringify({ source: original, expected_revision: j.revision, patches: lastCritiquePatches }),
           });
           const pj = await pr.json();
+          if (editor.value !== original) return;
           if (pj.ok && pj.source) {
             editor.value = pj.source;
             pushHistory(editor.value);
@@ -884,7 +886,7 @@ function attachCanvasDrag() {
       const start = clientToSvgMm(evt);
       const bx = parseFloat(el.getAttribute("x") ?? el.getAttribute("cx") ?? "0") || 0;
       const by = parseFloat(el.getAttribute("y") ?? el.getAttribute("cy") ?? "0") || 0;
-      dragState = { id, el, startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
+      dragState = { source: editor.value, id, el, startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
       el.setPointerCapture(evt.pointerId);
       el.style.cursor = "grabbing";
     });
@@ -911,12 +913,12 @@ function attachCanvasDrag() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            source: editor.value,
+            source: st.source,
             patches: [{ op: "set-prop", node_id: st.id, property: "at", value: `${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm` }],
           }),
         });
         const j = await r.json();
-        if (j.ok && j.source) {
+        if (editor.value === st.source && j.ok && j.source) {
           editor.value = j.source;
           pushHistory(editor.value);
           lastSvg = j.svg;

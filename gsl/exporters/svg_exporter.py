@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..typography import shaped, outlines
+
 import base64
 from html import escape
 import math
@@ -183,6 +185,11 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
                 f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" /></clipPath>'
             )
             clip_attr = f' clip-path="url(#{escape(cid)})"'
+        if shaped(node):
+            data = " ".join(op + " ".join(f"{v * 25.4 / 72 + (node.x_mm if j % 2 == 0 else node.y_mm):.5f}"
+                                           for j, v in enumerate(points)) for op, points in outlines(node))
+            lines.append(f'{indent}<path id="{escape(node.id)}" aria-label="{escape(node.content)}" d="{data}"{fill_attr}{common}{clip_attr}/>')
+            return lines
         lines.append(
             f'{indent}<text id="{escape(node.id)}" x="{tx:.4f}" y="{ty:.4f}" '
             f'font-family="{escape(node.font_family)}, Noto Sans, sans-serif" '

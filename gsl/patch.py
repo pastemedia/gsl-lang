@@ -6,6 +6,8 @@ without regenerating the entire GSL document.
 
 from __future__ import annotations
 
+from hashlib import sha256
+from pathlib import Path
 from typing import Any, Dict, List, Union
 
 from .ast_nodes import Declaration, Directive, IdentValue, Module, Node, Rule
@@ -16,7 +18,7 @@ from .parser import parse_source
 
 def _parse_single_declaration(prop: str, value_str: str) -> Declaration:
     mod = parse_source(f"{prop}: {value_str};", filename="<patch>")
-    if not mod.items or not isinstance(mod.items[0], Declaration):
+    if len(mod.items) != 1 or not isinstance(mod.items[0], Declaration) or mod.items[0].name != prop:
         raise GSLError(
             [Diagnostic("GSL-PATCH-001", "error", f"Invalid declaration value '{value_str}' for '{prop}'")],
             ExitCode.SYNTAX_OR_TYPE_ERROR,
@@ -24,19 +26,31 @@ def _parse_single_declaration(prop: str, value_str: str) -> Declaration:
     return mod.items[0]
 
 
-def _find_node(items: List[Any], node_id: str) -> Node | None:
+FIELDS = {
+    "set-prop": ("node_id", "property", "value"),
+    "set-token": ("palette", "token", "value"),
+    "add-node": ("parent_id", "source"),
+    "remove-node": ("node_id",),
+}
+
+
+def reject(message):
+    raise GSLError([Diagnostic("GSL-PATCH-011", "error", message)])
+
+
+def matches(items, name):
     for item in items:
-        if isinstance(item, Node):
-            if item.name == node_id:
-                return item
-            found = _find_node(item.body, node_id)
-            if found is not None:
-                return found
-        elif isinstance(item, Directive) and item.body:
-            found = _find_node(item.body, node_id)
-            if found is not None:
-                return found
-    return None
+        if isinstance(item, Node) and item.name == name:
+            yield item
+        if isinstance(item, (Node, Directive)) and item.body:
+            yield from matches(item.body, name)
+
+
+def _find_node(items, node_id):
+    found = list(matches(items, node_id))
+    if len(found) > 1:
+        reject(f"Ambiguous patch target '{node_id}'")
+    return found[0] if found else None
 
 
 def _remove_node(items: List[Any], node_id: str) -> bool:
@@ -53,12 +67,21 @@ def _remove_node(items: List[Any], node_id: str) -> bool:
     return False
 
 
-def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memory>") -> str:
+def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memory>", *, expected_revision=None, base_dir=None, strict=False) -> str:
     """Apply a list of structured JSON patch operations to a GSL source string."""
+    if expected_revision is not None and expected_revision != sha256(source.encode()).hexdigest():
+        reject("Stale source revision")
+    if not isinstance(ops, list):
+        reject("Expected an array of patch operations")
     mod: Module = parse_source(source, filename=filename)
 
     for idx, op in enumerate(ops):
-        kind = op.get("op")
+        if not isinstance(op, dict) or not isinstance(op.get("op"), str):
+            reject(f"Invalid patch #{idx}")
+        kind = op["op"]
+        keys = FIELDS.get(kind, ())
+        if set(op) != {"op", *keys} or any(not isinstance(op[k], str) or not op[k] for k in keys):
+            reject(f"Invalid fields for patch #{idx} ({kind})")
         if kind == "set-prop":
             node_id = op.get("node_id")
             prop = op.get("property")
@@ -97,14 +120,15 @@ def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memo
             for item in mod.items:
                 if (
                     isinstance(item, Directive)
-                    and item.name == "palette"
+                    and item.name in ("palette", "tokens")
                     and item.args
                     and isinstance(item.args[0], IdentValue)
                     and item.args[0].name == pal_name
                     and item.body is not None
                 ):
+                    if found_pal is not None:
+                        reject("Ambiguous token namespace")
                     found_pal = item
-                    break
             if found_pal is None:
                 raise GSLError(
                     [Diagnostic("GSL-PATCH-005", "error", f"Patch #{idx}: palette '{pal_name}' not found")],
@@ -135,7 +159,7 @@ def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memo
                     ExitCode.RESOURCE_ERROR,
                 )
             sub_mod = parse_source(str(node_src), filename="<patch-node>")
-            if not sub_mod.items or not isinstance(sub_mod.items[0], Node):
+            if len(sub_mod.items) != 1 or not isinstance(sub_mod.items[0], Node):
                 raise GSLError(
                     [Diagnostic("GSL-PATCH-008", "error", f"Patch #{idx} 'add-node' source must be a single GSL node")],
                     ExitCode.SYNTAX_OR_TYPE_ERROR,
@@ -144,7 +168,7 @@ def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memo
 
         elif kind == "remove-node":
             node_id = op.get("node_id")
-            if not node_id or not _remove_node(mod.items, str(node_id)):
+            if not _find_node(mod.items, node_id) or not _remove_node(mod.items, str(node_id)):
                 raise GSLError(
                     [Diagnostic("GSL-PATCH-009", "error", f"Patch #{idx}: node '{node_id}' not found for removal")],
                     ExitCode.RESOURCE_ERROR,
@@ -155,4 +179,11 @@ def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memo
                 ExitCode.UNSUPPORTED_OUTPUT,
             )
 
-    return format_module(mod)
+    from .semantics import SemanticCompiler
+    from .preflight import enforce_output
+    result = format_module(mod)
+    compiler = SemanticCompiler(base_dir=base_dir or Path(filename).parent, strict=strict)
+    gir = compiler.compile(parse_source(result, filename=filename), raw_source=result)
+    if strict:
+        enforce_output(gir, strict=True)
+    return result

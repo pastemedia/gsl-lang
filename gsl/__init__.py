@@ -1,4 +1,4 @@
-"""GSL — Graphic Styling Language v0.6 reference implementation."""
+"""GSL — Graphic Styling Language v0.7 reference implementation."""
 
-__version__ = "0.6.0"
-__spec_version__ = "0.6"
+__version__ = "0.7.0"
+__spec_version__ = "0.7"

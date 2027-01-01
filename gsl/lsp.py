@@ -10,6 +10,8 @@ Supports:
 
 from __future__ import annotations
 
+from . import __version__
+
 import json
 import re
 import sys
@@ -18,14 +20,13 @@ from typing import Any, Dict, List, Optional
 
 from .diagnostics import GSLError
 from .formatter import format_source
-from .parser import parse_source
+from .parser import NODE_KINDS, parse_source
 from .registry import load_property_registry
 from .semantics import SemanticCompiler
 
-KEYWORDS = [
+KEYWORDS = sorted(NODE_KINDS) + [
     "@doc", "@page", "@master", "@layer", "@plate", "@style", "@template",
-    "@var", "@import", "@output", "@preflight", "rect", "circle", "ellipse",
-    "line", "path", "text", "image", "group", "qrcode", "barcode", "table", "polygon", "star", "use",
+    "@var", "@import", "@output", "@preflight", "@version", "@palette", "@component", "@tokens",
 ]
 COLOR_FUNCS = ["cmyk(", "rgb(", "rgba(", "lab(", "spot("]
 
@@ -153,7 +154,7 @@ class GSLServer:
                         "completionProvider": {"triggerCharacters": ["@", ":", " "]},
                         "documentFormattingProvider": True,
                     },
-                    "serverInfo": {"name": "gsl-lsp", "version": "0.5.0"},
+                    "serverInfo": {"name": "gsl-lsp", "version": __version__},
                 },
             })
         elif method == "shutdown":

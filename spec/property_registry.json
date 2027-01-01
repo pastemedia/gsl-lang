@@ -1,5 +1,5 @@
 {
-  "spec_version": "0.2",
+  "spec_version": "0.7",
   "properties": {
     "size": {
       "type": "length_pair",
@@ -873,6 +873,125 @@
       "default": "20mm",
       "min": 0,
       "description": "Outer tip radius of a star primitive."
+    },
+    "missing-font": {
+      "type": "enum",
+      "applies_to": [
+        "output"
+      ],
+      "default": "allow-fallback",
+      "description": "Missing typeface policy",
+      "inherited": false,
+      "values": [
+        "error",
+        "allow-fallback"
+      ]
+    },
+    "missing-profile": {
+      "type": "enum",
+      "applies_to": [
+        "output"
+      ],
+      "default": "error",
+      "description": "Fallback policy for a missing explicit output intent",
+      "inherited": false,
+      "values": [
+        "error",
+        "allow-fallback"
+      ]
+    },
+    "unsupported-effect": {
+      "type": "enum",
+      "applies_to": [
+        "output"
+      ],
+      "default": "warn",
+      "description": "PDF shadow approximation policy",
+      "inherited": false,
+      "values": [
+        "error",
+        "warn"
+      ]
+    },
+    "maximum-ink-coverage": {
+      "type": "percentage",
+      "applies_to": [
+        "output"
+      ],
+      "default": "300%",
+      "description": "Maximum CMYK total ink coverage",
+      "inherited": false
+    },
+    "left": {
+      "type": "length_or_frame_reference",
+      "applies_to": [
+        "rect",
+        "group",
+        "image",
+        "text"
+      ],
+      "default": null,
+      "description": "Local frame length or sibling frame reference",
+      "inherited": false
+    },
+    "top": {
+      "type": "length_or_frame_reference",
+      "applies_to": [
+        "rect",
+        "group",
+        "image",
+        "text"
+      ],
+      "default": null,
+      "description": "Local frame length or sibling frame reference",
+      "inherited": false
+    },
+    "width": {
+      "type": "length_or_frame_reference",
+      "applies_to": [
+        "rect",
+        "group",
+        "image",
+        "text"
+      ],
+      "default": null,
+      "description": "Local frame length or sibling frame reference",
+      "inherited": false
+    },
+    "height": {
+      "type": "length_or_frame_reference",
+      "applies_to": [
+        "rect",
+        "group",
+        "image",
+        "text"
+      ],
+      "default": null,
+      "description": "Local frame length or sibling frame reference",
+      "inherited": false
+    },
+    "font-features": {
+      "type": "string",
+      "applies_to": [
+        "text"
+      ],
+      "default": "",
+      "description": "OpenType feature string such as kern=1,liga=1",
+      "inherited": false
+    },
+    "direction": {
+      "type": "enum",
+      "applies_to": [
+        "text"
+      ],
+      "default": "auto",
+      "description": "Base paragraph direction",
+      "inherited": false,
+      "values": [
+        "auto",
+        "ltr",
+        "rtl"
+      ]
     }
   }
 }

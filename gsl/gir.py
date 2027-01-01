@@ -108,6 +108,9 @@ class GIRNode:
     # Text fields
     content: str = ""
     font_family: str = "Noto Sans"
+    direction: str = "auto"
+    font_features: str = ""
+    missing_glyphs: int = 0
     font_size_pt: float = 12.0
     font_weight: int = 400
     line_height: float = 1.25
@@ -189,6 +192,9 @@ class GIRNode:
         if self.kind == "text":
             d["text"] = {
                 "content": self.content,
+                "direction": self.direction,
+                "font_features": self.font_features,
+                "missing_glyphs": self.missing_glyphs,
                 "font_family": self.font_family,
                 "font_size_pt": round(self.font_size_pt, 4),
                 "font_weight": self.font_weight,
@@ -260,6 +266,9 @@ class GIRNode:
             to_y_mm=to_mm[1],
             path_d=d.get("d", ""),
             content=text.get("content", ""),
+            direction=text.get("direction", "auto"),
+            font_features=text.get("font_features", ""),
+            missing_glyphs=text.get("missing_glyphs", 0),
             font_family=text.get("font_family", "Noto Sans"),
             font_size_pt=text.get("font_size_pt", 12.0),
             font_weight=text.get("font_weight", 400),
@@ -383,6 +392,9 @@ class GIROutputProfile:
     minimum_effective_ppi: float = 250.0
     crop_marks: bool = False
     font_policy: str = "allow-fallback"
+    missing_profile: str = "error"
+    unsupported_effect: str = "warn"
+    max_total_ink_coverage: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

@@ -1,0 +1,159 @@
+"""Integration checks for GSL 0.7."""
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
+import unittest
+import xml.etree.ElementTree as ET
+
+from PIL import Image
+from pypdf import PdfReader
+
+from gsl.cli import main
+from gsl.diagnostics import GSLError
+from gsl.exporters.pdf_exporter import export_pdf
+from gsl.exporters.raster_exporter import render_raster
+from gsl.exporters.svg_exporter import export_svg_string
+from gsl.formatter import format_source
+from gsl.gir import GIRDocument
+from gsl.parser import parse_source
+from gsl.patch import apply_patches
+from gsl.preflight import run_preflight
+from gsl.proofing import generate_soft_proof
+from gsl.semantics import SemanticCompiler
+from gsl.studio_server import process_api_request
+
+ROOT = Path(__file__).resolve().parents[1]
+LABEL = ROOT / "examples/multilingual/label.gsl"
+BOX = "rect box { size: 10mm 12mm; fill: red; }"
+
+
+def document(body=BOX, output=""):
+    return ("@version 0.7; document demo { size: 100mm 60mm; page front { layer art { "
+            + body + " } } output press { format: pdf; " + output + " } }")
+
+
+class Stabilization(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def compile(self, source):
+        return SemanticCompiler(self.root, strict=True).compile(parse_source(source), source)
+
+    def test_language_guards(self):
+        for src in [document(BOX + BOX), document().replace("0.7", "99"),
+                    document().replace("0.7", "0.7mm"), document(output="missing-font: maybe;"),
+                    document(output="maximum-ink-coverage: 450%;")]:
+            with self.subTest(src=src), self.assertRaises(GSLError):
+                self.compile(src)
+
+    def test_constraint_graph(self):
+        src = document("rect a { left: box.right + 2mm; top: box.bottom - 1mm; width: box.width; height: 3mm; }" + BOX)
+        n = self.compile(format_source(src)).pages[0].layers[0].nodes[0]
+        self.assertEqual((n.x_mm, n.y_mm, n.w_mm), (12, 11, 10))
+        for field in ["left: a.left;", "left: missing.right;", "left: 3mm; at: 1mm 1mm;"]:
+            with self.subTest(field=field), self.assertRaises(GSLError):
+                self.compile(document("rect a {" + field + "}"))
+
+    def test_invalid_expansion(self):
+        for src in ["@tokens theme { a: theme.b; b: theme.a; }" + document(),
+                    LABEL.read_text().replace('price: "₹ 100";', ''),
+                    "@component loop() { instance x { component: loop; } }" +
+                    document("instance recurse { component: loop; }")]:
+            with self.assertRaises(GSLError):
+                self.compile(src)
+
+    def test_profile_selection(self):
+        src = document(output='output-intent: asset("missing.icc");')
+        gir = self.compile(src)
+        self.assertFalse(run_preflight(gir).passed)
+        out = self.root / "label.pdf"
+        out.write_bytes(b"prior")
+        for operation in [export_pdf, generate_soft_proof]:
+            with self.assertRaises(GSLError):
+                operation(gir, out)
+            self.assertEqual(out.read_bytes(), b"prior")
+        fallback = self.compile(src.replace("format: pdf;", "missing-profile: allow-fallback;"))
+        self.assertTrue(run_preflight(fallback).warnings)
+        export_pdf(fallback, out)
+        intent = PdfReader(out).root_object["/OutputIntents"][0].get_object()
+        self.assertEqual(intent["/DestOutputProfile"].get_data(), (ROOT / "gsl/profiles/default_cmyk.icc").read_bytes())
+        (self.root / "missing.icc").write_bytes((ROOT / "gsl/profiles/srgb.icc").read_bytes())
+        with self.assertRaises(GSLError):
+            export_pdf(fallback, out)
+
+    def test_strict_export_and_validator_preserve_output(self):
+        path = self.root / "art.gsl"
+        target = self.root / "art.pdf"
+        target.write_bytes(b"prior")
+        path.write_text(document('image photo { src: asset("gone.png"); size: 20mm 20mm; }'))
+        self.assertEqual(main(["export", str(path), "--format", "pdf", "--strict", "--out", str(target)]), 5)
+        with self.assertRaises(GSLError):
+            export_pdf(self.compile(document()), target, validator=str(self.root / "unavailable"))
+        self.assertEqual(target.read_bytes(), b"prior")
+
+    def test_ink_and_effect_policies(self):
+        for body, policy in [(BOX.replace("red", "cmyk(80%,80%,80%,80%)"), "maximum-ink-coverage: 300%;"),
+                             (BOX.replace("fill:", "shadow: 1mm 1mm 2mm black; fill:"), "unsupported-effect: error;")]:
+            gir = self.compile(document(body, policy))
+            self.assertFalse(run_preflight(gir).passed)
+            with self.assertRaises(GSLError):
+                export_pdf(gir, self.root / "out.pdf")
+
+    def test_patch_protocol(self):
+        src = document()
+        revision = sha256(src.encode()).hexdigest()
+        op = dict(op="set-prop", node_id="box", property="fill", value="blue")
+        code, result = process_api_request("/api/patch", dict(source=src, patches=[op], expected_revision=revision))
+        self.assertEqual(code, 200)
+        self.assertEqual(result["revision"], sha256(result["source"].encode()).hexdigest())
+        self.assertTrue(result["preflight"]["passed"])
+        with self.assertRaises(GSLError):
+            apply_patches(result["source"], [op], expected_revision=revision)
+        for invalid in [None, dict(op, extra=True), dict(op, value="red; size: 3mm 2mm"),
+                        dict(op="add-node", parent_id="art", source=BOX)]:
+            with self.assertRaises(GSLError):
+                apply_patches(src, [op, invalid])
+        with self.assertRaisesRegex(GSLError, "Ambiguous"):
+            apply_patches(document(BOX + BOX), [op])
+
+    def test_multilingual_parity(self):
+        gir = self.compile(format_source(LABEL.read_text()))
+        gir = GIRDocument.from_json(gir.to_json())
+        self.assertTrue(run_preflight(gir).passed)
+        heading, subtitle, small, large = gir.pages[0].layers[0].nodes
+        self.assertEqual(subtitle.y_mm, 23)
+        self.assertNotEqual(small.children[0].id, large.children[0].id)
+        svg = ET.fromstring(export_svg_string(gir))
+        path = svg.find(".//*[@id='heading']")
+        self.assertEqual(path.attrib["aria-label"], heading.content)
+        self.assertGreater(len(path.attrib["d"]), 1000)
+        pdf = export_pdf(gir, self.root / "sample.pdf")
+        render_raster(gir, self.root / "sample.png", ppi=100, include_bleed=False)
+        subprocess.run(["pdftoppm", "-singlefile", "-png", "-r", "100", str(pdf), str(self.root / "proof")], check=True)
+        def bounds(name, region):
+            with Image.open(self.root / name) as img:
+                return img.convert("L").crop(region).point(lambda x: 255 if x < 200 else 0).getbbox()
+        for region in [(0, 0, 590, 80), (0, 80, 590, 150), (0, 150, 590, 330)]:
+            a, b = (bounds(name, region) for name in ("sample.png", "proof.png"))
+            self.assertTrue(a and b)
+            self.assertLessEqual(max(abs(x-y) for x, y in zip(a, b)), 2)
+
+    def test_generated_designs_compile_strictly(self):
+        from gsl.ai_design import DESIGN_PRESETS, generate_design_gsl
+        for name in DESIGN_PRESETS:
+            with self.subTest(preset=name):
+                source = generate_design_gsl(design_type=name)["source"]
+                self.assertEqual(self.compile(source).gsl_version, "0.7")
+
+    def test_reference_grammar_tracks_parser(self):
+        import re
+        from gsl.parser import NODE_KINDS
+        from gsl.registry import load_property_registry
+        from gsl import __spec_version__
+        grammar = (ROOT / "grammar/gsl.ebnf").read_text()
+        kinds = grammar.split("node_kind   =", 1)[1].split(";", 1)[0]
+        self.assertEqual(set(re.findall(r'"(\w+)"', kinds)), NODE_KINDS)
+        self.assertEqual(load_property_registry()["spec_version"], __spec_version__)

@@ -1,4 +1,4 @@
-"""Print production preflight engine for GSL v0.1."""
+"""Print production preflight engine for GSL v0.7."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .diagnostics import Diagnostic
+from .diagnostics import Diagnostic, ExitCode, GSLError
 from .gir import GIRDocument, GIRNode
 
 
@@ -35,7 +35,7 @@ class PreflightReport:
 def run_preflight(
     gir: GIRDocument,
     min_effective_ppi: Optional[float] = None,
-    max_total_ink_coverage: float = 300.0,
+    max_total_ink_coverage: Optional[float] = None,
     require_cmyk: bool = False,
     profile_name: str = "default-press",
 ) -> PreflightReport:
@@ -53,25 +53,34 @@ def run_preflight(
 
     base_dir = Path(gir.base_dir)
 
-    # Check working / output ICC profiles if declared
+    from .icc import profile, project_asset, output_profile
+    if max_total_ink_coverage is None:
+        max_total_ink_coverage = (press_prof.max_total_ink_coverage if press_prof else None) or 300.0
     if gir.working_profile:
         checks += 1
-        if not (base_dir / gir.working_profile).exists():
-            warnings.append(
-                Diagnostic("GSL-PRE-001", "warning", f"Working ICC profile not found on disk: '{gir.working_profile}'")
-            )
+        try:
+            profile(project_asset(gir, gir.working_profile), cmyk=False)
+        except GSLError as exc:
+            errors.extend(exc.diagnostics)
     if press_prof and press_prof.output_intent:
         checks += 1
-        if not (base_dir / press_prof.output_intent).exists():
-            warnings.append(
-                Diagnostic("GSL-PRE-002", "warning", f"Output-intent ICC profile not found on disk: '{press_prof.output_intent}'")
-            )
+        try:
+            selected, description = output_profile(gir)
+            if selected != project_asset(gir, press_prof.output_intent):
+                warnings.append(Diagnostic("GSL-PRE-002", "warning", f"Using fallback {description}"))
+        except GSLError as exc:
+            errors.extend(exc.diagnostics)
 
     def inspect_node(node: GIRNode, page_w: float, page_h: float, bleed: float) -> None:
         nonlocal checks
         if not node.visible:
             return
 
+        if node.shadow and (node.kind not in ("rect", "ellipse", "circle") or node.shadow.blur_mm > 0):
+            reject = press_prof and press_prof.unsupported_effect == "error"
+            (errors if reject else warnings).append(Diagnostic(
+                "GSL-PRE-EFFECT", "error" if reject else "warning",
+                "PDF cannot reproduce this shadow exactly", node.source_span, node.id))
         # 1. Image asset existence & effective PPI
         if node.kind == "image":
             checks += 1
@@ -79,6 +88,8 @@ def run_preflight(
                 errors.append(
                     Diagnostic("GSL-PRE-010", "error", f"Missing raster asset '{node.src}'", node.source_span, node.id)
                 )
+            elif node.source_px_size is None:
+                errors.append(Diagnostic("GSL-PRE-012", "error", f"Unreadable image '{node.src}'", node.source_span, node.id))
             elif node.effective_ppi is not None and node.effective_ppi < ppi_threshold:
                 errors.append(
                     Diagnostic(
@@ -98,10 +109,12 @@ def run_preflight(
                     Diagnostic("GSL-PRE-020", "error", f"Text frame '{node.id}' overflows its bounds", node.source_span, node.id)
                 )
             checks += 1
+            if node.missing_glyphs:
+                errors.append(Diagnostic("GSL-PRE-023", "error", f"{node.missing_glyphs} missing glyphs", node.source_span, node.id))
             if node.font_is_fallback:
                 msg = f"Requested font '{node.font_family}' not installed; fallback would occur"
                 if font_policy == "embed-required":
-                    warnings.append(Diagnostic("GSL-PRE-021", "warning", msg, node.source_span, node.id))
+                    errors.append(Diagnostic("GSL-PRE-021", "error", msg, node.source_span, node.id))
                 else:
                     warnings.append(Diagnostic("GSL-PRE-022", "warning", msg, node.source_span, node.id))
 
@@ -166,3 +179,12 @@ def run_preflight(
         errors=errors,
         warnings=warnings,
     )
+
+
+def enforce_output(gir, strict=False):
+    press = gir.outputs.get("press") or next(iter(gir.outputs.values()), None)
+    report = run_preflight(gir)
+    errors = [d for d in report.errors if strict or d.code in ("GSL-PRE-021", "GSL-PRE-EFFECT")
+              or (d.code == "GSL-PRE-030" and press and press.max_total_ink_coverage is not None)]
+    if errors:
+        raise GSLError(errors, ExitCode.PREFLIGHT_FAILURE)

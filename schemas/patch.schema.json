@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "array",
+  "items": {
+    "oneOf": [
+      {
+        "type": "object",
+        "required": [
+          "op",
+          "node_id",
+          "property",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "set-prop"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "property": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "op",
+          "palette",
+          "token",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "set-token"
+          },
+          "palette": {
+            "type": "string",
+            "minLength": 1
+          },
+          "token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "op",
+          "parent_id",
+          "source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "add-node"
+          },
+          "parent_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "op",
+          "node_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "remove-node"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    ]
+  }
+}

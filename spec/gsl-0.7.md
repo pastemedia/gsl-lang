@@ -1,0 +1,42 @@
+# GSL 0.7 language and compatibility guide
+
+The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. Declare one numeric version with `@version 0.7;`. Unversioned files retain the legacy 0.2 default. An unknown version produces a warning and fails strict checking. Version selection controls compatibility checks. Earlier versions can still use extension syntax. GIR remains 0.2 with optional text and output fields. Compile again from source to upgrade old GIR files. The independent Rust 0.6 renderer implements a subset. Use the Python compiler for 0.7 features.
+
+## Source, layout and identity
+
+See [the complete example](../examples/multilingual/label.gsl). Declarations are resolved on a copy of the parsed source. The formatter retains tokens, instances and constraints. Like earlier versions, formatting normalizes whitespace and removes comments.
+
+- A named `@tokens brand { gap: 3mm; ink: black; }` block binds individual values of any supported type. Use `brand.gap` or `brand.ink` in a property. References can point forward. Cyclic and missing members are errors. Property type checking follows substitution.
+- Declare `@component tag(price, colour) { ... }`. Use `instance retail { component: tag; at: 5mm 6mm; price: "₹ 50"; colour: brand.ink; }`. Each parameter takes one named value, checked at its use site. The names `at` and `component` are reserved. The instance becomes a group. Child `amount` becomes `retail__amount`. Patch the source instance arguments to change a single copy. Recursive expansion is prohibited.
+- In 0.7 source, use document-wide unique node IDs. Older versions allow reuse across pages. Masters and templates have local definition scopes. Repeated legacy uses receive numbered IDs in traversal order. Choose named instances for persistent identities. Ambiguous source patches fail.
+- Use `left`, `top`, `width` and `height` on text, images, rectangles and groups. A value can be a length or a sibling frame field followed by an optional signed length, such as `top: heading.bottom + 4mm;`. References include right and bottom. Evaluation uses local explicit frames before transforms, flow or grid positioning. Forward references work. Cycles, missing dimensions, negative constrained sizes and conflicts with `at` or `size` fail. Omitted positions default to zero. A text frame can omit height to leave it unbounded.
+
+## Typography
+
+Use quoted family names in fallback order, `direction: auto;` (or `ltr`, `rtl`) and an OpenType string such as `font-features: "kern=1,liga=1";`. Complex text, explicit direction, features or a family list select Pango with HarfBuzz and Cairo. The installed fonts determine coverage. Preflight reports missing glyphs. Shaped lines are emitted as outlines in PDF and SVG and rasterized from those outlines in PNG. SVG includes an accessible label. PDF outlines lose text selection and search. Ordinary Latin text keeps the existing native text path. Keep the source and fonts for editing.
+
+## Production checks
+
+`gsl check --strict` checks language compatibility, types and declarations. `gsl preflight file.gsl --json` checks resources, effective PPI, overflow, colour and print policies. `gsl export --strict` requires successful strict compilation and preflight before writing. Warnings alone do not fail preflight.
+
+The press output takes precedence, followed by the first declared output. An omitted output intent selects the bundled CMYK profile. Missing explicit profiles fail PDF export and proofing unless the output sets `missing-profile: allow-fallback;`. Invalid, non-CMYK or out-of-project output profiles fail even with fallback enabled. An explicit proof override must exist. The PDF output intent identifies the profile actually embedded. Selecting an output intent does not convert every author colour to that profile.
+
+Use `missing-font: error;` to reject unresolved families, `maximum-ink-coverage: 280%;` for the CMYK channel sum on solid fills and strokes, and `unsupported-effect: error;` to reject PDF shadow approximations. This effect check covers blurred shadows and unsupported shadow shapes. The ink check does not simulate overlapping ink, transparency or press conditions.
+
+For independent PDF/X-4 validation, supply a trusted executable or wrapper that accepts a single absolute PDF path and exits zero only on compliance.
+
+```sh
+gsl export examples/multilingual/label.gsl --format pdf --out label.pdf --pdfx-validator /path/to/validator
+```
+
+The validator runs without a shell on a staged PDF, with a 120 second timeout. Failure preserves previous artwork. The validator is external and must be installed separately. Metadata by itself is insufficient to establish PDF/X-4 compliance.
+
+## Editing protocol
+
+The [patch schema](../schemas/patch.schema.json) defines an array of operations. Values are GSL source strings. For example, change one instance with the following operation.
+
+```json
+[{"op":"set-prop","node_id":"small","property":"price","value":"\"₹ 125\""}]
+```
+
+Use the source SHA-256 revision from Studio compile or critique, or `GSLProject.revision`, with `expected_revision` in Studio or the SDK. The CLI accepts `--expected-revision`. The revision covers the supplied UTF-8 source, excluding external assets. All operations must succeed and the formatted result must compile before replacement. CLI and SDK strict mode also require preflight. Studio returns the updated source, revision and preflight report. The server is stateless. Clients must discard stale responses if the editor has changed.

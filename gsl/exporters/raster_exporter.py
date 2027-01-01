@@ -12,6 +12,8 @@ Supports:
 
 from __future__ import annotations
 
+from ..typography import shaped, raster
+
 import math
 import re
 from pathlib import Path
@@ -373,6 +375,8 @@ def _draw_node(
                     alpha = fitted.getchannel("A").point(lambda a: int(round(a * eff_op)))
                     fitted.putalpha(alpha)
                 overlay.paste(fitted, (int(round(tx(node.x_mm))), int(round(ty(node.y_mm)))), fitted)
+    elif node.kind == "text" and shaped(node):
+        raster(node, overlay, tx(node.x_mm), ty(node.y_mm), ppi, fill_rgba or (0, 0, 0, int(255 * eff_op)))
     elif node.kind == "text":
         font_px = max(6, int(round(Length.from_value(node.font_size_pt, "pt").to_pixels_float(ppi))))
         pil_font = None

@@ -11,6 +11,8 @@ Preserves:
 
 from __future__ import annotations
 
+from ..typography import shaped, outlines
+
 import hashlib
 from io import BytesIO
 from pathlib import Path
@@ -471,6 +473,16 @@ def _draw_node_pdf(
                     anchor="c",
                     mask="auto",
                 )
+    elif node.kind == "text" and shaped(node):
+        if node.overflow == "clip" and w_pt > 0 and h_pt > 0:
+            clip = c.beginPath()
+            clip.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt)
+            c.clipPath(clip, stroke=0, fill=0)
+        path = c.beginPath()
+        commands = dict(M=path.moveTo, L=path.lineTo, C=path.curveTo, Z=path.close)
+        for op, points in outlines(node):
+            commands[op](*(x_pt + v if j % 2 == 0 else y_top_pt - v for j, v in enumerate(points)))
+        c.drawPath(path, fill=1, stroke=0, fillMode=1)
     elif node.kind == "text":
         if font_policy == "embed-required" and node.font_is_fallback and not node.resolved_font_path:
             raise GSLError(
@@ -532,10 +544,9 @@ def _draw_node_pdf(
 
 def _attach_pdfx4_output_intent(writer: PdfWriter, icc_path: Optional[Path] = None) -> None:
     """Stamp ISO 15930-7 PDF/X-4 OutputIntent with embedded CMYK ICC profile & metadata."""
-    profile_file = icc_path if (icc_path and icc_path.exists()) else DEFAULT_CMYK_ICC
-    if not profile_file.exists():
-        return
-
+    from ..icc import profile
+    profile_file = icc_path or DEFAULT_CMYK_ICC
+    description = profile(profile_file)
     icc_bytes = profile_file.read_bytes()
     icc_stream = DecodedStreamObject()
     icc_stream.set_data(icc_bytes)
@@ -546,8 +557,8 @@ def _attach_pdfx4_output_intent(writer: PdfWriter, icc_path: Optional[Path] = No
     intent = DictionaryObject({
         NameObject("/Type"): NameObject("/OutputIntent"),
         NameObject("/S"): NameObject("/GTS_PDFX"),
-        NameObject("/OutputConditionIdentifier"): TextStringObject("GSL CMYK Coated (PDF/X-4)"),
-        NameObject("/OutputCondition"): TextStringObject("GSL Default CMYK Press Profile"),
+        NameObject("/OutputConditionIdentifier"): TextStringObject(description),
+        NameObject("/OutputCondition"): TextStringObject(description),
         NameObject("/RegistryName"): TextStringObject("http://www.color.org"),
         NameObject("/Info"): TextStringObject("GSL Print-Native PDF/X-4 OutputIntent"),
         NameObject("/DestOutputProfile"): icc_ref,
@@ -664,7 +675,12 @@ def export_pdf(
     out_path: str | Path,
     include_bleed: bool = True,
     crop_marks: Optional[bool] = None,
+    validator: Optional[str] = None,
 ) -> Path:
+    from ..icc import output_profile
+    from ..preflight import enforce_output
+    icc_path, _ = output_profile(gir)
+    enforce_output(gir)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp_fh = tempfile.NamedTemporaryFile(dir=out.parent, prefix=".gsl_", suffix=".tmp.pdf", delete=False)
@@ -750,16 +766,21 @@ def export_pdf(
             added_page = writer.add_page(p)
             _attach_spot_separations(writer, added_page, s_reg, s_ops, blend_registry=b_reg)
 
-        icc_path: Optional[Path] = None
-        if press_prof and press_prof.output_intent:
-            base_resolved = Path(gir.base_dir).resolve()
-            candidate = (base_resolved / press_prof.output_intent).resolve()
-            if candidate.is_relative_to(base_resolved) and candidate.exists():
-                icc_path = candidate
         _attach_pdfx4_output_intent(writer, icc_path=icc_path)
 
-        with out.open("wb") as fh:
-            writer.write(fh)
+        # Stage on the destination filesystem so rejection leaves prior artwork intact.
+        with tempfile.TemporaryDirectory(dir=out.parent) as stage:
+            candidate = Path(stage) / "output.pdf"
+            with candidate.open("wb") as fh:
+                writer.write(fh)
+            if validator:
+                import subprocess
+                try:
+                    subprocess.run([validator, str(candidate.resolve())], check=True, timeout=120)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise GSLError([Diagnostic("GSL-PDF-VALIDATION", "error", str(exc))],
+                                   ExitCode.PREFLIGHT_FAILURE) from exc
+            candidate.replace(out)
     finally:
         tmp_out.unlink(missing_ok=True)
     return out

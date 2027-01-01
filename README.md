@@ -1,8 +1,21 @@
-# GSL — Graphic Styling Language (v0.6.0)
+# GSL — Graphic Styling Language (v0.7.0)
 
 **Standalone-first, HTML-compatible, print-native, AI-friendly graphic composition and styling language.**
 
-## Full Feature Matrix (v0.1 – v0.6)
+## GSL 0.7 reference compiler
+
+See the [language and compatibility guide](spec/gsl-0.7.md) and [multilingual example](examples/multilingual/label.gsl). Install Python 3.10+, Pango 1.50+, Cairo and the relevant fonts. The renderer integration test uses Poppler.
+
+```bash
+# Debian or Ubuntu
+sudo apt-get install libpangocairo-1.0-0 fonts-noto-core fonts-noto-cjk fonts-dejavu-core poppler-utils
+python3 -m pip install -e .
+python3 -m gsl export examples/multilingual/label.gsl --strict --format pdf --out label.pdf
+```
+
+PDF/X-4 metadata alone does not demonstrate standards compliance. Use an independent validator before production.
+
+## Feature Matrix (v0.1 – v0.7)
 
 - **Core Compiler & Unified GIR v0.2**: Formal EBNF grammar (`grammar/gsl.ebnf`), property registry (`spec/property_registry.json`), JSON schema (`schemas/gir.schema.json`), exact rational units (`1in = 25.4mm = 72pt = 96px`), CMYK/Lab/Spot colour model, and curated print swatches (`gsl/swatches.py`).
 - **Complete Graphic Design Primitives (v0.6)**: `linear-gradient(...)` & `radial-gradient(...)` fills (SVG, Raster, and clipped PDF `/Shading`), drop `shadow`, `blend` modes (`multiply`, `screen`, `overlay`, `darken`, `lighten` in SVG, Raster, and PDF `/ExtGState /BM`), `rotate` (`deg`/`rad`), `stroke-dasharray`/`linecap`/`linejoin`, Bézier `path` parity, `polygon`, `star`, `table`, `letter-spacing`/`text-transform`/`text-decoration`, multi-column `columns`, and vector `qrcode` + `barcode` (Code 128B) nodes.
@@ -16,7 +29,7 @@
 ## Quick Start
 
 ```bash
-# Run all 44 conformance tests (v0.1 – v0.6)
+# Run the Python conformance suite
 python3 -m unittest discover -s tests -v
 
 # Generate a complete graphic design from a prompt

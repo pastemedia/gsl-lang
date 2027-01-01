@@ -1,4 +1,4 @@
-"""Lexer / tokenizer for GSL v0.1 with Unicode escapes, explicit units, and source spans."""
+"""Lexer / tokenizer for GSL v0.7 with Unicode escapes, explicit units, and source spans."""
 
 from __future__ import annotations
 
@@ -212,6 +212,11 @@ def tokenize(source: str, filename: str = "<memory>") -> List[Token]:
                 continue
             advance()
             tokens.append(Token("DOT", ".", make_span(s_line, s_col)))
+            continue
+
+        if ch in "+-" and i + 1 < n and source[i + 1].isspace():
+            advance()
+            tokens.append(Token("OFFSET", ch, make_span(s_line, s_col)))
             continue
 
         # Number (optional leading - or + followed by digit)

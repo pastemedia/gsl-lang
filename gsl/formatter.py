@@ -1,4 +1,4 @@
-"""Canonical deterministic formatter for GSL v0.1 (`gsl fmt`)."""
+"""Canonical deterministic formatter for GSL v0.7 (`gsl fmt`)."""
 
 from __future__ import annotations
 

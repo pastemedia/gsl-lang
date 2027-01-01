@@ -1,4 +1,4 @@
-"""Recursive descent parser for GSL v0.2 with local @import cycle detection."""
+"""Recursive descent parser for GSL v0.7 with local @import cycle detection."""
 
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ NODE_KINDS = frozenset(
         "star",
         "output",
         "use",
+        "instance",
     }
 )
 
@@ -188,6 +189,15 @@ class Parser:
         self.expect("COLON", f"Expected ':' after property '{name_tok.value}'")
         values: List[ValueExpr] = []
         while self.peek().kind not in ("SEMI", "RBRACE", "EOF"):
+            if self.peek().kind == "OFFSET" and len(values) == 1 and isinstance(values[0], ReferenceValue):
+                sign = self.advance().value
+                offset = self.parse_value()
+                if not isinstance(offset, NumberValue) or offset.raw.startswith(("+", "-")):
+                    raise GSLError([Diagnostic("GSL-PARSE-008", "error", "Expected unsigned offset", offset.span)], ExitCode.SYNTAX_OR_TYPE_ERROR)
+                offset.raw = sign + offset.raw
+                offset.value = float(offset.raw)
+                values.append(offset)
+                continue
             values.append(self.parse_value())
             if self.peek().kind == "COMMA":
                 self.advance()

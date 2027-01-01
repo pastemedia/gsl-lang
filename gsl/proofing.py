@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from .diagnostics import Diagnostic, ExitCode, GSLError
 from typing import Dict, Optional
 
 import numpy as np
@@ -16,9 +18,9 @@ from PIL import Image, ImageCms
 
 from .exporters.raster_exporter import render_raster
 from .gir import GIRDocument
+from .icc import DEFAULT_CMYK_ICC, output_profile
 
 PROFILES_DIR = Path(__file__).resolve().parent / "profiles"
-DEFAULT_CMYK_ICC = PROFILES_DIR / "default_cmyk.icc"
 DEFAULT_SRGB_ICC = PROFILES_DIR / "srgb.icc"
 
 INTENT_MAP = {
@@ -66,30 +68,19 @@ def generate_soft_proof(
     page_index: int = 0,
 ) -> ProofReport:
     """Render a press soft-proof image with Little CMS ICC transform and OOG overlay."""
+    prof_path, _ = output_profile(gir, icc_profile)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp_src = out.with_suffix(".proof_src.png")
-    render_raster(gir, tmp_src, fmt="png", ppi=ppi, page_index=page_index, include_bleed=False)
+    with TemporaryDirectory(dir=out.parent) as stage:
+        tmp_src = Path(stage) / "source.png"
+        render_raster(gir, tmp_src, fmt="png", ppi=ppi, page_index=page_index, include_bleed=False)
+        with Image.open(tmp_src) as im:
+            rgb = im.convert("RGB")
 
     lcms_ver = getattr(ImageCms.core, "littlecms_version", "unknown")
     icc_used = False
     icc_name = "none"
 
-    with Image.open(tmp_src) as im:
-        rgb = im.convert("RGB")
-
-    # 1. Resolve ICC profile: explicit argument -> document output-intent -> bundled default_cmyk.icc
-    prof_path: Optional[Path] = None
-    if icc_profile and Path(icc_profile).exists():
-        prof_path = Path(icc_profile)
-    else:
-        press_prof = gir.outputs.get("press")
-        if press_prof and press_prof.output_intent:
-            cand = (Path(gir.base_dir) / press_prof.output_intent).resolve()
-            if cand.exists():
-                prof_path = cand
-        if prof_path is None and DEFAULT_CMYK_ICC.exists():
-            prof_path = DEFAULT_CMYK_ICC
 
     # Measure pre-transform out-of-gamut pixels before press gamut compression
     src_arr = np.asarray(rgb, dtype=np.float32) / 255.0
@@ -119,8 +110,9 @@ def generate_soft_proof(
             proof_arr_check = np.asarray(proof_img, dtype=np.float32) / 255.0
             delta = np.linalg.norm(src_arr - proof_arr_check, axis=2)
             oog_mask = oog_mask | ((delta > 0.22) & (sat > 0.75))
-        except Exception:
-            proof_img = rgb.copy()
+        except (ImageCms.PyCMSError, OSError, ValueError) as exc:
+            raise GSLError([Diagnostic("GSL-ICC-003", "error", f"ICC transform failed: {exc}")],
+                           ExitCode.RESOURCE_ERROR) from exc
     else:
         proof_img = rgb.copy()
 
@@ -142,7 +134,6 @@ def generate_soft_proof(
 
     out_img = Image.fromarray((arr * 255.0).round().astype(np.uint8), mode="RGB")
     out_img.save(out, format="PNG", dpi=(ppi, ppi))
-    tmp_src.unlink(missing_ok=True)
 
     return ProofReport(
         document_id=gir.id,

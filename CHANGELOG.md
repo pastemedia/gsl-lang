@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.0 (unreleased)
+- Added token blocks, components with named arguments and sibling frame constraints in the Python compiler.
+- Added shared multilingual text outlines, font fallback chains and OpenType controls.
+- Enforced version, identity, ICC and production policies with optional external PDF/X validation.
+- Added patch revision checks, operation schema, atomic file replacement and Studio preflight results.
+- See [compatibility and migration notes](spec/gsl-0.7.md).
+
 ## v0.6.0
 - **Rich Visual Primitives**: Added `linear-gradient(...)` & `radial-gradient(...)` fills (SVG `<defs>` + NumPy raster clipping), Gaussian-blurred drop `shadow`, float-math `blend` modes (`multiply`, `screen`, `overlay`, `darken`, `lighten`), `stroke-dasharray`, `stroke-linecap`, `stroke-linejoin`, and cubic/quadratic Bézier `path` parity across SVG, Raster, and PDF.
 - **QR Code & Code 128B Barcode Nodes**: Added zero-dependency pure-Python `encode_qr` (ISO/IEC 18004 Byte-mode V1–V4 with Reed-Solomon GF(256) ECC) and `encode_code128` (ISO/IEC 15417) in `gsl/barcodes.py` with native vector rendering across SVG, Raster, and PDF.

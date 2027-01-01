@@ -1,0 +1,89 @@
+"""Shared Pango/HarfBuzz shaping and Cairo outlines in typographic points."""
+from .diagnostics import Diagnostic, GSLError
+
+
+def shaped(node):
+    return bool(node.font_features or node.direction != "auto" or "," in node.font_family
+                or any(ord(c) >= 0x300 for c in node.content))
+
+
+def layout(node, text):
+    try:
+        import cairocffi as cairo
+        import pangocffi as p
+        import pangocairocffi as pc
+    except (ImportError, OSError) as exc:
+        raise GSLError([Diagnostic("GSL-TEXT-001", "error", "Install Pango and Cairo to shape text")]) from exc
+    ctx = cairo.Context(cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, None))
+    line = pc.create_layout(ctx)
+    font = p.FontDescription()
+    font.family = node.font_family
+    font.weight = node.font_weight
+    font.set_absolute_size(1024 * 128)
+    line.font_description = font
+    if node.direction != "auto":
+        p.pango.pango_layout_set_auto_dir(line.pointer, False)
+        p.pango.pango_context_set_base_dir(line.context.pointer, int(node.direction == "rtl"))
+    attrs = p.AttrList()
+    end = len(text.encode())
+    if node.font_features:
+        attrs.insert(p.Attribute.from_font_features(node.font_features, 0, end))
+    if node.letter_spacing_pt:
+        attrs.insert(p.Attribute.from_letter_spacing(round(node.letter_spacing_pt * 131072 / node.font_size_pt), 0, end))
+    line.attributes = attrs
+    line.text = text
+    return ctx, line, p, pc
+
+
+def wrap(node):
+    ctx, line, p, _ = layout(node, node.content)
+    if node.w_mm > 0:
+        line.width = min(2**31-1, round(node.w_mm * 72 / 25.4 * 131072 / node.font_size_pt))
+        line.wrap = p.WrapMode.WORD_CHAR
+    data = node.content.encode()
+    result = []
+    for index in range(line.get_line_count()):
+        row = p.pango.pango_layout_get_line_readonly(line.pointer, index)
+        offset = p.pango.pango_layout_line_get_start_index(row)
+        length = p.pango.pango_layout_line_get_length(row)
+        result.append(data[offset:offset + length].decode().rstrip())
+    node.missing_glyphs = p.pango.pango_layout_get_unknown_glyphs_count(line.pointer)
+    return result
+
+
+def outlines(node):
+    """Yield M/L/C/Z commands relative to the top left of the frame."""
+    scale = node.font_size_pt / 128
+    for i, text in enumerate(node.wrapped_lines or [node.content]):
+        ctx, line, _, pc = layout(node, text)
+        width = line.get_size()[0] / 1024 * scale
+        gap = node.w_mm * 72 / 25.4 - width if node.w_mm else 0
+        x = gap * {"right": 1, "center": .5}.get(node.text_align, 0)
+        baseline = (i * node.line_height + .85) * node.font_size_pt
+        y = baseline - line.get_baseline() / 1024 * scale
+        pc.layout_path(ctx, line)
+        if node.text_decoration in ("underline", "line-through"):
+            offset = 15 if node.text_decoration == "underline" else -38
+            ctx.rectangle(0, line.get_baseline() / 1024 + offset, width / scale, 6)
+        for op, points in ctx.copy_path():
+            yield "MLCZ"[op], tuple(v * scale + (x if j % 2 == 0 else y) for j, v in enumerate(points))
+
+
+def raster(node, overlay, x, y, ppi, color):
+    from PIL import Image
+    import cairocffi as cairo
+    surface = cairo.ImageSurface(cairo.FORMAT_A8, *overlay.size)
+    ctx = cairo.Context(surface)
+    ctx.translate(x, y)
+    ctx.scale(ppi / 72, ppi / 72)
+    if node.overflow == "clip" and node.w_mm and node.h_mm:
+        ctx.rectangle(0, 0, node.w_mm * 72 / 25.4, node.h_mm * 72 / 25.4)
+        ctx.clip()
+    commands = dict(M=ctx.move_to, L=ctx.line_to, C=ctx.curve_to, Z=ctx.close_path)
+    for op, points in outlines(node):
+        commands[op](*points)
+    ctx.fill()
+    surface.flush()
+    mask = Image.frombytes("L", overlay.size, bytes(surface.get_data()), "raw", "L", surface.get_stride())
+    overlay.paste(color[:3] + (255,), (0, 0, *overlay.size))
+    overlay.putalpha(mask.point(lambda a: round(a * color[3] / 255)))
