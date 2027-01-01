@@ -10,15 +10,17 @@ Supports:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from io import BytesIO
 import math
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from pypdf import PdfReader, PdfWriter
 from reportlab.lib.colors import CMYKColor
 from reportlab.pdfgen import canvas as rl_canvas
 
 from .diagnostics import Diagnostic, ExitCode, GSLError
-from .exporters.pdf_exporter import _draw_crop_marks, _draw_node_pdf
+from .exporters.pdf_exporter import _attach_gradient_masks, _draw_crop_marks, _draw_node_pdf
 from .gir import GIRDocument, GIRPage
 from .units import mm_to_pt
 
@@ -112,6 +114,21 @@ def _draw_cmyk_color_bar(c: rl_canvas.Canvas, sheet_w_mm: float, sheet_h_mm: flo
     c.restoreState()
 
 
+def _save_sheets(c: rl_canvas.Canvas, out: Path, masks: List[List[str]]) -> None:
+    """Resolve mask names separately for each physical sheet side."""
+    if not any(masks):
+        c.save()
+        return
+    reader = PdfReader(BytesIO(c.getpdfdata()))
+    writer = PdfWriter()
+    writer.clone_document_from_reader(reader)
+    writer.pdf_header = reader.pdf_header
+    for page, names in zip(writer.pages, masks, strict=True):
+        _attach_gradient_masks(writer, page, names)
+    with out.open("wb") as stream:
+        writer.write(stream)
+
+
 def _draw_page_clipped(
     c: rl_canvas.Canvas,
     gir: GIRDocument,
@@ -120,6 +137,7 @@ def _draw_page_clipped(
     trim_y_pt: float,
     bleed_mm: float,
     font_policy: str,
+    alpha_shadings: List[str],
 ) -> None:
     trim_w_pt = mm_to_pt(page.trim_box.w_mm)
     trim_h_pt = mm_to_pt(page.trim_box.h_mm)
@@ -135,7 +153,8 @@ def _draw_page_clipped(
         if not layer.visible:
             continue
         for node in layer.nodes:
-            _draw_node_pdf(c, node, gir.base_dir, trim_x_pt, trim_top_y, layer.opacity, font_policy)
+            _draw_node_pdf(c, node, gir.base_dir, trim_x_pt, trim_top_y, layer.opacity, font_policy,
+                           alpha_shadings=alpha_shadings)
     c.restoreState()
 
 
@@ -186,7 +205,8 @@ def impose_step_and_repeat(
     press_prof = gir.outputs.get("press")
     font_policy = press_prof.font_policy if press_prof else "allow-fallback"
 
-    c = rl_canvas.Canvas(str(out), pagesize=(mm_to_pt(sheet_w), mm_to_pt(sheet_h)))
+    masks: List[List[str]] = []
+    c = rl_canvas.Canvas(str(out), pdfVersion=(1, 4), pagesize=(mm_to_pt(sheet_w), mm_to_pt(sheet_h)))
     c.setTitle(f"{gir.id} — {cols}x{rows} ({cols*rows}-up) on {sheet}")
     c.setAuthor("GSL Imposition Engine v0.4")
 
@@ -195,6 +215,7 @@ def impose_step_and_repeat(
         sides.append(("BACK", back_page, back_offset_x_mm, back_offset_y_mm, True))
 
     for side_label, pg, off_x, off_y, mirror_cols in sides:
+        masks.append([])
         for r in range(rows):
             for col in range(cols):
                 target_col = (cols - 1 - col) if mirror_cols else col
@@ -202,7 +223,7 @@ def impose_step_and_repeat(
                 ty_mm = start_y + r * (item_h + gutter_mm) + off_y
                 tx_pt = mm_to_pt(tx_mm)
                 ty_pt = mm_to_pt(ty_mm)
-                _draw_page_clipped(c, gir, pg, tx_pt, ty_pt, bleed, font_policy)
+                _draw_page_clipped(c, gir, pg, tx_pt, ty_pt, bleed, font_policy, masks[-1])
                 _draw_crop_marks(c, tx_pt, ty_pt, mm_to_pt(item_w), mm_to_pt(item_h))
 
         _draw_registration_target(c, mm_to_pt(6.0), mm_to_pt(sheet_h / 2.0))
@@ -228,7 +249,7 @@ def impose_step_and_repeat(
         c.restoreState()
         c.showPage()
 
-    c.save()
+    _save_sheets(c, out, masks)
 
     return ImpositionSummary(
         mode="step-and-repeat",
@@ -279,7 +300,8 @@ def impose_saddle_stitch(
     press_prof = gir.outputs.get("press")
     font_policy = press_prof.font_policy if press_prof else "allow-fallback"
 
-    c = rl_canvas.Canvas(str(out), pagesize=(mm_to_pt(sheet_w), mm_to_pt(sheet_h)))
+    masks: List[List[str]] = []
+    c = rl_canvas.Canvas(str(out), pdfVersion=(1, 4), pagesize=(mm_to_pt(sheet_w), mm_to_pt(sheet_h)))
     c.setTitle(f"{gir.id} — Saddle-Stitch Imposition")
     c.setAuthor("GSL Imposition Engine v0.4")
 
@@ -287,6 +309,7 @@ def impose_saddle_stitch(
     base_y = (sheet_h - ph) / 2.0
 
     for sp_idx, (left_idx, right_idx) in enumerate(spreads):
+        masks.append([])
         sheet_num = sp_idx // 2
         side = "FRONT" if sp_idx % 2 == 0 else "BACK"
         creep_shift = sheet_num * creep_per_sheet_mm
@@ -296,10 +319,10 @@ def impose_saddle_stitch(
 
         if left_idx is not None:
             pg = gir.pages[left_idx]
-            _draw_page_clipped(c, gir, pg, mm_to_pt(left_x), mm_to_pt(base_y), pg.bleed_mm, font_policy)
+            _draw_page_clipped(c, gir, pg, mm_to_pt(left_x), mm_to_pt(base_y), pg.bleed_mm, font_policy, masks[-1])
         if right_idx is not None:
             pg = gir.pages[right_idx]
-            _draw_page_clipped(c, gir, pg, mm_to_pt(right_x), mm_to_pt(base_y), pg.bleed_mm, font_policy)
+            _draw_page_clipped(c, gir, pg, mm_to_pt(right_x), mm_to_pt(base_y), pg.bleed_mm, font_policy, masks[-1])
 
         _draw_crop_marks(c, mm_to_pt(base_left_x), mm_to_pt(base_y), mm_to_pt(spread_w), mm_to_pt(ph))
         spine_x = mm_to_pt(base_left_x + pw)
@@ -329,7 +352,7 @@ def impose_saddle_stitch(
         c.restoreState()
         c.showPage()
 
-    c.save()
+    _save_sheets(c, out, masks)
     return ImpositionSummary(
         mode="saddle-stitch",
         sheet_mm=(sheet_w, sheet_h),

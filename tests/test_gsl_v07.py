@@ -179,3 +179,31 @@ class Stabilization(unittest.TestCase):
         with Image.open(self.root / "dash.png") as raster:
             self.assertEqual(raster.getpixel((5, 50))[0], 0)
             self.assertEqual(raster.getpixel((15, 50))[0], 255)
+
+    def test_imposed_gradient_masks(self):
+        from gsl.imposition import impose_saddle_stitch, impose_step_and_repeat
+
+        source = document("""rect fade { size: 25.4mm 25.4mm;
+            fill: linear-gradient(90deg, rgba(255,0,0,1), rgba(255,0,0,0)); }""")
+        doc = self.compile(source.replace("100mm 60mm", "25.4mm 25.4mm"))
+        doc.pages.append(doc.pages[0])
+        for impose, options, origins in [
+            (impose_step_and_repeat, dict(duplex=True, gutter_mm=0), [[50, 150], [50, 150]]),
+            (impose_saddle_stitch, {}, [[150], [50]]),
+        ]:
+            with self.subTest(mode=impose.__name__):
+                pdf = self.root / "sheet.pdf"
+                impose(doc, pdf, sheet="76.2x50.8", color_bar=False, **options)
+                self.assertTrue(pdf.read_bytes().startswith(b"%PDF-1.4"))
+                pages = PdfReader(pdf).pages
+                self.assertEqual(len(pages), 2)
+                subprocess.run(["pdftoppm", "-png", "-r", "100", str(pdf),
+                                str(self.root / "sheet")], check=True)
+                for side, starts in enumerate(origins, 1):
+                    states = pages[side - 1]["/Resources"]["/ExtGState"]
+                    self.assertEqual(sum(k.startswith("/GSLAlpha") for k in states), len(starts))
+                    with Image.open(self.root / f"sheet-{side}.png") as image:
+                        for start in starts:
+                            for x in (10, 50, 90):
+                                green = image.getpixel((start + x, 100))[1]
+                                self.assertAlmostEqual(green, x * 2.55, delta=5)
