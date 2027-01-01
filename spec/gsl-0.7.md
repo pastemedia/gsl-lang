@@ -1,6 +1,6 @@
 # GSL 0.7 language and compatibility guide
 
-The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. Declare one numeric version with `@version 0.7;`. Unversioned files retain the legacy 0.2 default. An unknown version produces a warning and fails strict checking. Version selection controls compatibility checks. Earlier versions can still use extension syntax. GIR remains 0.2 with optional text and output fields. Compile again from source to upgrade old GIR files. The independent Rust 0.6 renderer implements a subset. Use the Python compiler for 0.7 features.
+The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. Declare one numeric version with `@version 0.7;`. Unversioned files retain the legacy 0.2 default. An unknown version produces a warning and fails strict checking. Version selection controls compatibility checks. Earlier versions can still use extension syntax. GIR remains 0.2 with optional text and output fields. Compile again from source to upgrade old GIR files. The native Rust CLI and FFI support a subset of 0.7 including token blocks, named component instances and explicit sibling frames in page artwork. Place definitions before the document. Native SVG uses browser text with family lists and RTL positioning. Use the Python compiler for shaped outlines, full semantic validation and production output. Native GIR stores node properties as strings and is not interchangeable with the Python renderer’s complete GIR.
 
 ## Source, layout and identity
 

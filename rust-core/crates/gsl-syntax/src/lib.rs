@@ -2,6 +2,7 @@
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
+    Offset,
     AtIdent,
     Ident,
     String,
@@ -99,6 +100,11 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             ':' => { out.push(Token { kind: TokenKind::Colon, lexeme: ":".into(), line, col }); i += 1; col += 1; }
             ';' => { out.push(Token { kind: TokenKind::Semicolon, lexeme: ";".into(), line, col }); i += 1; col += 1; }
             ',' => { out.push(Token { kind: TokenKind::Comma, lexeme: ",".into(), line, col }); i += 1; col += 1; }
+            '+' | '-' if bytes.get(i + 1).is_some_and(u8::is_ascii_whitespace) => {
+                out.push(Token { kind: TokenKind::Offset, lexeme: ch.to_string(), line, col });
+                i += 1;
+                col += 1;
+            }
             '/' => { out.push(Token { kind: TokenKind::Slash, lexeme: "/".into(), line, col }); i += 1; col += 1; }
             '"' => {
                 i += 1;
@@ -135,7 +141,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 }
                 out.push(Token { kind: TokenKind::AtIdent, lexeme: src[start..i].into(), line, col: start_col });
             }
-            c if c.is_ascii_digit() || (c == '-' && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit()) => {
+            c if c.is_ascii_digit() || (matches!(c, '-' | '+') && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit()) => {
                 let start = i;
                 i += 1;
                 col += 1;
@@ -211,6 +217,10 @@ impl Parser {
         } else {
             String::new()
         };
+        self.node_body(kind, id)
+    }
+
+    fn node_body(&mut self, kind: String, id: String) -> Result<NodeAst, String> {
         self.expect(TokenKind::LBrace)?;
         let mut props = Vec::new();
         let mut children = Vec::new();
@@ -350,11 +360,41 @@ fn validate_ids(doc: &DocumentAst) -> Result<(), String> {
     Ok(())
 }
 
+mod lowering;
+
+/// Convert a GSL physical length to millimetres for native layout and rendering.
+pub fn length_mm(raw: &str) -> Result<f64, String> {
+    if raw == "0" {
+        return Ok(0.);
+    }
+    for (unit, scale) in [
+        ("mm", 1.),
+        ("cm", 10.),
+        ("in", 25.4),
+        ("pt", 25.4 / 72.),
+        ("px", 25.4 / 96.),
+    ] {
+        if let Some(num) = raw.strip_suffix(unit) {
+            if let Ok(n) = num.parse::<f64>() {
+                if (n * scale).is_finite() {
+                    return Ok(n * scale);
+                }
+            }
+        }
+    }
+    Err(format!("Expected length, got {raw}"))
+}
+
 pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
     let tokens = tokenize(src)?;
     let mut version = None;
+    let mut defs = lowering::Definitions::default();
     let mut p = Parser { tokens, pos: 0 };
     while p.peek().kind != TokenKind::Eof {
+        if p.peek().kind == TokenKind::AtIdent && matches!(p.peek().lexeme.as_str(), "@component" | "@tokens") {
+            defs.parse(&mut p)?;
+            continue;
+        }
         if p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@version" {
             p.advance();
             let value = p.expect(TokenKind::Number)?.lexeme;
@@ -391,10 +431,11 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
                 }
             }
             p.expect(TokenKind::RBrace)?;
-            let doc = DocumentAst {
+            let mut doc = DocumentAst {
                 gsl_version: version.unwrap_or_else(|| "0.2".into()),
                 id, props, pages,
             };
+            defs.apply(&mut doc)?;
             validate_ids(&doc)?;
             return Ok(doc);
         } else {

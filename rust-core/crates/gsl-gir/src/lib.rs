@@ -58,23 +58,15 @@ fn page_to_json(p: &PageAst) -> String {
 }
 
 fn parse_mm_pair(doc: &DocumentAst, key: &str, default_val: (f64, f64)) -> (f64, f64) {
-    if let Some(prop) = doc.props.iter().find(|p| p.key == key) {
-        let nums: Vec<f64> = prop
-            .value
-            .split_whitespace()
-            .filter_map(|tok| {
-                let s = tok.trim_end_matches("mm");
-                s.parse::<f64>().ok()
-            })
-            .collect();
-        if nums.len() >= 2 {
-            return (nums[0], nums[1]);
-        }
-    }
-    default_val
+    let value = doc.props.iter().find(|p| p.key == key).map(|p| p.value.as_str());
+    parse_two_mm(value, default_val)
 }
 
 fn parse_scalar_prop(doc: &DocumentAst, key: &str, suffix: &str, default_val: f64) -> f64 {
+    if suffix == "mm" {
+        let value = doc.props.iter().find(|p| p.key == key).map(|p| p.value.as_str());
+        return parse_one_mm(value, default_val);
+    }
     doc.props
         .iter()
         .find(|p| p.key == key)
@@ -124,22 +116,31 @@ fn prop_val<'a>(n: &'a NodeAst, key: &str) -> Option<&'a str> {
     n.props.iter().find(|p| p.key == key).map(|p| p.value.as_str())
 }
 
+fn svg_length(value: &str) -> Option<f64> {
+    // Keep legacy unitless coordinates in the SVG adapter.
+    gsl_syntax::length_mm(value).ok().or_else(|| value.parse::<f64>().ok().filter(|v| v.is_finite()))
+}
+
 fn parse_two_mm(raw: Option<&str>, def: (f64, f64)) -> (f64, f64) {
-    if let Some(s) = raw {
-        let vals: Vec<f64> = s
-            .split_whitespace()
-            .filter_map(|t| t.trim_end_matches("mm").parse::<f64>().ok())
-            .collect();
-        if vals.len() >= 2 {
-            return (vals[0], vals[1]);
-        }
-    }
-    def
+    raw.and_then(|s| {
+        let mut values = s.split_whitespace();
+        Some((svg_length(values.next()?)?, svg_length(values.next()?)?))
+    }).unwrap_or(def)
 }
 
 fn parse_one_mm(raw: Option<&str>, def: f64) -> f64 {
-    raw.and_then(|s| s.trim().trim_end_matches("mm").parse::<f64>().ok())
-        .unwrap_or(def)
+    raw.and_then(|s| svg_length(s.trim())).unwrap_or(def)
+}
+
+fn cmyk_preview(raw: &str) -> Option<String> {
+    let channels = raw.strip_prefix("cmyk")?.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let values: Vec<_> = channels.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|v| !v.is_empty())
+        .map(|v| v.trim_end_matches('%').parse::<f64>().ok())
+        .collect::<Option<_>>()?;
+    let [c, m, y, k] = values[..] else { return None };
+    let channel = |ink: f64| (255.0 * (1.0 - ink / 100.0) * (1.0 - k / 100.0)).round_ties_even() as u8;
+    Some(format!("#{:02x}{:02x}{:02x}", channel(c), channel(m), channel(y)))
 }
 
 fn resolve_svg_col(raw: &str) -> &str {
@@ -247,12 +248,13 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
     let (x, y) = parse_two_mm(prop_val(n, "at"), (0.0, 0.0));
     let (w, h) = parse_two_mm(prop_val(n, "size"), (0.0, 0.0));
     let raw_fill = prop_val(n, "fill").unwrap_or("none");
+    let preview = cmyk_preview(raw_fill);
     let grad_fill_buf;
     let fill = if raw_fill.trim().starts_with("linear-gradient") || raw_fill.trim().starts_with("radial-gradient") {
         grad_fill_buf = format!("url(#grad_{})", xml_escape(&n.id));
         grad_fill_buf.as_str()
     } else {
-        resolve_svg_col(raw_fill)
+        preview.as_deref().unwrap_or_else(|| resolve_svg_col(raw_fill))
     };
     let mut extra = String::new();
     if let Some(raw_sh) = prop_val(n, "shadow") {
@@ -290,6 +292,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
             extra.push_str(&format!(" style=\"mix-blend-mode:{}\"", xml_escape(bm)));
         }
     }
+    let mut group_transform = format!("translate({x},{y})");
     if let Some(rot_raw) = prop_val(n, "rotate") {
         let rt = rot_raw.trim();
         let deg_opt = if let Some(v) = rt.strip_suffix("rad") {
@@ -303,7 +306,11 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
                     "circle" | "path" | "line" | "group" => (x, y),
                     _ => (x + w / 2.0, y + h / 2.0),
                 };
-                extra.push_str(&format!(" transform=\"rotate({:.3} {} {})\"", deg, cx, cy));
+                if n.kind == "group" {
+                    group_transform.push_str(&format!(" rotate({deg:.3})"));
+                } else {
+                    extra.push_str(&format!(" transform=\"rotate({:.3} {} {})\"", deg, cx, cy));
+                }
             }
         }
     }
@@ -448,18 +455,22 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
         }
         "text" => {
             let content = prop_val(n, "content").unwrap_or("").trim_matches('"');
-            let fs_pt = prop_val(n, "font-size")
-                .and_then(|s| s.trim().trim_end_matches("pt").trim_end_matches("mm").parse::<f64>().ok())
-                .unwrap_or(12.0);
-            let fs_mm = fs_pt * (25.4 / 72.0);
+            let fs_mm = prop_val(n, "font-size")
+                .and_then(|s| gsl_syntax::length_mm(s).ok().or_else(|| s.parse::<f64>().ok().map(|pt| pt * 25.4 / 72.0)))
+                .unwrap_or(12.0 * 25.4 / 72.0);
+            let families = prop_val(n, "font-family").unwrap_or("Noto Sans")
+                .split(',').map(|f| f.trim().trim_matches('"')).collect::<Vec<_>>().join(", ");
+            if prop_val(n, "direction") == Some("rtl") {
+                extra.push_str(" direction=\"rtl\" text-anchor=\"end\"");
+            }
             out.push_str(&format!(
-                "{}<text id=\"{}\" x=\"{}\" y=\"{}\" font-family=\"Noto Sans, sans-serif\" font-size=\"{:.3}\" fill=\"{}\">{}</text>\n",
-                indent, id, x, y + fs_mm * 0.85, fs_mm, xml_escape(fill), xml_escape(content)
+                "{}<text id=\"{}\" x=\"{}\" y=\"{}\" font-family=\"{}, sans-serif\" font-size=\"{:.3}\" fill=\"{}\"{}>{}</text>\n",
+                indent, id, x, y + fs_mm * 0.85, xml_escape(&families), fs_mm, xml_escape(fill), extra, xml_escape(content)
             ));
         }
         _ => {
             if !n.children.is_empty() {
-                out.push_str(&format!("{}<g id=\"{}\">\n", indent, id));
+                out.push_str(&format!("{}<g id=\"{}\" transform=\"{}\"{}>\n", indent, id, group_transform, extra));
                 for ch in &n.children {
                     node_to_svg(ch, out, &format!("{}  ", indent));
                 }
