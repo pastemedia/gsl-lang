@@ -712,6 +712,11 @@ def export_pdf(
                 is_plate = getattr(layer, "kind", "layer") == "plate" or bool(getattr(layer, "ink_name", None))
                 p_ink = layer.ink_name if is_plate else None
                 p_op = bool(getattr(layer, "overprint", False)) if is_plate else False
+                layer_bm = _PDF_BLEND_MODES.get(getattr(layer, "blend", "normal"))
+                if layer_bm:
+                    c.saveState()
+                    c._code.append(f"/GS_BM_{layer_bm} gs")
+                    blend_registry.add(layer.blend)
                 for node in layer.nodes:
                     _draw_node_pdf(
                         c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
@@ -719,6 +724,8 @@ def export_pdf(
                         spot_registry=spot_registry, spot_ops=spot_ops,
                         blend_registry=blend_registry,
                     )
+                if layer_bm:
+                    c.restoreState()
 
             if use_crop_marks:
                 _draw_crop_marks(c, trim_x, trim_y, trim_w, trim_h)

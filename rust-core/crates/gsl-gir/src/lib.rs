@@ -141,14 +141,79 @@ fn parse_one_mm(raw: Option<&str>, def: f64) -> f64 {
         .unwrap_or(def)
 }
 
+fn resolve_svg_col(raw: &str) -> &str {
+    let t = raw.trim();
+    if t.starts_with("cmyk") || t.starts_with("spot") || t.contains('.') {
+        "#1e293b"
+    } else {
+        t
+    }
+}
+
+fn collect_svg_defs(n: &NodeAst, defs: &mut Vec<String>) {
+    if let Some(raw_fill) = prop_val(n, "fill") {
+        let rf = raw_fill.trim();
+        let is_lin = rf.starts_with("linear-gradient");
+        let is_rad = rf.starts_with("radial-gradient");
+        if is_lin || is_rad {
+            if let (Some(lp), Some(rp)) = (rf.find('('), rf.rfind(')')) {
+                let inner = &rf[lp + 1..rp];
+                let parts: Vec<&str> = inner.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                let mut angle_deg = 180.0f64;
+                let mut stop_start = 0usize;
+                if is_lin && !parts.is_empty() && parts[0].ends_with("deg") {
+                    if let Ok(a) = parts[0].trim_end_matches("deg").trim().parse::<f64>() {
+                        angle_deg = a;
+                        stop_start = 1;
+                    }
+                }
+                let cols: Vec<&str> = parts[stop_start..].iter().copied().collect();
+                if cols.len() >= 2 {
+                    let gid = format!("grad_{}", xml_escape(&n.id));
+                    if is_rad {
+                        let mut g = format!("    <radialGradient id=\"{}\" cx=\"50%\" cy=\"50%\" r=\"50%\">\n", gid);
+                        for (i, c) in cols.iter().enumerate() {
+                            let off = (i as f64 / (cols.len() - 1) as f64) * 100.0;
+                            g.push_str(&format!("      <stop offset=\"{:.1}%\" stop-color=\"{}\" />\n", off, xml_escape(resolve_svg_col(c))));
+                        }
+                        g.push_str("    </radialGradient>\n");
+                        defs.push(g);
+                    } else {
+                        let rad = (angle_deg - 90.0).to_radians();
+                        let x1 = 50.0 - rad.cos() * 50.0;
+                        let y1 = 50.0 - rad.sin() * 50.0;
+                        let x2 = 50.0 + rad.cos() * 50.0;
+                        let y2 = 50.0 + rad.sin() * 50.0;
+                        let mut g = format!(
+                            "    <linearGradient id=\"{}\" x1=\"{:.1}%\" y1=\"{:.1}%\" x2=\"{:.1}%\" y2=\"{:.1}%\">\n",
+                            gid, x1, y1, x2, y2
+                        );
+                        for (i, c) in cols.iter().enumerate() {
+                            let off = (i as f64 / (cols.len() - 1) as f64) * 100.0;
+                            g.push_str(&format!("      <stop offset=\"{:.1}%\" stop-color=\"{}\" />\n", off, xml_escape(resolve_svg_col(c))));
+                        }
+                        g.push_str("    </linearGradient>\n");
+                        defs.push(g);
+                    }
+                }
+            }
+        }
+    }
+    for ch in &n.children {
+        collect_svg_defs(ch, defs);
+    }
+}
+
 fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
     let (x, y) = parse_two_mm(prop_val(n, "at"), (0.0, 0.0));
     let (w, h) = parse_two_mm(prop_val(n, "size"), (0.0, 0.0));
     let raw_fill = prop_val(n, "fill").unwrap_or("none");
-    let fill = if raw_fill.starts_with("cmyk") || raw_fill.starts_with("spot") || raw_fill.contains('.') {
-        "#1e293b"
+    let grad_fill_buf;
+    let fill = if raw_fill.trim().starts_with("linear-gradient") || raw_fill.trim().starts_with("radial-gradient") {
+        grad_fill_buf = format!("url(#grad_{})", xml_escape(&n.id));
+        grad_fill_buf.as_str()
     } else {
-        raw_fill
+        resolve_svg_col(raw_fill)
     };
     let mut extra = String::new();
     if let Some(st_raw) = prop_val(n, "stroke") {
@@ -296,11 +361,26 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
 
 pub fn document_to_svg(doc: &DocumentAst) -> String {
     let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
+    let mut defs: Vec<String> = Vec::new();
+    if let Some(page) = doc.pages.first() {
+        for layer in &page.layers {
+            for n in &layer.nodes {
+                collect_svg_defs(n, &mut defs);
+            }
+        }
+    }
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"0 0 {} {}\" data-gsl-engine=\"rust-core\">\n",
         w_mm, h_mm, w_mm, h_mm
     );
+    if !defs.is_empty() {
+        out.push_str("  <defs>\n");
+        for d in &defs {
+            out.push_str(d);
+        }
+        out.push_str("  </defs>\n");
+    }
     if let Some(page) = doc.pages.first() {
         for layer in &page.layers {
             out.push_str(&format!("  <g id=\"layer-{}\">\n", xml_escape(&layer.id)));
@@ -364,5 +444,16 @@ mod tests {
         assert!(svg.contains("<path id=\"hex\""));
         assert!(svg.contains("<path id=\"s1\""));
         assert!(svg.contains(" Z\""));
+    }
+
+    #[test]
+    fn renders_gradients_svg() {
+        let src = r#"document gdoc { size: 100mm 60mm; page p { layer l { rect hero { at: 0mm 0mm; size: 100mm 60mm; fill: linear-gradient(135deg, #1e3a8a, #3b82f6); } circle glow { at: 50mm 30mm; radius: 20mm; fill: radial-gradient(#ffffff, #3b82f6); } } } }"#;
+        let svg = compile_to_svg(src).expect("should render gradients");
+        assert!(svg.contains("<defs>"));
+        assert!(svg.contains("<linearGradient id=\"grad_hero\""));
+        assert!(svg.contains("<radialGradient id=\"grad_glow\""));
+        assert!(svg.contains("fill=\"url(#grad_hero)\""));
+        assert!(svg.contains("fill=\"url(#grad_glow)\""));
     }
 }

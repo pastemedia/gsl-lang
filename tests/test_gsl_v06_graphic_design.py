@@ -315,3 +315,25 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
             pdf_p = export_pdf(gir, Path(td) / "shapes.pdf")
             self.assertTrue(png_p.exists())
             self.assertTrue(pdf_p.exists())
+
+    def test_pdf_layer_blend_mode(self) -> None:
+        gsl_src = """
+        document lbm {
+          size: 100mm 100mm;
+          page front {
+            layer base {
+              rect r0 { at: 0mm 0mm; size: 100mm 100mm; fill: #fef3c7; }
+            }
+            layer overlay_layer {
+              blend: multiply;
+              rect r1 { at: 20mm 20mm; size: 60mm 60mm; fill: #2563eb; }
+            }
+          }
+        }
+        """
+        gir = SemanticCompiler(base_dir=".").compile(parse_source(gsl_src, filename="lbm.gsl"), raw_source=gsl_src)
+        with tempfile.TemporaryDirectory() as td:
+            pdf_p = export_pdf(gir, Path(td) / "lbm.pdf")
+            extg = PdfReader(str(pdf_p)).pages[0]["/Resources"].get_object()["/ExtGState"].get_object()
+            self.assertIn("/GS_BM_Multiply", extg)
+            self.assertEqual(str(extg["/GS_BM_Multiply"].get_object()["/BM"]), "/Multiply")
