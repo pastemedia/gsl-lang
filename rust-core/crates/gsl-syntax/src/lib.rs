@@ -101,17 +101,16 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             '"' => {
                 i += 1;
                 col += 1;
-                let mut s = String::new();
-                while i < bytes.len() && bytes[i] as char != '"' {
-                    s.push(bytes[i] as char);
+                let str_start = i;
+                while i < bytes.len() && bytes[i] != b'"' {
                     i += 1;
-                    col += 1;
                 }
                 if i >= bytes.len() {
                     return Err(format!("Unterminated string at {}:{}", line, start_col));
                 }
+                let s = src[str_start..i].to_string();
+                col += s.chars().count() + 1;
                 i += 1;
-                col += 1;
                 out.push(Token { kind: TokenKind::String, lexeme: s, line, col: start_col });
             }
             '#' => {

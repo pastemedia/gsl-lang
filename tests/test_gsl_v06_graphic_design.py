@@ -178,3 +178,18 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
 
             rc2 = cli_main(["critique", str(out_gsl), "--json"])
             self.assertEqual(rc2, 0)
+
+    def test_table_primitive_exports_all_backends(self) -> None:
+        inv = REPO / "examples" / "invoice_table" / "invoice.gsl"
+        raw = inv.read_text(encoding="utf-8")
+        gir = SemanticCompiler(base_dir=inv.parent).compile(parse_file(inv), raw_source=raw)
+        svg = export_svg_string(gir)
+        self.assertIn("INVOICE #2027-042", svg)
+        self.assertIn("line_items_r0_c0_bg", svg)
+        self.assertIn("A4 Poster Print", svg)
+        self.assertIn("300.00", svg)
+        with tempfile.TemporaryDirectory() as td:
+            png_p, _ = render_raster(gir, Path(td) / "inv.png", ppi=72.0)
+            pdf_p = export_pdf(gir, Path(td) / "inv.pdf")
+            self.assertTrue(png_p.exists())
+            self.assertTrue(pdf_p.exists())

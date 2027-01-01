@@ -523,6 +523,65 @@ class SemanticCompiler:
             elif "content" in decls and isinstance(decls["content"].values[0], StringValue):
                 gn.code_value = self._interpolate(decls["content"].values[0].value, local_vars)
 
+        if ast_node.kind == "table":
+            rows_raw = ""
+            if "rows" in decls and isinstance(decls["rows"].values[0], StringValue):
+                rows_raw = self._interpolate(decls["rows"].values[0].value, local_vars)
+            parsed_rows = [
+                [cell.strip() for cell in line.split("|")]
+                for line in rows_raw.replace("\\n", "\n").splitlines()
+                if line.strip()
+            ]
+            if parsed_rows:
+                n_rows = len(parsed_rows)
+                n_cols = max(len(r) for r in parsed_rows)
+                col_w = gn.w_mm / max(1, n_cols)
+                row_h = gn.h_mm / max(1, n_rows)
+                hdr_fill = self.eval_color(decls["header-fill"].values[0], ast_node.name) if "header-fill" in decls else GSLColor.from_hex("#1e3a8a")
+                hdr_color = self.eval_color(decls["header-color"].values[0], ast_node.name) if "header-color" in decls else GSLColor.from_named("white")
+                stripe_fill = self.eval_color(decls["stripe-fill"].values[0], ast_node.name) if "stripe-fill" in decls else GSLColor.from_hex("#f1f5f9")
+                body_color = gn.fill if (gn.fill and not gn.fill.is_none) else GSLColor.from_named("black")
+                border_col = gn.stroke if (gn.stroke and not gn.stroke.is_none) else GSLColor.from_hex("#cbd5e1")
+                border_w = gn.stroke_width_mm if "stroke-width" in decls else 0.25
+                pad_mm = self.eval_length_mm(decls["padding"].values[0], ast_node.name) if "padding" in decls else 1.8
+                ff = decls["font-family"].values[0].value if ("font-family" in decls and isinstance(decls["font-family"].values[0], StringValue)) else "Noto Sans"
+                fs_pt = self.eval_length_pt(decls["font-size"].values[0], ast_node.name) if "font-size" in decls else 9.0
+
+                gn.kind = "group"
+                gn.fill = None
+                gn.stroke = None
+                for ri, row in enumerate(parsed_rows):
+                    for ci in range(n_cols):
+                        cell_txt = row[ci] if ci < len(row) else ""
+                        cx = ci * col_w
+                        cy = ri * row_h
+                        bg = hdr_fill if ri == 0 else (stripe_fill if ri % 2 == 0 else GSLColor.from_named("white"))
+                        fg = hdr_color if ri == 0 else body_color
+                        fw = 700 if ri == 0 else 400
+                        gn.children.append(
+                            GIRNode(
+                                id=f"{ast_node.name}_r{ri}_c{ci}_bg",
+                                kind="rect",
+                                x_mm=cx, y_mm=cy, w_mm=col_w, h_mm=row_h,
+                                fill=bg, stroke=border_col, stroke_width_mm=border_w,
+                                opacity=gn.opacity, source_span=ast_node.span,
+                            )
+                        )
+                        tn = GIRNode(
+                            id=f"{ast_node.name}_r{ri}_c{ci}_txt",
+                            kind="text",
+                            x_mm=cx + pad_mm,
+                            y_mm=cy + max(0.5, (row_h - fs_pt * 25.4 / 72.0) * 0.45),
+                            w_mm=max(1.0, col_w - 2 * pad_mm),
+                            h_mm=max(2.0, row_h - pad_mm),
+                            fill=fg, content=cell_txt,
+                            font_family=ff, font_size_pt=fs_pt, font_weight=fw,
+                            line_height=1.15, overflow="clip",
+                            opacity=gn.opacity, source_span=ast_node.span,
+                        )
+                        self._layout_text_node(tn)
+                        gn.children.append(tn)
+
         if ast_node.kind == "text":
             if "content" in decls and isinstance(decls["content"].values[0], StringValue):
                 gn.content = self._interpolate(decls["content"].values[0].value, local_vars)

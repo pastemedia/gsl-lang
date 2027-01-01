@@ -1,0 +1,59 @@
+@version 0.6;
+
+@palette brand {
+  navy: cmyk(100%, 76%, 0%, 28%);
+  paper: cmyk(0%, 0%, 0%, 0%);
+  stripe: cmyk(2%, 2%, 3%, 0%);
+  slate: cmyk(0%, 0%, 0%, 75%);
+}
+
+document invoice_table {
+  size: 210mm 297mm;
+  bleed: 0mm;
+  safe-inset: 12mm;
+  preview-ppi: 144ppi;
+
+  page front {
+    layer content {
+      rect bg {
+        at: 0mm 0mm;
+        size: 210mm 297mm;
+        fill: brand.paper;
+      }
+      rect header_band {
+        at: 0mm 0mm;
+        size: 210mm 42mm;
+        fill: brand.navy;
+      }
+      text title {
+        content: "INVOICE #2027-042";
+        at: 14mm 12mm;
+        size: 140mm 16mm;
+        font-family: "Noto Sans";
+        font-size: 22pt;
+        font-weight: 800;
+        fill: white;
+      }
+      table line_items {
+        at: 14mm 58mm;
+        size: 182mm 52mm;
+        header-fill: brand.navy;
+        header-color: white;
+        stripe-fill: brand.stripe;
+        stroke: cmyk(0%, 0%, 0%, 20%);
+        stroke-width: 0.25mm;
+        font-family: "Noto Sans";
+        font-size: 10pt;
+        padding: 2.5mm;
+        fill: brand.slate;
+        rows: "Item | Qty | Rate | Total\nA4 Poster Print | 500 | 1.20 | 600.00\nBusiness Cards | 1000 | 0.08 | 80.00\nPackaging Labels | 2000 | 0.15 | 300.00";
+      }
+      qrcode pay_qr {
+        at: 168mm 124mm;
+        size: 28mm 28mm;
+        data: "https://gsl-lang.org/pay/2027-042";
+        fill: brand.navy;
+      }
+    }
+  }
+}

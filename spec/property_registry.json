@@ -3,28 +3,60 @@
   "properties": {
     "size": {
       "type": "length_pair",
-      "applies_to": ["document", "page", "rect", "image", "text", "group", "ellipse", "mask", "qrcode", "barcode", "use"],
+      "applies_to": [
+        "document",
+        "page",
+        "rect",
+        "image",
+        "text",
+        "group",
+        "ellipse",
+        "mask",
+        "qrcode",
+        "barcode",
+        "use",
+        "table"
+      ],
       "inherited": false,
       "default": null,
       "description": "Physical width and height (e.g. 210mm 297mm)."
     },
     "at": {
       "type": "length_pair",
-      "applies_to": ["rect", "circle", "ellipse", "line", "path", "text", "image", "group", "mask", "qrcode", "barcode", "use"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "image",
+        "group",
+        "mask",
+        "qrcode",
+        "barcode",
+        "use",
+        "table"
+      ],
       "inherited": false,
       "default": "0mm 0mm",
       "description": "Top-left or origin position relative to trim box (negative allowed for bleed)."
     },
     "to": {
       "type": "length_pair",
-      "applies_to": ["line"],
+      "applies_to": [
+        "line"
+      ],
       "inherited": false,
       "default": "0mm 0mm",
       "description": "End point of a line node."
     },
     "radius": {
       "type": "length",
-      "applies_to": ["circle", "rect"],
+      "applies_to": [
+        "circle",
+        "rect"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -32,7 +64,10 @@
     },
     "bleed": {
       "type": "length",
-      "applies_to": ["document", "page"],
+      "applies_to": [
+        "document",
+        "page"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -40,7 +75,10 @@
     },
     "safe-inset": {
       "type": "length",
-      "applies_to": ["document", "page"],
+      "applies_to": [
+        "document",
+        "page"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -48,22 +86,34 @@
     },
     "master": {
       "type": "ident",
-      "applies_to": ["page"],
+      "applies_to": [
+        "page"
+      ],
       "inherited": false,
       "default": null,
       "description": "Applies a declared @master page layout underneath this page's layers."
     },
     "flow": {
       "type": "enum",
-      "values": ["none", "vertical", "horizontal", "grid"],
-      "applies_to": ["group"],
+      "values": [
+        "none",
+        "vertical",
+        "horizontal",
+        "grid"
+      ],
+      "applies_to": [
+        "group"
+      ],
       "inherited": false,
       "default": "none",
       "description": "Automatic child layout flow inside a group container."
     },
     "columns": {
       "type": "number",
-      "applies_to": ["group", "text"],
+      "applies_to": [
+        "group",
+        "text"
+      ],
       "inherited": false,
       "default": 2,
       "min": 1,
@@ -71,7 +121,9 @@
     },
     "gap": {
       "type": "length",
-      "applies_to": ["group"],
+      "applies_to": [
+        "group"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -79,7 +131,10 @@
     },
     "padding": {
       "type": "length",
-      "applies_to": ["group"],
+      "applies_to": [
+        "group",
+        "table"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -87,7 +142,9 @@
     },
     "preview-ppi": {
       "type": "density",
-      "applies_to": ["document"],
+      "applies_to": [
+        "document"
+      ],
       "inherited": false,
       "default": "144ppi",
       "min": 1,
@@ -95,28 +152,53 @@
     },
     "working-profile": {
       "type": "asset",
-      "applies_to": ["document"],
+      "applies_to": [
+        "document"
+      ],
       "inherited": false,
       "default": null,
       "description": "Working ICC color profile asset reference."
     },
     "fill": {
       "type": "color",
-      "applies_to": ["rect", "circle", "ellipse", "path", "text", "qrcode", "barcode"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "path",
+        "text",
+        "qrcode",
+        "barcode",
+        "table"
+      ],
       "inherited": true,
       "default": "#000000",
       "description": "Fill color (RGB, CMYK, Lab, Spot, gradient, hex, named, swatch, or palette token)."
     },
     "stroke": {
       "type": "color",
-      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "table"
+      ],
       "inherited": false,
       "default": "none",
       "description": "Stroke color."
     },
     "stroke-width": {
       "type": "length",
-      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "table"
+      ],
       "inherited": false,
       "default": "0.25mm",
       "min": 0,
@@ -124,7 +206,18 @@
     },
     "opacity": {
       "type": "number",
-      "applies_to": ["layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image", "use"],
+      "applies_to": [
+        "layer",
+        "group",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "image",
+        "use"
+      ],
       "inherited": false,
       "default": 1.0,
       "min": 0.0,
@@ -133,72 +226,141 @@
     },
     "blend": {
       "type": "enum",
-      "values": ["normal", "multiply", "screen", "overlay", "darken", "lighten"],
-      "applies_to": ["layer", "group", "rect", "circle", "ellipse", "path", "text", "image"],
+      "values": [
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten"
+      ],
+      "applies_to": [
+        "layer",
+        "group",
+        "rect",
+        "circle",
+        "ellipse",
+        "path",
+        "text",
+        "image"
+      ],
       "inherited": false,
       "default": "normal",
       "description": "Compositing blend mode."
     },
     "isolation": {
       "type": "enum",
-      "values": ["auto", "isolate"],
-      "applies_to": ["layer", "group"],
+      "values": [
+        "auto",
+        "isolate"
+      ],
+      "applies_to": [
+        "layer",
+        "group"
+      ],
       "inherited": false,
       "default": "auto",
       "description": "Compositing group isolation."
     },
     "visible": {
       "type": "boolean",
-      "applies_to": ["layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image", "use"],
+      "applies_to": [
+        "layer",
+        "group",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "image",
+        "use"
+      ],
       "inherited": false,
       "default": true,
       "description": "Whether node is rendered."
     },
     "locked": {
       "type": "boolean",
-      "applies_to": ["layer", "group"],
+      "applies_to": [
+        "layer",
+        "group"
+      ],
       "inherited": false,
       "default": false,
       "description": "Editor lock metadata."
     },
     "overprint": {
       "type": "boolean",
-      "applies_to": ["rect", "circle", "ellipse", "line", "path", "text", "plate"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "plate"
+      ],
       "inherited": false,
       "default": false,
       "description": "Print overprint flag."
     },
     "plate": {
       "type": "ident",
-      "applies_to": ["rect", "circle", "ellipse", "line", "path", "text"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text"
+      ],
       "inherited": false,
       "default": null,
       "description": "Assigns node to a declared @plate technical separation."
     },
     "d": {
       "type": "string",
-      "applies_to": ["path"],
+      "applies_to": [
+        "path"
+      ],
       "inherited": false,
       "default": "",
       "description": "SVG-compatible path data string (in document mm units)."
     },
     "content": {
       "type": "string",
-      "applies_to": ["text"],
+      "applies_to": [
+        "text"
+      ],
       "inherited": false,
       "default": "",
       "description": "Unicode text content (supports {{var}} interpolation)."
     },
     "font-family": {
       "type": "string",
-      "applies_to": ["document", "page", "layer", "group", "text"],
+      "applies_to": [
+        "document",
+        "page",
+        "layer",
+        "group",
+        "text",
+        "table"
+      ],
       "inherited": true,
       "default": "Noto Sans",
       "description": "Font family name."
     },
     "font-size": {
       "type": "length",
-      "applies_to": ["document", "page", "layer", "group", "text"],
+      "applies_to": [
+        "document",
+        "page",
+        "layer",
+        "group",
+        "text",
+        "table"
+      ],
       "inherited": true,
       "default": "12pt",
       "min": 0.1,
@@ -206,14 +368,26 @@
     },
     "font-weight": {
       "type": "number_or_ident",
-      "applies_to": ["document", "page", "layer", "group", "text"],
+      "applies_to": [
+        "document",
+        "page",
+        "layer",
+        "group",
+        "text"
+      ],
       "inherited": true,
       "default": 400,
       "description": "Numeric weight (100-900) or normal/bold."
     },
     "line-height": {
       "type": "number",
-      "applies_to": ["document", "page", "layer", "group", "text"],
+      "applies_to": [
+        "document",
+        "page",
+        "layer",
+        "group",
+        "text"
+      ],
       "inherited": true,
       "default": 1.25,
       "min": 0.5,
@@ -221,46 +395,84 @@
     },
     "text-align": {
       "type": "enum",
-      "values": ["left", "center", "right"],
-      "applies_to": ["document", "page", "layer", "group", "text"],
+      "values": [
+        "left",
+        "center",
+        "right"
+      ],
+      "applies_to": [
+        "document",
+        "page",
+        "layer",
+        "group",
+        "text"
+      ],
       "inherited": true,
       "default": "left",
       "description": "Horizontal text alignment."
     },
     "overflow": {
       "type": "enum",
-      "values": ["visible", "clip", "error"],
-      "applies_to": ["text"],
+      "values": [
+        "visible",
+        "clip",
+        "error"
+      ],
+      "applies_to": [
+        "text"
+      ],
       "inherited": false,
       "default": "visible",
       "description": "Text frame overflow policy."
     },
     "src": {
       "type": "asset",
-      "applies_to": ["image"],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": null,
       "description": "Raster asset reference."
     },
     "fit": {
       "type": "enum",
-      "values": ["cover", "contain", "fill"],
-      "applies_to": ["image"],
+      "values": [
+        "cover",
+        "contain",
+        "fill"
+      ],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": "contain",
       "description": "Image fitting behavior inside target frame."
     },
     "crop-anchor": {
       "type": "enum",
-      "values": ["center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"],
-      "applies_to": ["image"],
+      "values": [
+        "center",
+        "top",
+        "bottom",
+        "left",
+        "right",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right"
+      ],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": "center",
       "description": "Anchor point when cropping with fit: cover."
     },
     "brightness": {
       "type": "number",
-      "applies_to": ["image"],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": 1.0,
       "min": 0.0,
@@ -269,7 +481,9 @@
     },
     "contrast": {
       "type": "number",
-      "applies_to": ["image"],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": 1.0,
       "min": 0.0,
@@ -278,14 +492,18 @@
     },
     "grayscale": {
       "type": "boolean",
-      "applies_to": ["image"],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": false,
       "description": "Non-destructive grayscale conversion."
     },
     "blur": {
       "type": "length",
-      "applies_to": ["image"],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -293,7 +511,9 @@
     },
     "clip-radius": {
       "type": "length",
-      "applies_to": ["image"],
+      "applies_to": [
+        "image"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -301,29 +521,43 @@
     },
     "format": {
       "type": "enum",
-      "values": ["pdf", "svg", "png", "jpeg", "tiff"],
-      "applies_to": ["output"],
+      "values": [
+        "pdf",
+        "svg",
+        "png",
+        "jpeg",
+        "tiff"
+      ],
+      "applies_to": [
+        "output"
+      ],
       "inherited": false,
       "default": "pdf",
       "description": "Output deliverable format."
     },
     "conformance": {
       "type": "string_or_ident",
-      "applies_to": ["output"],
+      "applies_to": [
+        "output"
+      ],
       "inherited": false,
       "default": null,
       "description": "Target PDF conformance profile (e.g. PDF/X-4)."
     },
     "output-intent": {
       "type": "asset",
-      "applies_to": ["output"],
+      "applies_to": [
+        "output"
+      ],
       "inherited": false,
       "default": null,
       "description": "Output intent ICC profile asset."
     },
     "minimum-effective-ppi": {
       "type": "density",
-      "applies_to": ["output"],
+      "applies_to": [
+        "output"
+      ],
       "inherited": false,
       "default": "250ppi",
       "min": 1,
@@ -331,37 +565,58 @@
     },
     "crop-marks": {
       "type": "boolean",
-      "applies_to": ["output"],
+      "applies_to": [
+        "output"
+      ],
       "inherited": false,
       "default": false,
       "description": "Emit trim crop marks in print export."
     },
     "font-policy": {
       "type": "enum",
-      "values": ["embed-required", "allow-fallback", "outline"],
-      "applies_to": ["output"],
+      "values": [
+        "embed-required",
+        "allow-fallback",
+        "outline"
+      ],
+      "applies_to": [
+        "output"
+      ],
       "inherited": false,
       "default": "allow-fallback",
       "description": "Font embedding and fallback policy."
     },
     "type": {
       "type": "enum",
-      "values": ["cutting", "creasing", "underbase", "foil", "varnish", "spot"],
-      "applies_to": ["plate"],
+      "values": [
+        "cutting",
+        "creasing",
+        "underbase",
+        "foil",
+        "varnish",
+        "spot"
+      ],
+      "applies_to": [
+        "plate"
+      ],
       "inherited": false,
       "default": "spot",
       "description": "Technical plate type."
     },
     "ink-name": {
       "type": "string",
-      "applies_to": ["plate"],
+      "applies_to": [
+        "plate"
+      ],
       "inherited": false,
       "default": "",
       "description": "Production separation ink name."
     },
     "choke": {
       "type": "length",
-      "applies_to": ["plate"],
+      "applies_to": [
+        "plate"
+      ],
       "inherited": false,
       "default": "0mm",
       "min": 0,
@@ -369,67 +624,133 @@
     },
     "class": {
       "type": "string_or_ident",
-      "applies_to": ["document", "page", "layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image", "qrcode", "barcode"],
+      "applies_to": [
+        "document",
+        "page",
+        "layer",
+        "group",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "image",
+        "qrcode",
+        "barcode",
+        "table"
+      ],
       "inherited": false,
       "default": "",
       "description": "Optional class name(s) for stylesheet rule matching."
     },
     "stroke-dasharray": {
       "type": "length_list",
-      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path"
+      ],
       "inherited": false,
       "default": [],
       "description": "Dash and gap lengths for dashed/dotted strokes (e.g. 3mm 1.5mm)."
     },
     "stroke-linecap": {
       "type": "enum",
-      "values": ["butt", "round", "square"],
-      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "values": [
+        "butt",
+        "round",
+        "square"
+      ],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path"
+      ],
       "inherited": false,
       "default": "butt",
       "description": "Line ending cap style."
     },
     "stroke-linejoin": {
       "type": "enum",
-      "values": ["miter", "round", "bevel"],
-      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "values": [
+        "miter",
+        "round",
+        "bevel"
+      ],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path"
+      ],
       "inherited": false,
       "default": "miter",
       "description": "Corner join style for stroked paths and rectangles."
     },
     "shadow": {
       "type": "shadow",
-      "applies_to": ["rect", "circle", "ellipse", "path", "text", "image"],
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "path",
+        "text",
+        "image"
+      ],
       "inherited": false,
       "default": null,
       "description": "Drop shadow offset-x, offset-y, blur radius, and color (e.g. 2mm 3mm 4mm rgba(0,0,0,0.3))."
     },
     "letter-spacing": {
       "type": "length",
-      "applies_to": ["text"],
+      "applies_to": [
+        "text"
+      ],
       "inherited": true,
       "default": "0pt",
       "description": "Horizontal tracking between characters."
     },
     "text-transform": {
       "type": "enum",
-      "values": ["none", "uppercase", "lowercase", "capitalize"],
-      "applies_to": ["text"],
+      "values": [
+        "none",
+        "uppercase",
+        "lowercase",
+        "capitalize"
+      ],
+      "applies_to": [
+        "text"
+      ],
       "inherited": true,
       "default": "none",
       "description": "Case transformation applied to text content."
     },
     "text-decoration": {
       "type": "enum",
-      "values": ["none", "underline", "line-through"],
-      "applies_to": ["text"],
+      "values": [
+        "none",
+        "underline",
+        "line-through"
+      ],
+      "applies_to": [
+        "text"
+      ],
       "inherited": true,
       "default": "none",
       "description": "Decoration line drawn with text."
     },
     "column-gap": {
       "type": "length",
-      "applies_to": ["text", "group"],
+      "applies_to": [
+        "text",
+        "group"
+      ],
       "inherited": false,
       "default": "4mm",
       "min": 0,
@@ -437,10 +758,49 @@
     },
     "data": {
       "type": "string",
-      "applies_to": ["qrcode", "barcode"],
+      "applies_to": [
+        "qrcode",
+        "barcode"
+      ],
       "inherited": false,
       "default": "",
       "description": "Payload string encoded into a qrcode or Code 128B barcode node."
+    },
+    "rows": {
+      "type": "string",
+      "applies_to": [
+        "table"
+      ],
+      "inherited": false,
+      "default": "",
+      "description": "Pipe-and-newline delimited table rows (first row is header)."
+    },
+    "header-fill": {
+      "type": "color",
+      "applies_to": [
+        "table"
+      ],
+      "inherited": false,
+      "default": "#1e3a8a",
+      "description": "Background fill color for the table header row."
+    },
+    "header-color": {
+      "type": "color",
+      "applies_to": [
+        "table"
+      ],
+      "inherited": false,
+      "default": "white",
+      "description": "Text color for the table header row."
+    },
+    "stripe-fill": {
+      "type": "color",
+      "applies_to": [
+        "table"
+      ],
+      "inherited": false,
+      "default": "#f1f5f9",
+      "description": "Alternating row background fill color for table body rows."
     }
   }
 }

@@ -38,6 +38,7 @@ NODE_KINDS = frozenset(
         "mask",
         "qrcode",
         "barcode",
+        "table",
         "output",
         "use",
     }

@@ -105,6 +105,138 @@ pub fn compile_to_gir_json(src: &str) -> Result<String, String> {
     Ok(document_to_gir_json(&ast))
 }
 
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn prop_val<'a>(n: &'a NodeAst, key: &str) -> Option<&'a str> {
+    n.props.iter().find(|p| p.key == key).map(|p| p.value.as_str())
+}
+
+fn parse_two_mm(raw: Option<&str>, def: (f64, f64)) -> (f64, f64) {
+    if let Some(s) = raw {
+        let vals: Vec<f64> = s
+            .split_whitespace()
+            .filter_map(|t| t.trim_end_matches("mm").parse::<f64>().ok())
+            .collect();
+        if vals.len() >= 2 {
+            return (vals[0], vals[1]);
+        }
+    }
+    def
+}
+
+fn parse_one_mm(raw: Option<&str>, def: f64) -> f64 {
+    raw.and_then(|s| s.trim().trim_end_matches("mm").parse::<f64>().ok())
+        .unwrap_or(def)
+}
+
+fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
+    let (x, y) = parse_two_mm(prop_val(n, "at"), (0.0, 0.0));
+    let (w, h) = parse_two_mm(prop_val(n, "size"), (0.0, 0.0));
+    let raw_fill = prop_val(n, "fill").unwrap_or("none");
+    let fill = if raw_fill.starts_with("cmyk") || raw_fill.starts_with("spot") || raw_fill.contains('.') {
+        "#1e293b"
+    } else {
+        raw_fill
+    };
+    let id = xml_escape(&n.id);
+    match n.kind.as_str() {
+        "rect" => {
+            let r = parse_one_mm(prop_val(n, "radius"), 0.0);
+            let rx = if r > 0.0 { format!(" rx=\"{}\" ry=\"{}\"", r, r) } else { String::new() };
+            out.push_str(&format!(
+                "{}<rect id=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{} fill=\"{}\" />\n",
+                indent, id, x, y, w, h, rx, xml_escape(fill)
+            ));
+        }
+        "circle" => {
+            let r = parse_one_mm(prop_val(n, "radius"), 10.0);
+            out.push_str(&format!(
+                "{}<circle id=\"{}\" cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" />\n",
+                indent, id, x, y, r, xml_escape(fill)
+            ));
+        }
+        "ellipse" => {
+            out.push_str(&format!(
+                "{}<ellipse id=\"{}\" cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{}\" />\n",
+                indent, id, x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0, xml_escape(fill)
+            ));
+        }
+        "line" => {
+            let (x2, y2) = parse_two_mm(prop_val(n, "to"), (x, y));
+            let sw = parse_one_mm(prop_val(n, "stroke-width"), 0.3);
+            let sc = prop_val(n, "stroke").unwrap_or("#000000");
+            out.push_str(&format!(
+                "{}<line id=\"{}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\" />\n",
+                indent, id, x, y, x2, y2, xml_escape(sc), sw
+            ));
+        }
+        "path" => {
+            let d = prop_val(n, "d").unwrap_or("").trim_matches('"');
+            out.push_str(&format!(
+                "{}<path id=\"{}\" d=\"{}\" fill=\"{}\" />\n",
+                indent, id, xml_escape(d), xml_escape(fill)
+            ));
+        }
+        "text" => {
+            let content = prop_val(n, "content").unwrap_or("").trim_matches('"');
+            let fs_pt = prop_val(n, "font-size")
+                .and_then(|s| s.trim().trim_end_matches("pt").trim_end_matches("mm").parse::<f64>().ok())
+                .unwrap_or(12.0);
+            let fs_mm = fs_pt * (25.4 / 72.0);
+            out.push_str(&format!(
+                "{}<text id=\"{}\" x=\"{}\" y=\"{}\" font-family=\"Noto Sans, sans-serif\" font-size=\"{:.3}\" fill=\"{}\">{}</text>\n",
+                indent, id, x, y + fs_mm * 0.85, fs_mm, xml_escape(fill), xml_escape(content)
+            ));
+        }
+        _ => {
+            if !n.children.is_empty() {
+                out.push_str(&format!("{}<g id=\"{}\">\n", indent, id));
+                for ch in &n.children {
+                    node_to_svg(ch, out, &format!("{}  ", indent));
+                }
+                out.push_str(&format!("{}</g>\n", indent));
+            }
+        }
+    }
+}
+
+pub fn document_to_svg(doc: &DocumentAst) -> String {
+    let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
+    let mut out = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"0 0 {} {}\" data-gsl-engine=\"rust-core\">\n",
+        w_mm, h_mm, w_mm, h_mm
+    );
+    if let Some(page) = doc.pages.first() {
+        for layer in &page.layers {
+            out.push_str(&format!("  <g id=\"layer-{}\">\n", xml_escape(&layer.id)));
+            for n in &layer.nodes {
+                node_to_svg(n, &mut out, "    ");
+            }
+            out.push_str("  </g>\n");
+        }
+    }
+    out.push_str("</svg>\n");
+    out
+}
+
+pub fn compile_to_svg(src: &str) -> Result<String, String> {
+    let ast = parse_document(src)?;
+    Ok(document_to_svg(&ast))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +262,15 @@ mod tests {
         assert!(json.contains("\"id\":\"card\""));
         assert!(json.contains("\\u0007"));
         assert!(json.contains("\\b"));
+    }
+
+    #[test]
+    fn renders_native_rust_svg() {
+        let src = r#"document card { size: 90mm 55mm; page front { layer bg { rect r1 { at: 0mm 0mm; size: 90mm 55mm; fill: #0f172a; } text t1 { at: 6mm 10mm; content: "HELLO RUST"; font-size: 14pt; fill: white; } } } }"#;
+        let svg = compile_to_svg(src).expect("should render svg");
+        assert!(svg.contains("<svg "));
+        assert!(svg.contains("width=\"90mm\" height=\"55mm\""));
+        assert!(svg.contains("id=\"r1\""));
+        assert!(svg.contains("HELLO RUST"));
     }
 }

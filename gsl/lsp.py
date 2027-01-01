@@ -25,7 +25,7 @@ from .semantics import SemanticCompiler
 KEYWORDS = [
     "@doc", "@page", "@master", "@layer", "@plate", "@style", "@template",
     "@var", "@import", "@output", "@preflight", "rect", "circle", "ellipse",
-    "line", "path", "text", "image", "group", "qrcode", "barcode", "use",
+    "line", "path", "text", "image", "group", "qrcode", "barcode", "table", "use",
 ]
 COLOR_FUNCS = ["cmyk(", "rgb(", "rgba(", "lab(", "spot("]
 
