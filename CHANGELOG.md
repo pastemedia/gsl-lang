@@ -1,0 +1,23 @@
+# Changelog
+
+## v0.5.0
+- **PDF/X-4 & True Spot Plates**: Added PDF/X-4 `OutputIntent` with embedded CMYK ICC profile (`GTS_PDFX`, `GTS_PDFXVersion: PDF/X-4`), true PDF `/Separation` colour spaces for `@plate` and `spot(...)` inks, and `/ExtGState` overprint (`/OP true /op true /OPM 1`).
+- **Bundled ICC Profiles**: Bundled open-licensed Ghostscript `default_cmyk.icc` and `srgb.icc` profiles under `gsl/profiles/` so `gsl proof` runs Little CMS 2.16 ICC transforms by default.
+- **HarfBuzz / FriBidi Complex-Script Shaping**: Enabled `PIL.ImageFont.Layout.RAQM` (HarfBuzz + FriBidi) in raster rendering for Indic (Bengali, Devanagari, Meitei Mayek) and RTL text.
+- **Cross-Platform Fonts & Filter Parity**: Added Windows/macOS/Linux system font directory discovery in `gsl/fonts.py` and mirrored non-destructive raster adjustments (`brightness`, `contrast`, `grayscale`, `blur`, `clip-radius`) into PDF and SVG exports.
+- **Language Server & Live Studio**: Added zero-dependency JSON-RPC 2.0 `gsl lsp` server (`gsl/lsp.py`), wired VS Code extension (`editors/vscode-gsl/extension.js`), and added `gsl studio` live HTTP compiler server (`gsl/studio_server.py`).
+- **Rust Core Expansion**: Added recursive-descent AST parser to `gsl-syntax`, new `gsl-gir` JSON compiler crate, and `gsl_compile_to_gir_json` in `gsl-ffi` & `sdk/include/gsl.h`.
+- **Repo Scaffolding**: Added MIT `LICENSE`, `.gitignore`, `CHANGELOG.md`, and `.github/workflows/ci.yml`.
+
+## v0.4.0
+- Duplex Step-and-Repeat imposition with column mirroring and back-side registration shift compensation (`--duplex`, `--back-offset-x`, `--back-offset-y`).
+- Little CMS 2.16 ICC soft-proofing (`gsl proof`), Python `GSLProject` SDK, C99 FFI header, Rust `gsl-ffi` crate, and empirical AI token benchmark.
+
+## v0.3.0
+- Industrial press imposition (`gsl impose`: Step-and-Repeat & Saddle-Stitch with creep), CMYK + Spot separation plates & TAC heatmap (`gsl separate`), and Rust workspace foundation.
+
+## v0.2.0
+- `@var` interpolation, `@master` pages, `@template`/`use`, `flow` layout, non-destructive raster filters, AI-first AST patch engine (`gsl patch`), Variable-Data Printing (`gsl batch`), `gsl watch`, VS Code grammar, and GSL Studio IDE.
+
+## v0.1.0
+- EBNF grammar, property registry, GIR schema, exact rational units, CMYK/Lab/Spot/RGB colours, parser, canonical formatter, HTML+GSL & SVG adapters, SVG/raster/PDF exporters, preflight engine, and `.gpack` packager.

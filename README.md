@@ -1,4 +1,4 @@
-# GSL — Graphic Styling Language (v0.4.0)
+# GSL — Graphic Styling Language (v0.5.0)
 
 **Standalone-first, HTML-compatible, print-native, AI-friendly graphic composition and styling language.**
 
@@ -28,3 +28,9 @@ python3 -m gsl proof examples/a4_poster/poster.gsl --stock uncoated --json --out
 # Run empirical AI token & local-edit benchmark
 python3 benchmarks/bench_gsl_vs_html.py
 ```
+
+## v0.5.0 Highlights
+- True ISO 15930-7 PDF/X-4 `OutputIntent` (embedded CMYK ICC) + PDF `/Separation` spot colour spaces + `/ExtGState` overprint (`/OP true /op true /OPM 1`).
+- Bundled Ghostscript CMYK/sRGB ICC profiles for Little CMS 2.16 soft-proofing (`gsl proof`).
+- HarfBuzz + FriBidi (`libraqm`) OpenType shaping for Indic/Meitei Mayek/RTL scripts & cross-platform font discovery.
+- Zero-dependency Language Server (`gsl lsp`), live GSL Studio server (`gsl studio`), Rust `gsl-gir` AST/GIR compiler + `gsl_compile_to_gir_json` FFI, MIT `LICENSE`, and GitHub Actions CI.
