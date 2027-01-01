@@ -231,6 +231,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--out", required=True)
     p_watch.add_argument("--interval", type=float, default=0.5)
 
+    p_des = sub.add_parser("design", help="Generate complete GSL graphic design from a prompt or preset")
+    p_des.add_argument("--prompt", default="", help="Natural language design description")
+    p_des.add_argument("--type", dest="design_type", default=None, help="Preset type (poster, card, flyer, social, story, thumbnail, banner, packaging, certificate, menu, invoice)")
+    p_des.add_argument("--palette", default=None, help="Color harmony (corporate, luxury, vibrant, minimal, nature, tech, sunset, monochrome)")
+    p_des.add_argument("--brand", default="GSL STUDIO")
+    p_des.add_argument("--title", default=None)
+    p_des.add_argument("--subtitle", default=None)
+    p_des.add_argument("--qr", default=None, help="Optional QR code URL/data")
+    p_des.add_argument("--barcode", default=None, help="Optional Code 128B barcode value")
+    p_des.add_argument("--out", required=True, help="Output .gsl path")
+    p_des.add_argument("--json", action="store_true", dest="as_json")
+
+    p_crit = sub.add_parser("critique", help="Audit a GSL design for WCAG contrast, bleed, safe margins, hierarchy, and PPI")
+    p_crit.add_argument("input")
+    p_crit.add_argument("--json", action="store_true", dest="as_json")
+
+    p_dxf = sub.add_parser("import-dxf", help="Import DXF dieline entities into a GSL @plate cutting layer")
+    p_dxf.add_argument("input")
+    p_dxf.add_argument("--out", required=True)
+    p_dxf.add_argument("--plate", default="die-cut")
+    p_dxf.add_argument("--ink", default="DieCut")
+
     return p
 
 
@@ -383,6 +405,51 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "lsp":
             from .lsp import run_stdio_server
             return run_stdio_server()
+
+        if args.command == "design":
+            from .ai_design import generate_design_gsl
+            res = generate_design_gsl(
+                prompt=args.prompt,
+                design_type=args.design_type,
+                palette_name=args.palette,
+                brand=args.brand,
+                title=args.title,
+                subtitle=args.subtitle,
+                qr_url=args.qr,
+                barcode_value=args.barcode,
+            )
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(res["source"], encoding="utf-8")
+            if args.as_json:
+                print(json.dumps({**res, "output_path": str(out)}, indent=2, ensure_ascii=False))
+            else:
+                print(f"Generated {res['preset']} ({res['palette']}, {res['size_mm'][0]}x{res['size_mm'][1]}mm) -> {out}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "critique":
+            from .ai_design import critique_gir
+            gir, _ = _load_gir(args.input)
+            rep = critique_gir(gir)
+            if args.as_json:
+                print(json.dumps(rep, indent=2, ensure_ascii=False))
+            else:
+                print(f"Design Critique for {rep['document_id']}: {rep['score']}/100 (Grade {rep['grade']}), {rep['finding_count']} finding(s)")
+                for f in rep["findings"]:
+                    print(f"  [{f['severity'].upper()}] {f['category']}: {f['message']}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "import-dxf":
+            from .importers.dxf_adapter import import_dxf_to_gsl_plate
+            in_p = Path(args.input).resolve()
+            if not in_p.exists():
+                raise GSLError([Diagnostic("GSL-IO-001", "error", f"DXF file not found: {args.input}")], ExitCode.RESOURCE_ERROR)
+            gsl_src = import_dxf_to_gsl_plate(in_p.read_text(encoding="utf-8"), plate_name=args.plate, ink_name=args.ink)
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(gsl_src, encoding="utf-8")
+            print(f"Imported DXF dieline -> {out}")
+            return int(ExitCode.SUCCESS)
 
         if args.command == "studio":
             from .studio_server import run_studio_server

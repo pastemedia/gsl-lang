@@ -31,16 +31,22 @@ from .fonts import resolve_font
 from .gir import (
     GIRBox,
     GIRDocument,
+    GIRGradient,
     GIRLayer,
     GIRNode,
     GIROutputProfile,
     GIRPage,
     GIRPlate,
+    GIRShadow,
 )
 from .registry import load_property_registry
+from .swatches import PRINT_SWATCHES
 from .units import Length
 
-INHERITED_PROPS = frozenset({"font-family", "font-size", "font-weight", "fill", "line-height", "text-align"})
+INHERITED_PROPS = frozenset({
+    "font-family", "font-size", "font-weight", "fill", "line-height",
+    "text-align", "letter-spacing", "text-transform", "text-decoration",
+})
 _VAR_INTERP_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}")
 
 
@@ -159,6 +165,15 @@ class SemanticCompiler:
             if isinstance(expr, ColorHexValue):
                 return GSLColor.from_hex(expr.raw)
             if isinstance(expr, IdentValue):
+                sw = PRINT_SWATCHES.get(expr.name.lower())
+                if sw is not None:
+                    c, m, y, k = (v / 100.0 for v in sw)
+                    fb = (
+                        int(round(255 * (1.0 - c) * (1.0 - k))),
+                        int(round(255 * (1.0 - m) * (1.0 - k))),
+                        int(round(255 * (1.0 - y) * (1.0 - k))),
+                    )
+                    return GSLColor(space="spot", channels=tuple(sw), ink_name=expr.name.lower(), fallback_rgb=fb)
                 return GSLColor.from_named(expr.name)
             if isinstance(expr, ReferenceValue):
                 pal = self.palettes.get(expr.namespace)
@@ -453,14 +468,46 @@ class SemanticCompiler:
                 gn.overprint = gn.overprint or self.plates[plate_id].overprint
 
         if "fill" in decls:
-            gn.fill = self.eval_color(decls["fill"].values[0], ast_node.name)
-        elif ast_node.kind in ("rect", "circle", "ellipse", "path", "text"):
+            fv = decls["fill"].values[0]
+            if isinstance(fv, FunctionValue) and fv.name.lower() in ("linear-gradient", "radial-gradient"):
+                g_kind = "linear" if fv.name.lower() == "linear-gradient" else "radial"
+                angle = 180.0
+                stop_args = list(fv.args)
+                if g_kind == "linear" and stop_args and isinstance(stop_args[0], NumberValue):
+                    angle = float(stop_args[0].value)
+                    stop_args = stop_args[1:]
+                cols = [self.eval_color(a, ast_node.name) for a in stop_args]
+                if len(cols) >= 2:
+                    stops = [(i / (len(cols) - 1), c) for i, c in enumerate(cols)]
+                    gn.fill_gradient = GIRGradient(kind=g_kind, angle_deg=angle, stops=stops)
+                    gn.fill = cols[0]
+                elif cols:
+                    gn.fill = cols[0]
+                else:
+                    gn.fill = GSLColor.from_named("black")
+            else:
+                gn.fill = self.eval_color(fv, ast_node.name)
+        elif ast_node.kind in ("rect", "circle", "ellipse", "path", "text", "qrcode", "barcode"):
             gn.fill = GSLColor.from_named("black")
 
         if "stroke" in decls:
             gn.stroke = self.eval_color(decls["stroke"].values[0], ast_node.name)
         if "stroke-width" in decls:
             gn.stroke_width_mm = self.eval_length_mm(decls["stroke-width"].values[0], ast_node.name)
+        if "stroke-dasharray" in decls:
+            gn.stroke_dasharray = [self.eval_length_mm(v, ast_node.name) for v in decls["stroke-dasharray"].values]
+        if "stroke-linecap" in decls and isinstance(decls["stroke-linecap"].values[0], IdentValue):
+            gn.stroke_linecap = decls["stroke-linecap"].values[0].name
+        if "stroke-linejoin" in decls and isinstance(decls["stroke-linejoin"].values[0], IdentValue):
+            gn.stroke_linejoin = decls["stroke-linejoin"].values[0].name
+        if "shadow" in decls:
+            sv = decls["shadow"].values
+            if len(sv) >= 3:
+                dx = self.eval_length_mm(sv[0], ast_node.name)
+                dy = self.eval_length_mm(sv[1], ast_node.name)
+                blur = max(0.0, self.eval_length_mm(sv[2], ast_node.name))
+                scol = self.eval_color(sv[3], ast_node.name) if len(sv) >= 4 else GSLColor.rgb(0, 0, 0, 0.35)
+                gn.shadow = GIRShadow(dx_mm=dx, dy_mm=dy, blur_mm=blur, color=scol)
 
         if ast_node.kind == "path" and "d" in decls:
             v = decls["d"].values[0]
@@ -468,6 +515,13 @@ class SemanticCompiler:
                 gn.path_d = v.value
             else:
                 self._error("GSL-TYPE-012", "path 'd' property must be a string", v.span, ast_node.name)
+
+        if ast_node.kind in ("qrcode", "barcode"):
+            gn.code_type = "qr" if ast_node.kind == "qrcode" else "code128"
+            if "data" in decls and isinstance(decls["data"].values[0], StringValue):
+                gn.code_value = self._interpolate(decls["data"].values[0].value, local_vars)
+            elif "content" in decls and isinstance(decls["content"].values[0], StringValue):
+                gn.code_value = self._interpolate(decls["content"].values[0].value, local_vars)
 
         if ast_node.kind == "text":
             if "content" in decls and isinstance(decls["content"].values[0], StringValue):
@@ -488,6 +542,22 @@ class SemanticCompiler:
                 gn.text_align = decls["text-align"].values[0].name
             if "overflow" in decls and isinstance(decls["overflow"].values[0], IdentValue):
                 gn.overflow = decls["overflow"].values[0].name
+            if "letter-spacing" in decls:
+                gn.letter_spacing_pt = self.eval_length_pt(decls["letter-spacing"].values[0], ast_node.name)
+            if "text-transform" in decls and isinstance(decls["text-transform"].values[0], IdentValue):
+                gn.text_transform = decls["text-transform"].values[0].name
+                if gn.text_transform == "uppercase":
+                    gn.content = gn.content.upper()
+                elif gn.text_transform == "lowercase":
+                    gn.content = gn.content.lower()
+                elif gn.text_transform == "capitalize":
+                    gn.content = gn.content.title()
+            if "text-decoration" in decls and isinstance(decls["text-decoration"].values[0], IdentValue):
+                gn.text_decoration = decls["text-decoration"].values[0].name
+            if "columns" in decls:
+                gn.text_columns = max(1, int(self.eval_number(decls["columns"].values[0], 1, 8, ast_node.name)))
+            if "column-gap" in decls:
+                gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
             self._layout_text_node(gn)
 
         if ast_node.kind == "image":

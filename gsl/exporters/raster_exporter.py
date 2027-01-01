@@ -1,16 +1,29 @@
-"""Native CPU raster renderer for GSL GIR v0.2 (PNG, JPEG, TIFF) with non-destructive image adjustments & corner masks."""
+"""Native CPU raster renderer for GSL GIR v0.2+ (PNG, JPEG, TIFF).
+
+Supports:
+  - Non-destructive image adjustments & rounded masks
+  - Linear & radial gradients (NumPy)
+  - Drop shadows (Gaussian blur)
+  - Blend modes (normal, multiply, screen, overlay, darken, lighten)
+  - Cubic (C/c) & quadratic (Q/q) Bezier path curves
+  - Vector QR Code & Code 128B barcode rendering
+  - HarfBuzz / FriBidi (libraqm) complex-script shaping & text decoration
+"""
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features as pil_features
 
-_HAS_RAQM = bool(pil_features.check('raqm'))
+_HAS_RAQM = bool(pil_features.check("raqm"))
 
-from ..gir import GIRDocument, GIRNode, GIRPage
+from ..barcodes import encode_code128, encode_qr
+from ..gir import GIRDocument, GIRGradient, GIRNode, GIRPage
 from ..units import Length, mm_to_px_float, page_pixel_dimensions
 
 
@@ -72,7 +85,6 @@ def _apply_image_adjustments(im: Image.Image, node: GIRNode, ppi: float) -> Imag
         mask = Image.new("L", out.size, 0)
         md = ImageDraw.Draw(mask)
         md.rounded_rectangle([0, 0, out.size[0] - 1, out.size[1] - 1], radius=r_px, fill=255)
-        # Combine with existing alpha
         existing_a = out.getchannel("A")
         combined = Image.composite(existing_a, Image.new("L", out.size, 0), mask)
         out.putalpha(combined)
@@ -80,15 +92,33 @@ def _apply_image_adjustments(im: Image.Image, node: GIRNode, ppi: float) -> Imag
     return out
 
 
-_PATH_TOKEN_RE = re.compile(r"[MLHVZmlhvz]|-?\d+(?:\.\d+)?")
+_PATH_TOKEN_RE = re.compile(r"[MLHVCQZmlhvcqz]|-?\d+(?:\.\d+)?")
 
 
 def _parse_simple_polygon_mm(d: str, ox: float, oy: float) -> List[Tuple[float, float]]:
+    """Parse SVG path data including M/L/H/V/Z and cubic (C/c) / quadratic (Q/q) Bezier curves."""
     tokens = _PATH_TOKEN_RE.findall(d)
     pts: List[Tuple[float, float]] = []
     cmd = ""
     cx, cy = 0.0, 0.0
     i = 0
+
+    def sample_cubic(p0, p1, p2, p3, steps=16):
+        for s in range(1, steps + 1):
+            t = s / steps
+            u = 1.0 - t
+            x = u**3 * p0[0] + 3 * u**2 * t * p1[0] + 3 * u * t**2 * p2[0] + t**3 * p3[0]
+            y = u**3 * p0[1] + 3 * u**2 * t * p1[1] + 3 * u * t**2 * p2[1] + t**3 * p3[1]
+            pts.append((ox + x, oy + y))
+
+    def sample_quad(p0, p1, p2, steps=12):
+        for s in range(1, steps + 1):
+            t = s / steps
+            u = 1.0 - t
+            x = u**2 * p0[0] + 2 * u * t * p1[0] + t**2 * p2[0]
+            y = u**2 * p0[1] + 2 * u * t * p1[1] + t**2 * p2[1]
+            pts.append((ox + x, oy + y))
+
     while i < len(tokens):
         t = tokens[i]
         if t.isalpha():
@@ -122,9 +152,95 @@ def _parse_simple_polygon_mm(d: str, ox: float, oy: float) -> List[Tuple[float, 
             cy += float(tokens[i])
             pts.append((ox + cx, oy + cy))
             i += 1
+        elif cmd == "C" and i + 5 < len(tokens):
+            p0 = (cx, cy)
+            p1 = (float(tokens[i]), float(tokens[i + 1]))
+            p2 = (float(tokens[i + 2]), float(tokens[i + 3]))
+            p3 = (float(tokens[i + 4]), float(tokens[i + 5]))
+            sample_cubic(p0, p1, p2, p3)
+            cx, cy = p3
+            i += 6
+        elif cmd == "c" and i + 5 < len(tokens):
+            p0 = (cx, cy)
+            p1 = (cx + float(tokens[i]), cy + float(tokens[i + 1]))
+            p2 = (cx + float(tokens[i + 2]), cy + float(tokens[i + 3]))
+            p3 = (cx + float(tokens[i + 4]), cy + float(tokens[i + 5]))
+            sample_cubic(p0, p1, p2, p3)
+            cx, cy = p3
+            i += 6
+        elif cmd == "Q" and i + 3 < len(tokens):
+            p0 = (cx, cy)
+            p1 = (float(tokens[i]), float(tokens[i + 1]))
+            p2 = (float(tokens[i + 2]), float(tokens[i + 3]))
+            sample_quad(p0, p1, p2)
+            cx, cy = p2
+            i += 4
+        elif cmd == "q" and i + 3 < len(tokens):
+            p0 = (cx, cy)
+            p1 = (cx + float(tokens[i]), cy + float(tokens[i + 1]))
+            p2 = (cx + float(tokens[i + 2]), cy + float(tokens[i + 3]))
+            sample_quad(p0, p1, p2)
+            cx, cy = p2
+            i += 4
         else:
             i += 1
     return pts
+
+
+def _render_gradient_image(w: int, h: int, grad: GIRGradient, eff_op: float) -> Image.Image:
+    w = max(1, w)
+    h = max(1, h)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    nx = xx / max(1.0, w - 1.0)
+    ny = yy / max(1.0, h - 1.0)
+
+    if grad.kind == "radial":
+        t = np.sqrt((nx - 0.5) ** 2 + (ny - 0.5) ** 2) * 2.0
+    else:
+        rad = math.radians(grad.angle_deg - 90.0)
+        dx = math.cos(rad)
+        dy = math.sin(rad)
+        t = (nx - 0.5) * dx + (ny - 0.5) * dy + 0.5
+    t = np.clip(t, 0.0, 1.0)
+
+    stops = sorted(grad.stops, key=lambda s: s[0])
+    offsets = np.array([s[0] for s in stops], dtype=np.float32)
+    rgba_stops = np.array([list(s[1].to_rgba_tuple(eff_op)) for s in stops], dtype=np.float32)
+
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    for ch in range(4):
+        out[:, :, ch] = np.clip(np.interp(t, offsets, rgba_stops[:, ch]), 0, 255).astype(np.uint8)
+    return Image.fromarray(out, mode="RGBA")
+
+
+def _composite_blend(base: Image.Image, overlay: Image.Image, mode: str) -> Image.Image:
+    """Alpha-composite overlay onto base using the specified blend mode."""
+    if not mode or mode == "normal":
+        return Image.alpha_composite(base, overlay)
+
+    b = np.asarray(base, dtype=np.float32) / 255.0
+    s = np.asarray(overlay, dtype=np.float32) / 255.0
+    brgb, ba = b[:, :, :3], b[:, :, 3:4]
+    srgb, sa = s[:, :, :3], s[:, :, 3:4]
+
+    if mode == "multiply":
+        blended = brgb * srgb
+    elif mode == "screen":
+        blended = 1.0 - (1.0 - brgb) * (1.0 - srgb)
+    elif mode == "overlay":
+        blended = np.where(brgb <= 0.5, 2.0 * brgb * srgb, 1.0 - 2.0 * (1.0 - brgb) * (1.0 - srgb))
+    elif mode == "darken":
+        blended = np.minimum(brgb, srgb)
+    elif mode == "lighten":
+        blended = np.maximum(brgb, srgb)
+    else:
+        blended = srgb
+
+    out_a = sa + ba * (1.0 - sa)
+    safe_a = np.where(out_a > 1e-6, out_a, 1.0)
+    out_rgb = ((1.0 - sa) * ba * brgb + (1.0 - ba) * sa * srgb + ba * sa * blended) / safe_a
+    out = np.concatenate([np.clip(out_rgb, 0.0, 1.0), np.clip(out_a, 0.0, 1.0)], axis=2)
+    return Image.fromarray((out * 255.0).astype(np.uint8), mode="RGBA")
 
 
 def _draw_node(
@@ -153,22 +269,59 @@ def _draw_node(
     stroke_rgba = node.stroke.to_rgba_tuple(eff_op) if (node.stroke and not node.stroke.is_none) else None
     stroke_w = max(1, int(round(mm_to_px_float(node.stroke_width_mm, ppi)))) if stroke_rgba else 0
 
+    def paste_gradient_clipped(mask_img: Image.Image, gx: int, gy: int, gw: int, gh: int) -> None:
+        if node.fill_gradient is None or not node.fill_gradient.stops:
+            return
+        g_img = _render_gradient_image(gw, gh, node.fill_gradient, eff_op)
+        full_g = Image.new("RGBA", overlay.size, (0, 0, 0, 0))
+        full_g.paste(g_img, (gx, gy))
+        full_g.putalpha(Image.composite(full_g.getchannel("A"), Image.new("L", overlay.size, 0), mask_img))
+        overlay.alpha_composite(full_g)
+
     if node.kind == "rect":
         x0, y0 = tx(node.x_mm), ty(node.y_mm)
         x1, y1 = tx(node.x_mm + node.w_mm), ty(node.y_mm + node.h_mm)
-        if node.radius_mm > 0:
-            r_px = mm_to_px_float(node.radius_mm, ppi)
-            draw.rounded_rectangle([x0, y0, x1, y1], radius=r_px, fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
+        if node.fill_gradient is not None and node.fill_gradient.stops:
+            mask = Image.new("L", overlay.size, 0)
+            md = ImageDraw.Draw(mask)
+            if node.radius_mm > 0:
+                md.rounded_rectangle([x0, y0, x1, y1], radius=mm_to_px_float(node.radius_mm, ppi), fill=255)
+            else:
+                md.rectangle([x0, y0, x1, y1], fill=255)
+            paste_gradient_clipped(mask, int(round(x0)), int(round(y0)), max(1, int(round(x1 - x0))), max(1, int(round(y1 - y0))))
+            if stroke_rgba:
+                if node.radius_mm > 0:
+                    draw.rounded_rectangle([x0, y0, x1, y1], radius=mm_to_px_float(node.radius_mm, ppi), outline=stroke_rgba, width=stroke_w)
+                else:
+                    draw.rectangle([x0, y0, x1, y1], outline=stroke_rgba, width=stroke_w)
         else:
-            draw.rectangle([x0, y0, x1, y1], fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
+            if node.radius_mm > 0:
+                r_px = mm_to_px_float(node.radius_mm, ppi)
+                draw.rounded_rectangle([x0, y0, x1, y1], radius=r_px, fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
+            else:
+                draw.rectangle([x0, y0, x1, y1], fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
     elif node.kind == "circle":
         cx, cy = tx(node.x_mm), ty(node.y_mm)
         r = mm_to_px_float(node.radius_mm, ppi)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
+        if node.fill_gradient is not None and node.fill_gradient.stops:
+            mask = Image.new("L", overlay.size, 0)
+            ImageDraw.Draw(mask).ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
+            paste_gradient_clipped(mask, int(round(cx - r)), int(round(cy - r)), max(1, int(round(2 * r))), max(1, int(round(2 * r))))
+            if stroke_rgba:
+                draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=stroke_rgba, width=stroke_w)
+        else:
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
     elif node.kind == "ellipse":
         x0, y0 = tx(node.x_mm), ty(node.y_mm)
         x1, y1 = tx(node.x_mm + node.w_mm), ty(node.y_mm + node.h_mm)
-        draw.ellipse([x0, y0, x1, y1], fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
+        if node.fill_gradient is not None and node.fill_gradient.stops:
+            mask = Image.new("L", overlay.size, 0)
+            ImageDraw.Draw(mask).ellipse([x0, y0, x1, y1], fill=255)
+            paste_gradient_clipped(mask, int(round(x0)), int(round(y0)), max(1, int(round(x1 - x0))), max(1, int(round(y1 - y0))))
+            if stroke_rgba:
+                draw.ellipse([x0, y0, x1, y1], outline=stroke_rgba, width=stroke_w)
+        else:
+            draw.ellipse([x0, y0, x1, y1], fill=fill_rgba, outline=stroke_rgba, width=stroke_w)
     elif node.kind == "line":
         if stroke_rgba:
             draw.line([tx(node.x_mm), ty(node.y_mm), tx(node.to_x_mm), ty(node.to_y_mm)], fill=stroke_rgba, width=stroke_w)
@@ -179,6 +332,35 @@ def _draw_node(
             draw.polygon(pts_px, fill=fill_rgba)
         if len(pts_px) >= 2 and stroke_rgba:
             draw.line(pts_px, fill=stroke_rgba, width=stroke_w)
+    elif node.kind == "qrcode":
+        matrix = encode_qr(node.code_value, border=2)
+        n = len(matrix)
+        x0, y0 = tx(node.x_mm), ty(node.y_mm)
+        w_px, h_px = mm_to_px_float(node.w_mm, ppi), mm_to_px_float(node.h_mm, ppi)
+        draw.rectangle([x0, y0, x0 + w_px, y0 + h_px], fill=(255, 255, 255, int(255 * eff_op)))
+        cw, ch = w_px / n, h_px / n
+        fg = fill_rgba or (0, 0, 0, int(255 * eff_op))
+        for r, row in enumerate(matrix):
+            for c, dark in enumerate(row):
+                if dark:
+                    draw.rectangle([x0 + c * cw, y0 + r * ch, x0 + (c + 1) * cw, y0 + (r + 1) * ch], fill=fg)
+    elif node.kind == "barcode":
+        mods = encode_code128(node.code_value)
+        n = len(mods)
+        x0, y0 = tx(node.x_mm), ty(node.y_mm)
+        w_px, h_px = mm_to_px_float(node.w_mm, ppi), mm_to_px_float(node.h_mm, ppi)
+        draw.rectangle([x0, y0, x0 + w_px, y0 + h_px], fill=(255, 255, 255, int(255 * eff_op)))
+        mw = w_px / n
+        fg = fill_rgba or (0, 0, 0, int(255 * eff_op))
+        i = 0
+        while i < n:
+            if mods[i]:
+                start = i
+                while i < n and mods[i]:
+                    i += 1
+                draw.rectangle([x0 + start * mw, y0, x0 + i * mw, y0 + h_px], fill=fg)
+            else:
+                i += 1
     elif node.kind == "image" and node.src:
         img_path = (Path(base_dir) / node.src).resolve()
         if img_path.exists():
@@ -208,6 +390,7 @@ def _draw_node(
         line_step_px = font_px * node.line_height
         cur_y = ty(node.y_mm)
         box_w_px = mm_to_px_float(node.w_mm, ppi)
+        fg = fill_rgba or (0, 0, 0, 255)
         for ln in (node.wrapped_lines or [node.content]):
             lw = float(pil_font.getlength(ln)) if hasattr(pil_font, "getlength") else len(ln) * font_px * 0.56
             lx = tx(node.x_mm)
@@ -215,16 +398,41 @@ def _draw_node(
                 lx += (box_w_px - lw) / 2.0
             elif node.text_align == "right" and box_w_px > 0:
                 lx += (box_w_px - lw)
-            text_kwargs = {"font": pil_font, "fill": fill_rgba or (0, 0, 0, 255)}
+            text_kwargs = {"font": pil_font, "fill": fg}
             if _HAS_RAQM and getattr(node, "direction", "ltr") in ("ltr", "rtl"):
                 text_kwargs["direction"] = getattr(node, "direction", "ltr")
             draw.text((lx, cur_y), ln, **text_kwargs)
+            if node.text_decoration == "underline":
+                draw.line([lx, cur_y + font_px * 1.02, lx + lw, cur_y + font_px * 1.02], fill=fg, width=max(1, font_px // 14))
+            elif node.text_decoration == "line-through":
+                draw.line([lx, cur_y + font_px * 0.55, lx + lw, cur_y + font_px * 0.55], fill=fg, width=max(1, font_px // 14))
             cur_y += line_step_px
     elif node.kind == "group":
         for ch in node.children:
             _draw_node(overlay, ch, base_dir, offset_x_mm - node.x_mm, offset_y_mm - node.y_mm, ppi, eff_op)
 
-    canvas.alpha_composite(overlay)
+    # Render drop shadow beneath node overlay if specified
+    if node.shadow is not None:
+        sh = node.shadow
+        alpha_mask = overlay.getchannel("A")
+        blur_px = max(0.0, mm_to_px_float(sh.blur_mm, ppi))
+        if blur_px > 0.2:
+            alpha_mask = alpha_mask.filter(ImageFilter.GaussianBlur(radius=blur_px))
+        sc = sh.color.to_rgba_tuple(eff_op) if sh.color else (0, 0, 0, int(90 * eff_op))
+        sh_alpha = alpha_mask.point(lambda a: int(round(a * (sc[3] / 255.0))))
+        shadow_layer = Image.new("RGBA", canvas.size, (sc[0], sc[1], sc[2], 0))
+        shadow_layer.putalpha(sh_alpha)
+        dx_px = int(round(mm_to_px_float(sh.dx_mm, ppi)))
+        dy_px = int(round(mm_to_px_float(sh.dy_mm, ppi)))
+        shifted = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        shifted.paste(shadow_layer, (dx_px, dy_px))
+        canvas.alpha_composite(shifted)
+
+    if node.blend and node.blend != "normal":
+        blended = _composite_blend(canvas, overlay, node.blend)
+        canvas.paste(blended, (0, 0))
+    else:
+        canvas.alpha_composite(overlay)
 
 
 def render_raster(
@@ -248,7 +456,10 @@ def render_raster(
         layer_img = Image.new("RGBA", (px_w, px_h), (0, 0, 0, 0))
         for node in layer.nodes:
             _draw_node(layer_img, node, gir.base_dir, box.x_mm, box.y_mm, use_ppi, layer.opacity)
-        canvas.alpha_composite(layer_img)
+        if layer.blend and layer.blend != "normal":
+            canvas = _composite_blend(canvas, layer_img, layer.blend)
+        else:
+            canvas.alpha_composite(layer_img)
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

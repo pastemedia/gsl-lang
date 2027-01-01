@@ -36,9 +36,53 @@ class GIRBox:
 
 
 @dataclass
+class GIRGradient:
+    kind: str  # "linear" | "radial"
+    angle_deg: float = 180.0
+    stops: List[Tuple[float, GSLColor]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "angle_deg": round(self.angle_deg, 4),
+            "stops": [{"offset": round(off, 4), "color": col.to_dict()} for off, col in self.stops],
+        }
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "GIRGradient":
+        stops = [(float(s["offset"]), GSLColor.from_dict(s["color"])) for s in d.get("stops", [])]
+        return cls(kind=d["kind"], angle_deg=float(d.get("angle_deg", 180.0)), stops=stops)
+
+
+@dataclass
+class GIRShadow:
+    dx_mm: float = 0.0
+    dy_mm: float = 1.5
+    blur_mm: float = 2.0
+    color: Optional[GSLColor] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "dx_mm": round(self.dx_mm, 4),
+            "dy_mm": round(self.dy_mm, 4),
+            "blur_mm": round(self.blur_mm, 4),
+            "color": self.color.to_dict() if self.color else {"space": "rgb", "channels": [0, 0, 0], "alpha": 0.35},
+        }
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "GIRShadow":
+        return cls(
+            dx_mm=float(d.get("dx_mm", 0.0)),
+            dy_mm=float(d.get("dy_mm", 1.5)),
+            blur_mm=float(d.get("blur_mm", 2.0)),
+            color=GSLColor.from_dict(d["color"]) if "color" in d else None,
+        )
+
+
+@dataclass
 class GIRNode:
     id: str
-    kind: str  # rect | circle | ellipse | line | path | text | image | group | mask
+    kind: str  # rect | circle | ellipse | line | path | text | image | group | mask | qrcode | barcode
     x_mm: float = 0.0
     y_mm: float = 0.0
     w_mm: float = 0.0
@@ -49,8 +93,13 @@ class GIRNode:
     overprint: bool = False
     plate: Optional[str] = None
     fill: Optional[GSLColor] = None
+    fill_gradient: Optional[GIRGradient] = None
     stroke: Optional[GSLColor] = None
     stroke_width_mm: float = 0.25
+    stroke_dasharray: List[float] = field(default_factory=list)
+    stroke_linecap: str = "butt"
+    stroke_linejoin: str = "miter"
+    shadow: Optional[GIRShadow] = None
     radius_mm: float = 0.0
     to_x_mm: float = 0.0
     to_y_mm: float = 0.0
@@ -63,10 +112,18 @@ class GIRNode:
     line_height: float = 1.25
     text_align: str = "left"
     overflow: str = "visible"
+    letter_spacing_pt: float = 0.0
+    text_transform: str = "none"
+    text_decoration: str = "none"
+    text_columns: int = 1
+    column_gap_mm: float = 4.0
     wrapped_lines: List[str] = field(default_factory=list)
     overflowed: bool = False
     resolved_font_path: Optional[str] = None
     font_is_fallback: bool = False
+    # Code (QR / Barcode) fields
+    code_value: str = ""
+    code_type: str = "qr"
     # Image & non-destructive adjustment fields
     src: Optional[str] = None
     fit: str = "contain"
@@ -105,15 +162,27 @@ class GIRNode:
             d["plate"] = self.plate
         if self.fill is not None:
             d["fill"] = self.fill.to_dict()
+        if self.fill_gradient is not None:
+            d["fill_gradient"] = self.fill_gradient.to_dict()
         if self.stroke is not None and not self.stroke.is_none:
             d["stroke"] = self.stroke.to_dict()
             d["stroke_width_mm"] = round(self.stroke_width_mm, 6)
+            if self.stroke_dasharray:
+                d["stroke_dasharray"] = [round(v, 4) for v in self.stroke_dasharray]
+            if self.stroke_linecap != "butt":
+                d["stroke_linecap"] = self.stroke_linecap
+            if self.stroke_linejoin != "miter":
+                d["stroke_linejoin"] = self.stroke_linejoin
+        if self.shadow is not None:
+            d["shadow"] = self.shadow.to_dict()
         if self.kind in ("circle", "rect") and self.radius_mm > 0:
             d["radius_mm"] = round(self.radius_mm, 6)
         if self.kind == "line":
             d["to_mm"] = [round(self.to_x_mm, 6), round(self.to_y_mm, 6)]
         if self.kind == "path":
             d["d"] = self.path_d
+        if self.kind in ("qrcode", "barcode"):
+            d["code"] = {"type": self.code_type, "value": self.code_value}
         if self.kind == "text":
             d["text"] = {
                 "content": self.content,
@@ -123,6 +192,11 @@ class GIRNode:
                 "line_height": self.line_height,
                 "text_align": self.text_align,
                 "overflow": self.overflow,
+                "letter_spacing_pt": round(self.letter_spacing_pt, 4),
+                "text_transform": self.text_transform,
+                "text_decoration": self.text_decoration,
+                "columns": self.text_columns,
+                "column_gap_mm": round(self.column_gap_mm, 4),
                 "wrapped_lines": self.wrapped_lines,
                 "overflowed": self.overflowed,
                 "resolved_font_path": self.resolved_font_path,
@@ -155,6 +229,7 @@ class GIRNode:
         text = d.get("text", {})
         img = d.get("image", {})
         adj = img.get("adjustments", {})
+        code = d.get("code", {})
         to_mm = d.get("to_mm", [0.0, 0.0])
         return cls(
             id=d["id"],
@@ -169,8 +244,13 @@ class GIRNode:
             overprint=d.get("overprint", False),
             plate=d.get("plate"),
             fill=GSLColor.from_dict(d["fill"]) if "fill" in d else None,
+            fill_gradient=GIRGradient.from_dict(d["fill_gradient"]) if "fill_gradient" in d else None,
             stroke=GSLColor.from_dict(d["stroke"]) if "stroke" in d else None,
             stroke_width_mm=d.get("stroke_width_mm", 0.25),
+            stroke_dasharray=[float(v) for v in d.get("stroke_dasharray", [])],
+            stroke_linecap=d.get("stroke_linecap", "butt"),
+            stroke_linejoin=d.get("stroke_linejoin", "miter"),
+            shadow=GIRShadow.from_dict(d["shadow"]) if "shadow" in d else None,
             radius_mm=d.get("radius_mm", 0.0),
             to_x_mm=to_mm[0],
             to_y_mm=to_mm[1],
@@ -182,10 +262,17 @@ class GIRNode:
             line_height=text.get("line_height", 1.25),
             text_align=text.get("text_align", "left"),
             overflow=text.get("overflow", "visible"),
+            letter_spacing_pt=float(text.get("letter_spacing_pt", 0.0)),
+            text_transform=text.get("text_transform", "none"),
+            text_decoration=text.get("text_decoration", "none"),
+            text_columns=int(text.get("columns", 1)),
+            column_gap_mm=float(text.get("column_gap_mm", 4.0)),
             wrapped_lines=text.get("wrapped_lines", []),
             overflowed=text.get("overflowed", False),
             resolved_font_path=text.get("resolved_font_path"),
             font_is_fallback=text.get("font_is_fallback", False),
+            code_value=code.get("value", ""),
+            code_type=code.get("type", "qr"),
             src=img.get("src"),
             fit=img.get("fit", "contain"),
             crop_anchor=img.get("crop_anchor", "center"),

@@ -1,21 +1,29 @@
-# GSL — Graphic Styling Language (v0.5.0)
+# GSL — Graphic Styling Language (v0.6.0)
 
 **Standalone-first, HTML-compatible, print-native, AI-friendly graphic composition and styling language.**
 
-## Full Feature Matrix (v0.1 – v0.5)
+## Full Feature Matrix (v0.1 – v0.6)
 
-- **Core Compiler & GIR**: Formal EBNF grammar (`grammar/gsl.ebnf`), property registry (`spec/property_registry.json`), exact rational units (`1in = 25.4mm = 72pt = 96px`), CMYK/Lab/Spot colour model, and typed GIR JSON output.
+- **Core Compiler & Unified GIR v0.2**: Formal EBNF grammar (`grammar/gsl.ebnf`), property registry (`spec/property_registry.json`), JSON schema (`schemas/gir.schema.json`), exact rational units (`1in = 25.4mm = 72pt = 96px`), CMYK/Lab/Spot colour model, and curated print swatches (`gsl/swatches.py`).
+- **Complete Graphic Design Primitives (v0.6)**: `linear-gradient(...)` & `radial-gradient(...)` fills, drop `shadow`, `blend` modes (`multiply`, `screen`, `overlay`, `darken`, `lighten`), `stroke-dasharray`/`linecap`/`linejoin`, cubic/quadratic Bézier `path` parity across SVG/PNG/PDF, `letter-spacing`, `text-transform`, `text-decoration`, `columns`, and vector `qrcode` + `barcode` (Code 128B) nodes.
+- **AI Design Engine & Critique (`gsl design`, `gsl critique`)**: Offline prompt-to-GSL generator with 12 print/digital presets (posters, business cards, Instagram posts/stories, YouTube thumbnails, banners, packaging labels, certificates, menus, invoices) and 8 CMYK harmonies, plus WCAG 2.1 contrast, bleed, safe-margin, hierarchy, and PPI auditor outputting `gsl patch`-ready suggestions.
 - **Multi-Page, Templates & VDP**: `@master` pages with `{{page_number}}`, `@template`/`use` components, `@var` interpolation, `flow: vertical | horizontal | grid` layout, and `gsl batch` CSV/JSON Variable-Data Printing.
-- **Industrial Press Imposition (`gsl impose`)**: Step-and-Repeat N-Up (single-sided and `--duplex` front/back mirrored sheets with `--back-offset-x`/`--back-offset-y` shop alignment tolerances) and Saddle-Stitch spreads with creep compensation, crop marks, registration targets, and CMYK colour bar.
+- **Industrial Press Imposition & CAD (`gsl impose`, `gsl import-dxf`)**: Step-and-Repeat N-Up (`--duplex` front/back mirrored sheets with shop offsets), Saddle-Stitch spreads with creep compensation, and DXF-lite dieline importer.
 - **Colour Proofing & Separations (`gsl proof`, `gsl separate`)**: Little CMS ICC transforms, coated/uncoated press stock soft-proofing with out-of-gamut overlay, per-plate `C`/`M`/`Y`/`K` + named `Spot`/`@plate` separations, and TAC heatmap.
 - **SDK, C ABI & Rust Core**: High-level Python SDK (`gsl.sdk.GSLProject`), C99 FFI header (`sdk/include/gsl.h`), and zero-dependency Rust Cargo workspace (`rust-core/`: `gsl-units`, `gsl-syntax`, `gsl-gir`, `gsl-ffi`, `gsl-cli`).
-- **AI-First Tooling & Benchmarks**: Deterministic AST patch engine (`gsl patch`), empirical AI token & edit-cost benchmark (`benchmarks/bench_gsl_vs_html.py`), VS Code extension (`editors/vscode-gsl/`), and offline **GSL Studio** IDE (`studio/index.html`).
+- **AI-First Tooling & Benchmarks**: Deterministic AST patch engine (`gsl patch`), empirical AI token & edit-cost benchmark (`benchmarks/bench_gsl_vs_html.py`), LSP server (`gsl lsp`), VS Code extension (`editors/vscode-gsl/`), and live **GSL Studio** server (`gsl studio`).
 
 ## Quick Start
 
 ```bash
-# Run all 31 conformance tests (v0.1 – v0.5)
+# Run all 39 conformance tests (v0.1 – v0.6)
 python3 -m unittest discover -s tests -v
+
+# Generate a complete graphic design from a prompt
+python3 -m gsl design --prompt "Luxury gold business card" --brand "OMEGA" --out card_ai.gsl
+
+# Audit a design for WCAG contrast, bleed, safe margins, and hierarchy
+python3 -m gsl critique examples/brand_poster_v06/poster.gsl --json
 
 # Impose double-sided (front + back) 90x55mm business cards onto SRA3 press sheets
 python3 -m gsl impose examples/business_card/card_duplex.gsl \
@@ -29,8 +37,8 @@ python3 -m gsl proof examples/a4_poster/poster.gsl --stock uncoated --json --out
 python3 benchmarks/bench_gsl_vs_html.py
 ```
 
-## v0.5.0 Highlights
-- True ISO 15930-7 PDF/X-4 `OutputIntent` (embedded CMYK ICC) + PDF `/Separation` spot colour spaces + `/ExtGState` overprint (`/OP true /op true /OPM 1`).
-- Bundled Ghostscript CMYK/sRGB ICC profiles for Little CMS 2.16 soft-proofing (`gsl proof`).
-- HarfBuzz + FriBidi (`libraqm`) OpenType shaping for Indic/Meitei Mayek/RTL scripts & cross-platform font discovery.
-- Zero-dependency Language Server (`gsl lsp`), live GSL Studio server (`gsl studio`), Rust `gsl-gir` AST/GIR compiler + `gsl_compile_to_gir_json` FFI, MIT `LICENSE`, and GitHub Actions CI.
+## v0.6.0 Highlights
+- Gradients, drop shadows, blend modes, dashed/capped strokes, Bézier `path` parity across SVG/PNG/PDF, `letter-spacing`/`text-transform`/`text-decoration`.
+- Zero-dependency vector `qrcode` (ISO/IEC 18004 V1–V4) and `barcode` (Code 128B) primitives across SVG, PNG, and PDF.
+- Offline AI design generator (`gsl design`), WCAG/print design critic (`gsl critique`), Studio `/api/design` & `/api/critique`, DXF dieline importer (`gsl import-dxf`), and PDF/X-4 XMP `/Metadata`.
+- Unified GIR v0.2 schema across Python, Rust (`gsl-gir`), and `schemas/gir.schema.json`.

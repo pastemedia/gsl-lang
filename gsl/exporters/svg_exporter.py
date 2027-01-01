@@ -1,13 +1,15 @@
-"""Vector SVG exporter for GSL GIR v0.1."""
+"""Vector SVG exporter for GSL GIR v0.2+ with gradients, shadows, blend modes, dashes, typography, and QR/barcodes."""
 
 from __future__ import annotations
 
 import base64
 from html import escape
+import math
 import mimetypes
 from pathlib import Path
 from typing import List
 
+from ..barcodes import encode_code128, encode_qr
 from ..gir import GIRDocument, GIRNode, GIRPage
 from ..units import Length
 
@@ -22,53 +24,139 @@ def _embed_image_data_uri(base_dir: str, rel_src: str) -> str:
     return f"data:{mime};base64,{b64}"
 
 
+def _collect_defs(node: GIRNode, defs: List[str]) -> None:
+    if node.fill_gradient is not None and node.fill_gradient.stops:
+        gid = f"grad_{escape(node.id)}"
+        g = node.fill_gradient
+        if g.kind == "radial":
+            defs.append(f'    <radialGradient id="{gid}" cx="50%" cy="50%" r="50%">')
+            for off, col in g.stops:
+                defs.append(f'      <stop offset="{off * 100:.1f}%" stop-color="{col.to_svg_color()}" stop-opacity="{col.alpha:.3f}" />')
+            defs.append("    </radialGradient>")
+        else:
+            rad = math.radians(g.angle_deg - 90.0)
+            x1 = 50.0 - math.cos(rad) * 50.0
+            y1 = 50.0 - math.sin(rad) * 50.0
+            x2 = 50.0 + math.cos(rad) * 50.0
+            y2 = 50.0 + math.sin(rad) * 50.0
+            defs.append(f'    <linearGradient id="{gid}" x1="{x1:.1f}%" y1="{y1:.1f}%" x2="{x2:.1f}%" y2="{y2:.1f}%">')
+            for off, col in g.stops:
+                defs.append(f'      <stop offset="{off * 100:.1f}%" stop-color="{col.to_svg_color()}" stop-opacity="{col.alpha:.3f}" />')
+            defs.append("    </linearGradient>")
+
+    if node.shadow is not None:
+        fid = f"shd_{escape(node.id)}"
+        sh = node.shadow
+        sc = sh.color.to_svg_color() if sh.color else "#000000"
+        sa = sh.color.alpha if sh.color else 0.35
+        std_dev = sh.blur_mm / 2.0
+        defs.append(
+            f'    <filter id="{fid}" x="-30%" y="-30%" width="160%" height="160%">'
+            f'<feDropShadow dx="{sh.dx_mm:.3f}" dy="{sh.dy_mm:.3f}" stdDeviation="{std_dev:.3f}" '
+            f'flood-color="{sc}" flood-opacity="{sa:.3f}" /></filter>'
+        )
+
+    for ch in node.children:
+        _collect_defs(ch, defs)
+
+
 def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List[str]:
     if not node.visible:
         return []
     lines: List[str] = []
     op_attr = f' opacity="{node.opacity:.4f}"' if node.opacity < 1.0 else ""
-    fill_attr = f' fill="{node.fill.to_svg_color()}"' if node.fill else ' fill="none"'
-    stroke_attr = (
-        f' stroke="{node.stroke.to_svg_color()}" stroke-width="{node.stroke_width_mm:.4f}"'
-        if (node.stroke and not node.stroke.is_none)
-        else ""
-    )
+    blend_attr = f' style="mix-blend-mode:{escape(node.blend)}"' if node.blend and node.blend != "normal" else ""
+    filter_attr = f' filter="url(#shd_{escape(node.id)})"' if node.shadow is not None else ""
+
+    if node.fill_gradient is not None and node.fill_gradient.stops:
+        fill_attr = f' fill="url(#grad_{escape(node.id)})"'
+    elif node.fill:
+        fill_attr = f' fill="{node.fill.to_svg_color()}"'
+    else:
+        fill_attr = ' fill="none"'
+
+    stroke_attr = ""
+    if node.stroke and not node.stroke.is_none:
+        stroke_attr = f' stroke="{node.stroke.to_svg_color()}" stroke-width="{node.stroke_width_mm:.4f}"'
+        if node.stroke_dasharray:
+            dash_str = " ".join(f"{v:.3f}" for v in node.stroke_dasharray)
+            stroke_attr += f' stroke-dasharray="{dash_str}"'
+        if node.stroke_linecap != "butt":
+            stroke_attr += f' stroke-linecap="{escape(node.stroke_linecap)}"'
+        if node.stroke_linejoin != "miter":
+            stroke_attr += f' stroke-linejoin="{escape(node.stroke_linejoin)}"'
+
+    common = f"{op_attr}{blend_attr}{filter_attr}"
 
     if node.kind == "rect":
         rx = f' rx="{node.radius_mm:.4f}" ry="{node.radius_mm:.4f}"' if node.radius_mm > 0 else ""
         lines.append(
             f'{indent}<rect id="{escape(node.id)}" x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" '
-            f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}"{rx}{fill_attr}{stroke_attr}{op_attr} />'
+            f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}"{rx}{fill_attr}{stroke_attr}{common} />'
         )
     elif node.kind == "circle":
         lines.append(
             f'{indent}<circle id="{escape(node.id)}" cx="{node.x_mm:.4f}" cy="{node.y_mm:.4f}" '
-            f'r="{node.radius_mm:.4f}"{fill_attr}{stroke_attr}{op_attr} />'
+            f'r="{node.radius_mm:.4f}"{fill_attr}{stroke_attr}{common} />'
         )
     elif node.kind == "ellipse":
         cx = node.x_mm + node.w_mm / 2.0
         cy = node.y_mm + node.h_mm / 2.0
         lines.append(
             f'{indent}<ellipse id="{escape(node.id)}" cx="{cx:.4f}" cy="{cy:.4f}" '
-            f'rx="{node.w_mm / 2.0:.4f}" ry="{node.h_mm / 2.0:.4f}"{fill_attr}{stroke_attr}{op_attr} />'
+            f'rx="{node.w_mm / 2.0:.4f}" ry="{node.h_mm / 2.0:.4f}"{fill_attr}{stroke_attr}{common} />'
         )
     elif node.kind == "line":
         lines.append(
             f'{indent}<line id="{escape(node.id)}" x1="{node.x_mm:.4f}" y1="{node.y_mm:.4f}" '
-            f'x2="{node.to_x_mm:.4f}" y2="{node.to_y_mm:.4f}"{stroke_attr}{op_attr} />'
+            f'x2="{node.to_x_mm:.4f}" y2="{node.to_y_mm:.4f}"{stroke_attr}{common} />'
         )
     elif node.kind == "path":
         tx = f' transform="translate({node.x_mm:.4f},{node.y_mm:.4f})"' if (node.x_mm or node.y_mm) else ""
         lines.append(
-            f'{indent}<path id="{escape(node.id)}" d="{escape(node.path_d)}"{tx}{fill_attr}{stroke_attr}{op_attr} />'
+            f'{indent}<path id="{escape(node.id)}" d="{escape(node.path_d)}"{tx}{fill_attr}{stroke_attr}{common} />'
         )
+    elif node.kind == "qrcode":
+        matrix = encode_qr(node.code_value, border=2)
+        n = len(matrix)
+        cell_w = node.w_mm / n if n else 1.0
+        cell_h = node.h_mm / n if n else 1.0
+        fg = node.fill.to_svg_color() if node.fill else "#000000"
+        lines.append(f'{indent}<g id="{escape(node.id)}"{common}>')
+        lines.append(f'{indent}  <rect x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" fill="#ffffff" />')
+        for r, row in enumerate(matrix):
+            for c, dark in enumerate(row):
+                if dark:
+                    rx = node.x_mm + c * cell_w
+                    ry = node.y_mm + r * cell_h
+                    lines.append(f'{indent}  <rect x="{rx:.4f}" y="{ry:.4f}" width="{cell_w:.4f}" height="{cell_h:.4f}" fill="{fg}" />')
+        lines.append(f"{indent}</g>")
+    elif node.kind == "barcode":
+        mods = encode_code128(node.code_value)
+        n = len(mods)
+        mw = node.w_mm / n if n else 0.3
+        fg = node.fill.to_svg_color() if node.fill else "#000000"
+        lines.append(f'{indent}<g id="{escape(node.id)}"{common}>')
+        lines.append(f'{indent}  <rect x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" fill="#ffffff" />')
+        i = 0
+        while i < n:
+            if mods[i]:
+                start = i
+                while i < n and mods[i]:
+                    i += 1
+                bx = node.x_mm + start * mw
+                bw = (i - start) * mw
+                lines.append(f'{indent}  <rect x="{bx:.4f}" y="{node.y_mm:.4f}" width="{bw:.4f}" height="{node.h_mm:.4f}" fill="{fg}" />')
+            else:
+                i += 1
+        lines.append(f"{indent}</g>")
     elif node.kind == "image" and node.src:
         href = _embed_image_data_uri(base_dir, node.src)
         par = "xMidYMid slice" if node.fit == "cover" else ("xMidYMid meet" if node.fit == "contain" else "none")
         lines.append(
             f'{indent}<image id="{escape(node.id)}" x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" '
             f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" preserveAspectRatio="{par}" '
-            f'href="{href}"{op_attr} />'
+            f'href="{href}"{common} />'
         )
     elif node.kind == "text":
         font_mm = Length.from_value(node.font_size_pt, "pt").mm
@@ -76,6 +164,8 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         anchor = "middle" if node.text_align == "center" else ("end" if node.text_align == "right" else "start")
         tx = node.x_mm + (node.w_mm / 2.0 if node.text_align == "center" else (node.w_mm if node.text_align == "right" else 0.0))
         ty = node.y_mm + font_mm * 0.85
+        ls_attr = f' letter-spacing="{Length.from_value(node.letter_spacing_pt, "pt").mm:.4f}"' if abs(node.letter_spacing_pt) > 1e-4 else ""
+        td_attr = f' text-decoration="{escape(node.text_decoration)}"' if node.text_decoration != "none" else ""
         clip_attr = ""
         if node.overflow == "clip" and node.w_mm > 0 and node.h_mm > 0:
             cid = f"clip_{node.id}"
@@ -88,7 +178,7 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
             f'{indent}<text id="{escape(node.id)}" x="{tx:.4f}" y="{ty:.4f}" '
             f'font-family="{escape(node.font_family)}, Noto Sans, sans-serif" '
             f'font-size="{font_mm:.4f}" font-weight="{node.font_weight}" '
-            f'text-anchor="{anchor}"{fill_attr}{op_attr}{clip_attr}>'
+            f'text-anchor="{anchor}"{ls_attr}{td_attr}{fill_attr}{common}{clip_attr}>'
         )
         for li, ln in enumerate(node.wrapped_lines or [node.content]):
             dy = "0" if li == 0 else f"{line_step_mm:.4f}"
@@ -96,7 +186,7 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         lines.append(f"{indent}</text>")
     elif node.kind == "group":
         tx = f' transform="translate({node.x_mm:.4f},{node.y_mm:.4f})"' if (node.x_mm or node.y_mm) else ""
-        lines.append(f'{indent}<g id="{escape(node.id)}"{tx}{op_attr}>')
+        lines.append(f'{indent}<g id="{escape(node.id)}"{tx}{common}>')
         for ch in node.children:
             lines.extend(_render_node_svg(ch, base_dir, indent + "  "))
         lines.append(f"{indent}</g>")
@@ -108,6 +198,12 @@ def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, incl
     page: GIRPage = gir.pages[page_index]
     box = page.bleed_box if include_bleed else page.trim_box
 
+    defs: List[str] = []
+    for layer in page.layers:
+        if layer.visible:
+            for node in layer.nodes:
+                _collect_defs(node, defs)
+
     lines: List[str] = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -115,6 +211,10 @@ def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, incl
         f'viewBox="{box.x_mm:.4f} {box.y_mm:.4f} {box.w_mm:.4f} {box.h_mm:.4f}" '
         f'data-gsl-version="{escape(gir.gsl_version)}" data-gir-hash="{gir.source_hash[:16]}">',
     ]
+    if defs:
+        lines.append("  <defs>")
+        lines.extend(defs)
+        lines.append("  </defs>")
 
     for layer in page.layers:
         if not layer.visible:

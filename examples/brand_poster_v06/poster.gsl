@@ -1,0 +1,107 @@
+@version 0.6;
+
+@palette brand {
+  navy: cmyk(100%, 76%, 0%, 28%);
+  indigo: cmyk(82%, 72%, 0%, 10%);
+  gold: cmyk(0%, 35%, 95%, 5%);
+  paper: cmyk(1%, 1%, 2%, 0%);
+  slate: cmyk(0%, 0%, 0%, 75%);
+}
+
+document brand_poster_v06 {
+  size: 210mm 297mm;
+  bleed: 3mm;
+  safe-inset: 8mm;
+  preview-ppi: 144ppi;
+
+  page front {
+    layer background {
+      rect paper {
+        at: -3mm -3mm;
+        size: 216mm 303mm;
+        fill: brand.paper;
+      }
+      rect hero_gradient {
+        at: -3mm -3mm;
+        size: 216mm 112mm;
+        fill: linear-gradient(135deg, brand.navy, brand.indigo);
+        shadow: 0mm 3mm 6mm rgba(0, 0, 0, 0.25);
+      }
+      circle radial_glow {
+        at: 168mm 46mm;
+        radius: 46mm;
+        fill: radial-gradient(rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.0));
+        blend: screen;
+      }
+      path wave_accent {
+        d: "M 0 110 C 60 95, 140 130, 210 105 L 210 118 L 0 118 Z";
+        fill: brand.gold;
+      }
+      rect frame_dashed {
+        at: 10mm 132mm;
+        size: 190mm 110mm;
+        radius: 4mm;
+        fill: white;
+        stroke: brand.navy;
+        stroke-width: 0.6mm;
+        stroke-dasharray: 4mm 2mm;
+        shadow: 1.5mm 2mm 4mm rgba(0, 0, 0, 0.14);
+      }
+    }
+
+    layer typography {
+      text kicker {
+        content: "gsl v0.6 studio showcase";
+        at: 16mm 22mm;
+        size: 178mm 10mm;
+        font-family: "Noto Sans";
+        font-size: 11pt;
+        font-weight: 700;
+        letter-spacing: 2pt;
+        text-transform: uppercase;
+        fill: brand.gold;
+      }
+      text headline {
+        content: "COMPLETE GRAPHIC DESIGN WITH AI";
+        at: 16mm 36mm;
+        size: 178mm 48mm;
+        font-family: "Noto Sans";
+        font-size: 32pt;
+        font-weight: 800;
+        line-height: 1.15;
+        fill: white;
+      }
+      text feature_title {
+        content: "Print-Native & Digital Ready";
+        at: 20mm 146mm;
+        size: 170mm 14mm;
+        font-family: "Noto Sans";
+        font-size: 18pt;
+        font-weight: 700;
+        text-decoration: underline;
+        fill: brand.navy;
+      }
+      text feature_body {
+        content: "Linear and radial gradients, drop shadows, blend modes, cubic Bezier paths, dashed strokes, tracking, and scannable QR + Code 128B barcodes.";
+        at: 20mm 168mm;
+        size: 132mm 40mm;
+        font-family: "Noto Sans";
+        font-size: 12pt;
+        line-height: 1.45;
+        fill: brand.slate;
+      }
+      qrcode repo_qr {
+        at: 162mm 164mm;
+        size: 28mm 28mm;
+        data: "https://github.com/pastemedia/gsl-lang";
+        fill: brand.navy;
+      }
+      barcode asset_id {
+        at: 20mm 214mm;
+        size: 62mm 16mm;
+        data: "GSL-V06-2027";
+        fill: black;
+      }
+    }
+  }
+}

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0
+- **Rich Visual Primitives**: Added `linear-gradient(...)` & `radial-gradient(...)` fills (SVG `<defs>` + NumPy raster clipping), Gaussian-blurred drop `shadow`, float-math `blend` modes (`multiply`, `screen`, `overlay`, `darken`, `lighten`), `stroke-dasharray`, `stroke-linecap`, `stroke-linejoin`, and cubic/quadratic Bézier `path` parity across SVG, Raster, and PDF.
+- **QR Code & Code 128B Barcode Nodes**: Added zero-dependency pure-Python `encode_qr` (ISO/IEC 18004 Byte-mode V1–V4 with Reed-Solomon GF(256) ECC) and `encode_code128` (ISO/IEC 15417) in `gsl/barcodes.py` with native vector rendering across SVG, Raster, and PDF.
+- **Editorial Typography & Print Swatches**: Added `letter-spacing`, `text-transform`, `text-decoration`, `columns`, `column-gap`, and curated print-native spot swatch library (`gsl/swatches.py`: `foil-gold`, `foil-silver`, `uv-varnish`, `emerald`, `ivory`, `slate-ink`, etc.).
+- **AI Graphic Design Engine & Critique (`gsl design`, `gsl critique`)**: Added offline prompt-to-GSL generator (`gsl/ai_design.py`) covering 12 print & digital presets and 8 CMYK color harmonies, plus objective WCAG 2.1 contrast, bleed, safe-margin, overflow, hierarchy, and PPI design auditor with `gsl patch`-ready suggestions. Exposed `/api/design` and `/api/critique` on `gsl studio`.
+- **DXF Dieline Importer & PDF/X-4 XMP Metadata**: Added pure-Python DXF-lite importer (`gsl import-dxf`) converting `LINE`/`CIRCLE`/`LWPOLYLINE` entities to `@plate die-cut` layers, and attached XMP `/Metadata` stream (`pdfxid:GTS_PDFXVersion=PDF/X-4`) alongside `OutputIntent`.
+- **Showcase Examples & Tests**: Added `examples/brand_poster_v06/poster.gsl`, `examples/packaging_label/label.gsl`, and `tests/test_gsl_v06_graphic_design.py`.
+
 ## v0.5.0
 - **PDF/X-4 & True Spot Plates**: Added PDF/X-4 `OutputIntent` with embedded CMYK ICC profile (`GTS_PDFX`, `GTS_PDFXVersion: PDF/X-4`), true PDF `/Separation` colour spaces for `@plate` and `spot(...)` inks, and `/ExtGState` overprint (`/OP true /op true /OPM 1`).
 - **Bundled ICC Profiles**: Bundled open-licensed Ghostscript `default_cmyk.icc` and `srgb.icc` profiles under `gsl/profiles/` so `gsl proof` runs Little CMS 2.16 ICC transforms by default.

@@ -369,10 +369,78 @@
     },
     "class": {
       "type": "string_or_ident",
-      "applies_to": ["document", "page", "layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image"],
+      "applies_to": ["document", "page", "layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image", "qrcode", "barcode"],
       "inherited": false,
       "default": "",
       "description": "Optional class name(s) for stylesheet rule matching."
+    },
+    "stroke-dasharray": {
+      "type": "length_list",
+      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "inherited": false,
+      "default": [],
+      "description": "Dash and gap lengths for dashed/dotted strokes (e.g. 3mm 1.5mm)."
+    },
+    "stroke-linecap": {
+      "type": "enum",
+      "values": ["butt", "round", "square"],
+      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "inherited": false,
+      "default": "butt",
+      "description": "Line ending cap style."
+    },
+    "stroke-linejoin": {
+      "type": "enum",
+      "values": ["miter", "round", "bevel"],
+      "applies_to": ["rect", "circle", "ellipse", "line", "path"],
+      "inherited": false,
+      "default": "miter",
+      "description": "Corner join style for stroked paths and rectangles."
+    },
+    "shadow": {
+      "type": "shadow",
+      "applies_to": ["rect", "circle", "ellipse", "path", "text", "image"],
+      "inherited": false,
+      "default": null,
+      "description": "Drop shadow offset-x, offset-y, blur radius, and color (e.g. 2mm 3mm 4mm rgba(0,0,0,0.3))."
+    },
+    "letter-spacing": {
+      "type": "length",
+      "applies_to": ["text"],
+      "inherited": true,
+      "default": "0pt",
+      "description": "Horizontal tracking between characters."
+    },
+    "text-transform": {
+      "type": "enum",
+      "values": ["none", "uppercase", "lowercase", "capitalize"],
+      "applies_to": ["text"],
+      "inherited": true,
+      "default": "none",
+      "description": "Case transformation applied to text content."
+    },
+    "text-decoration": {
+      "type": "enum",
+      "values": ["none", "underline", "line-through"],
+      "applies_to": ["text"],
+      "inherited": true,
+      "default": "none",
+      "description": "Decoration line drawn with text."
+    },
+    "column-gap": {
+      "type": "length",
+      "applies_to": ["text", "group"],
+      "inherited": false,
+      "default": "4mm",
+      "min": 0,
+      "description": "Gutter spacing between multi-column text or grid columns."
+    },
+    "data": {
+      "type": "string",
+      "applies_to": ["qrcode", "barcode"],
+      "inherited": false,
+      "default": "",
+      "description": "Payload string encoded into a qrcode or Code 128B barcode node."
     }
   }
 }

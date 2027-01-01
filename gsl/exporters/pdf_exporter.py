@@ -36,11 +36,12 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as rl_canvas
 
+from ..barcodes import encode_code128, encode_qr
 from ..color import GSLColor
 from ..diagnostics import Diagnostic, ExitCode, GSLError
 from ..gir import GIRDocument, GIRNode, GIRPage
 from ..units import mm_to_pt
-from .raster_exporter import _apply_image_adjustments, _crop_and_resize
+from .raster_exporter import _apply_image_adjustments, _crop_and_resize, _PATH_TOKEN_RE
 
 _REGISTERED_FONTS: Dict[str, str] = {}
 DEFAULT_CMYK_ICC = Path(__file__).resolve().parent.parent / "profiles" / "default_cmyk.icc"
@@ -224,6 +225,29 @@ def _draw_node_pdf(
     if has_stroke and node.stroke is not None:
         c.setStrokeColor(_to_rl_color(node.stroke, eff_op))
         c.setLineWidth(mm_to_pt(node.stroke_width_mm))
+        if node.stroke_dasharray:
+            c.setDash([mm_to_pt(v) for v in node.stroke_dasharray])
+        cap_map = {"butt": 0, "round": 1, "square": 2}
+        join_map = {"miter": 0, "round": 1, "bevel": 2}
+        c.setLineCap(cap_map.get(node.stroke_linecap, 0))
+        c.setLineJoin(join_map.get(node.stroke_linejoin, 0))
+
+    if node.shadow is not None and node.kind in ("rect", "circle", "ellipse"):
+        sh = node.shadow
+        sc = sh.color if sh.color else GSLColor.rgb(0, 0, 0, 0.25)
+        c.saveState()
+        c.setFillColor(_to_rl_color(sc, eff_op * 0.55))
+        dx_pt, dy_pt = mm_to_pt(sh.dx_mm), -mm_to_pt(sh.dy_mm)
+        if node.kind == "rect":
+            if node.radius_mm > 0:
+                c.roundRect(x_pt + dx_pt, y_top_pt - h_pt + dy_pt, w_pt, h_pt, mm_to_pt(node.radius_mm), stroke=0, fill=1)
+            else:
+                c.rect(x_pt + dx_pt, y_top_pt - h_pt + dy_pt, w_pt, h_pt, stroke=0, fill=1)
+        elif node.kind == "circle":
+            c.circle(x_pt + dx_pt, y_top_pt + dy_pt, mm_to_pt(node.radius_mm), stroke=0, fill=1)
+        elif node.kind == "ellipse":
+            c.ellipse(x_pt + dx_pt, y_top_pt - h_pt + dy_pt, x_pt + w_pt + dx_pt, y_top_pt + dy_pt, stroke=0, fill=1)
+        c.restoreState()
 
     if node.kind == "rect":
         y_bot = y_top_pt - h_pt
@@ -240,6 +264,98 @@ def _draw_node_pdf(
             x2 = trim_origin_x + mm_to_pt(node.to_x_mm)
             y2 = trim_top_y - mm_to_pt(node.to_y_mm)
             c.line(x_pt, y_top_pt, x2, y2)
+    elif node.kind == "path" and node.path_d:
+        tokens = _PATH_TOKEN_RE.findall(node.path_d)
+        p = c.beginPath()
+        cmd = ""
+        cx, cy = 0.0, 0.0
+        i = 0
+
+        def px(val: float) -> float:
+            return x_pt + mm_to_pt(val)
+
+        def py(val: float) -> float:
+            return y_top_pt - mm_to_pt(val)
+
+        while i < len(tokens):
+            t = tokens[i]
+            if t.isalpha():
+                cmd = t
+                i += 1
+                if cmd in ("Z", "z"):
+                    p.close()
+                continue
+            if cmd == "M":
+                cx, cy = float(tokens[i]), float(tokens[i + 1])
+                p.moveTo(px(cx), py(cy))
+                i += 2
+            elif cmd == "m":
+                cx += float(tokens[i]); cy += float(tokens[i + 1])
+                p.moveTo(px(cx), py(cy))
+                i += 2
+            elif cmd == "L":
+                cx, cy = float(tokens[i]), float(tokens[i + 1])
+                p.lineTo(px(cx), py(cy))
+                i += 2
+            elif cmd == "l":
+                cx += float(tokens[i]); cy += float(tokens[i + 1])
+                p.lineTo(px(cx), py(cy))
+                i += 2
+            elif cmd == "H":
+                cx = float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
+            elif cmd == "h":
+                cx += float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
+            elif cmd == "V":
+                cy = float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
+            elif cmd == "v":
+                cy += float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
+            elif cmd == "C" and i + 5 < len(tokens):
+                x1, y1, x2, y2, x3, y3 = (float(tokens[i + k]) for k in range(6))
+                p.curveTo(px(x1), py(y1), px(x2), py(y2), px(x3), py(y3))
+                cx, cy = x3, y3
+                i += 6
+            elif cmd == "Q" and i + 3 < len(tokens):
+                qx, qy, ex, ey = (float(tokens[i + k]) for k in range(4))
+                c1x = cx + (2.0 / 3.0) * (qx - cx)
+                c1y = cy + (2.0 / 3.0) * (qy - cy)
+                c2x = ex + (2.0 / 3.0) * (qx - ex)
+                c2y = ey + (2.0 / 3.0) * (qy - ey)
+                p.curveTo(px(c1x), py(c1y), px(c2x), py(c2y), px(ex), py(ey))
+                cx, cy = ex, ey
+                i += 4
+            else:
+                i += 1
+        c.drawPath(p, stroke=int(has_stroke), fill=int(has_fill))
+    elif node.kind == "qrcode":
+        matrix = encode_qr(node.code_value, border=2)
+        n = len(matrix)
+        c.setFillColor(CMYKColor(0, 0, 0, 0, alpha=eff_op))
+        c.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt, stroke=0, fill=1)
+        cw = w_pt / n if n else 1.0
+        ch = h_pt / n if n else 1.0
+        fg_col = _to_rl_color(node.fill, eff_op) if (node.fill and not node.fill.is_none) else CMYKColor(0, 0, 0, 1, alpha=eff_op)
+        c.setFillColor(fg_col)
+        for r, row in enumerate(matrix):
+            for col_i, dark in enumerate(row):
+                if dark:
+                    c.rect(x_pt + col_i * cw, y_top_pt - (r + 1) * ch, cw, ch, stroke=0, fill=1)
+    elif node.kind == "barcode":
+        mods = encode_code128(node.code_value)
+        n = len(mods)
+        c.setFillColor(CMYKColor(0, 0, 0, 0, alpha=eff_op))
+        c.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt, stroke=0, fill=1)
+        mw = w_pt / n if n else 1.0
+        fg_col = _to_rl_color(node.fill, eff_op) if (node.fill and not node.fill.is_none) else CMYKColor(0, 0, 0, 1, alpha=eff_op)
+        c.setFillColor(fg_col)
+        i = 0
+        while i < n:
+            if mods[i]:
+                start = i
+                while i < n and mods[i]:
+                    i += 1
+                c.rect(x_pt + start * mw, y_top_pt - h_pt, (i - start) * mw, h_pt, stroke=0, fill=1)
+            else:
+                i += 1
     elif node.kind == "image" and node.src:
         base_resolved = Path(base_dir).resolve()
         img_path = (base_resolved / node.src).resolve()
@@ -295,12 +411,22 @@ def _draw_node_pdf(
         line_step = node.font_size_pt * node.line_height
         cur_y = y_top_pt - node.font_size_pt * 0.85
         for ln in (node.wrapped_lines or [node.content]):
+            str_w = pdfmetrics.stringWidth(ln, rl_font, node.font_size_pt)
             if node.text_align == "center" and w_pt > 0:
+                draw_x = x_pt + (w_pt - str_w) / 2.0
                 c.drawCentredString(x_pt + w_pt / 2.0, cur_y, ln)
             elif node.text_align == "right" and w_pt > 0:
+                draw_x = x_pt + w_pt - str_w
                 c.drawRightString(x_pt + w_pt, cur_y, ln)
             else:
+                draw_x = x_pt
                 c.drawString(x_pt, cur_y, ln)
+            if node.text_decoration in ("underline", "line-through"):
+                ly = cur_y - node.font_size_pt * 0.12 if node.text_decoration == "underline" else cur_y + node.font_size_pt * 0.3
+                c.setLineWidth(max(0.4, node.font_size_pt * 0.05))
+                if node.fill and not node.fill.is_none:
+                    c.setStrokeColor(_to_rl_color(node.fill, eff_op))
+                c.line(draw_x, ly, draw_x + str_w, ly)
             cur_y -= line_step
     elif node.kind == "group":
         for ch in node.children:
@@ -341,6 +467,25 @@ def _attach_pdfx4_output_intent(writer: PdfWriter, icc_path: Optional[Path] = No
         "/GTS_PDFXVersion": "PDF/X-4",
         "/Trapped": "False",
     })
+    xmp_xml = (
+        '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" '
+        'xmlns:pdfxid="http://www.npes.org/pdfx/ns/id/" '
+        'xmlns:pdf="http://ns.adobe.com/pdf/1.3/">'
+        '<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>'
+        '<pdf:Trapped>False</pdf:Trapped>'
+        '</rdf:Description>'
+        '</rdf:RDF>'
+        '</x:xmpmeta>'
+        '<?xpacket end="w"?>'
+    ).encode("utf-8")
+    xmp_stream = DecodedStreamObject()
+    xmp_stream.set_data(xmp_xml)
+    xmp_stream[NameObject("/Type")] = NameObject("/Metadata")
+    xmp_stream[NameObject("/Subtype")] = NameObject("/XML")
+    writer._root_object[NameObject("/Metadata")] = writer._add_object(xmp_stream)
 
 
 def _attach_spot_separations(

@@ -1,0 +1,73 @@
+@version 0.6;
+
+@plate die-cut {
+  type: cutting;
+  ink-name: "DieCut";
+  overprint: true;
+}
+
+document packaging_label {
+  size: 120mm 80mm;
+  bleed: 3mm;
+  safe-inset: 5mm;
+  preview-ppi: 300ppi;
+
+  page front {
+    layer artwork {
+      rect bg {
+        at: -3mm -3mm;
+        size: 126mm 86mm;
+        fill: ivory;
+      }
+      rect band {
+        at: -3mm -3mm;
+        size: 126mm 24mm;
+        fill: linear-gradient(90deg, emerald, #0b5d47);
+      }
+      text brand {
+        content: "omega botanicals";
+        at: 8mm 5mm;
+        size: 104mm 12mm;
+        font-family: "Noto Sans";
+        font-size: 14pt;
+        font-weight: 800;
+        letter-spacing: 1.5pt;
+        text-transform: uppercase;
+        fill: white;
+      }
+      text sku_label {
+        content: "Batch #2027-A | Net Wt. 250g";
+        at: 8mm 30mm;
+        size: 72mm 12mm;
+        font-family: "Noto Sans";
+        font-size: 10pt;
+        fill: slate-ink;
+      }
+      barcode ean_code {
+        at: 8mm 52mm;
+        size: 56mm 18mm;
+        data: "OMG-2027-250G";
+        fill: black;
+      }
+      qrcode trace_qr {
+        at: 90mm 48mm;
+        size: 22mm 22mm;
+        data: "https://gsl-lang.org/batch/2027-A";
+        fill: emerald;
+      }
+    }
+
+    layer dieline {
+      rect cut {
+        at: 1.5mm 1.5mm;
+        size: 117mm 77mm;
+        radius: 4mm;
+        fill: none;
+        stroke: spot("DieCut", cmyk(0%, 100%, 0%, 0%));
+        stroke-width: 0.3mm;
+        stroke-dasharray: 2.5mm 1.2mm;
+        plate: die-cut;
+      }
+    }
+  }
+}

@@ -34,6 +34,42 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
         except GSLError as err:
             return 400, {"ok": False, "diagnostics": [d.to_dict() for d in err.diagnostics]}
 
+    if path == "/api/design":
+        from .ai_design import generate_design_gsl
+        try:
+            res = generate_design_gsl(
+                prompt=str(payload.get("prompt", "")),
+                design_type=payload.get("type"),
+                palette_name=payload.get("palette"),
+                brand=str(payload.get("brand", "GSL STUDIO")),
+                title=payload.get("title"),
+                subtitle=payload.get("subtitle"),
+                qr_url=payload.get("qr"),
+                barcode_value=payload.get("barcode"),
+            )
+            mod = parse_source(res["source"], filename="ai_design.gsl")
+            compiler = SemanticCompiler(base_dir=work_dir)
+            gir = compiler.compile(mod, raw_source=res["source"])
+            svg = export_svg_string(gir, page_index=0)
+            return 200, {"ok": True, **res, "svg": svg, "document_id": gir.id}
+        except GSLError as err:
+            return 400, {"ok": False, "diagnostics": [d.to_dict() for d in err.diagnostics]}
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+
+    if path == "/api/critique":
+        from .ai_design import critique_gir
+        try:
+            mod = parse_source(source, filename="studio.gsl")
+            compiler = SemanticCompiler(base_dir=work_dir)
+            gir = compiler.compile(mod, raw_source=source)
+            report = critique_gir(gir)
+            return 200, {"ok": True, "critique": report}
+        except GSLError as err:
+            return 400, {"ok": False, "diagnostics": [d.to_dict() for d in err.diagnostics]}
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+
     if path in ("/api/compile", "/api/preflight"):
         try:
             mod = parse_source(source, filename="studio.gsl")

@@ -1,0 +1,161 @@
+"""Comprehensive conformance tests for GSL v0.6 graphic design & AI capabilities."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from pypdf import PdfReader
+
+from gsl.ai_design import DESIGN_PRESETS, contrast_ratio, critique_gir, generate_design_gsl
+from gsl.barcodes import encode_code128, encode_qr
+from gsl.cli import main as cli_main
+from gsl.exporters.pdf_exporter import export_pdf
+from gsl.exporters.raster_exporter import render_raster
+from gsl.exporters.svg_exporter import export_svg_string
+from gsl.gir import GIRDocument
+from gsl.importers.dxf_adapter import import_dxf_to_gsl_plate
+from gsl.parser import parse_file, parse_source
+from gsl.semantics import SemanticCompiler
+from gsl.studio_server import process_api_request
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+class TestGSLv06GraphicDesign(unittest.TestCase):
+    def test_brand_poster_v06_exports_all_backends(self) -> None:
+        poster = REPO / "examples" / "brand_poster_v06" / "poster.gsl"
+        raw = poster.read_text(encoding="utf-8")
+        gir = SemanticCompiler(base_dir=poster.parent).compile(parse_file(poster), raw_source=raw)
+
+        # Verify GIR round-trip preserves v0.6 fields
+        gir_rt = GIRDocument.from_json(gir.to_json())
+        self.assertEqual(gir_rt.id, "brand_poster_v06")
+
+        svg = export_svg_string(gir)
+        self.assertIn("<linearGradient", svg)
+        self.assertIn("<radialGradient", svg)
+        self.assertIn("<feDropShadow", svg)
+        self.assertIn("mix-blend-mode:screen", svg)
+        self.assertIn("stroke-dasharray", svg)
+        self.assertIn("letter-spacing", svg)
+        self.assertIn('text-decoration="underline"', svg)
+        self.assertIn('id="repo_qr"', svg)
+        self.assertIn('id="asset_id"', svg)
+
+        with tempfile.TemporaryDirectory() as td:
+            png_path, (pw, ph) = render_raster(gir, Path(td) / "poster.png", fmt="png", ppi=72.0)
+            self.assertTrue(png_path.exists())
+            self.assertGreater(pw, 500)
+            self.assertGreater(ph, 700)
+
+            pdf_path = export_pdf(gir, Path(td) / "poster.pdf")
+            self.assertTrue(pdf_path.exists())
+            reader = PdfReader(str(pdf_path))
+            root = reader.trailer["/Root"].get_object()
+            self.assertIn("/Metadata", root)
+            xmp = root["/Metadata"].get_object().get_data().decode("utf-8")
+            self.assertIn("pdfxid:GTS_PDFXVersion", xmp)
+            self.assertIn("PDF/X-4", xmp)
+
+    def test_packaging_label_swatches_and_spot_plate(self) -> None:
+        label = REPO / "examples" / "packaging_label" / "label.gsl"
+        raw = label.read_text(encoding="utf-8")
+        gir = SemanticCompiler(base_dir=label.parent).compile(parse_file(label), raw_source=raw)
+        self.assertEqual(gir.id, "packaging_label")
+
+        with tempfile.TemporaryDirectory() as td:
+            pdf_path = export_pdf(gir, Path(td) / "label.pdf")
+            reader = PdfReader(str(pdf_path))
+            res = reader.pages[0]["/Resources"].get_object()
+            self.assertIn("/CS_Spot_DieCut", res["/ColorSpace"].get_object())
+            svg = export_svg_string(gir)
+            self.assertIn('id="ean_code"', svg)
+            self.assertIn('id="trace_qr"', svg)
+
+    def test_barcodes_and_qr_encoders(self) -> None:
+        mods = encode_code128("GSL-2027")
+        self.assertGreater(len(mods), 80)
+        self.assertTrue(mods[0])   # Start bar is dark
+        self.assertTrue(mods[-1])  # Stop bar is dark
+
+        qr = encode_qr("https://gsl-lang.org", border=2)
+        self.assertEqual(len(qr), len(qr[0]))
+        self.assertIn(len(qr), (25, 29, 33, 37))  # Versions 1..4 + 2*2 border
+        # Top-left finder corner (with 2-module quiet border) is dark
+        self.assertTrue(qr[2][2])
+        self.assertFalse(qr[0][0])
+
+    def test_dxf_dieline_importer_compiles(self) -> None:
+        dxf = "\n".join([
+            "0", "SECTION", "2", "ENTITIES",
+            "0", "LINE", "10", "0", "20", "0", "11", "90", "21", "0",
+            "0", "CIRCLE", "10", "45", "20", "25", "40", "10",
+            "0", "LWPOLYLINE", "70", "1", "10", "5", "20", "5", "10", "85", "20", "5", "10", "85", "20", "50",
+            "0", "ENDSEC",
+        ])
+        gsl_src = import_dxf_to_gsl_plate(dxf)
+        gir = SemanticCompiler(base_dir=".").compile(parse_source(gsl_src, filename="dieline.gsl"), raw_source=gsl_src)
+        self.assertEqual(gir.id, "dxf_dieline")
+        self.assertEqual(len(gir.pages[0].layers[0].nodes), 3)
+
+    def test_ai_design_generator_all_presets(self) -> None:
+        for preset in DESIGN_PRESETS:
+            res = generate_design_gsl(prompt=f"Create a modern {preset}", design_type=preset, palette_name="luxury")
+            gir = SemanticCompiler(base_dir=".").compile(parse_source(res["source"], filename=f"{preset}.gsl"), raw_source=res["source"])
+            svg = export_svg_string(gir)
+            self.assertIn("<svg", svg)
+
+    def test_ai_critique_contrast_and_patches(self) -> None:
+        # Bad contrast: white text on white background + missing bleed
+        bad_gsl = """
+        document bad_design {
+          size: 100mm 100mm;
+          bleed: 3mm;
+          safe-inset: 8mm;
+          page front {
+            layer l1 {
+              rect bg { at: 0mm 0mm; size: 100mm 100mm; fill: white; }
+              text t1 { content: "Invisible"; at: 1mm 1mm; size: 80mm 10mm; font-size: 12pt; fill: white; }
+              text t2 { content: "Same size"; at: 12mm 30mm; size: 60mm 10mm; font-size: 12pt; fill: black; }
+            }
+          }
+        }
+        """
+        gir = SemanticCompiler(base_dir=".").compile(parse_source(bad_gsl, filename="bad.gsl"), raw_source=bad_gsl)
+        rep = critique_gir(gir)
+        self.assertLess(rep["score"], 80)
+        cats = {f["category"] for f in rep["findings"]}
+        self.assertIn("contrast", cats)
+        self.assertIn("print-bleed", cats)
+        self.assertIn("safe-margin", cats)
+        self.assertIn("typography-hierarchy", cats)
+        self.assertTrue(rep["suggested_patches"])
+        self.assertEqual(rep["suggested_patches"][0]["property"], "fill")
+        self.assertEqual(rep["suggested_patches"][0]["value"], "black")
+        self.assertGreater(contrast_ratio((0, 0, 0), (255, 255, 255)), 20.0)
+
+    def test_studio_api_design_and_critique(self) -> None:
+        code, resp = process_api_request("/api/design", {"prompt": "Luxury gold business card", "brand": "OMEGA"})
+        self.assertEqual(code, 200)
+        self.assertTrue(resp["ok"])
+        self.assertEqual(resp["preset"], "card")
+        self.assertEqual(resp["palette"], "luxury")
+        self.assertIn("<svg", resp["svg"])
+
+        code2, resp2 = process_api_request("/api/critique", {"source": resp["source"]})
+        self.assertEqual(code2, 200)
+        self.assertTrue(resp2["ok"])
+        self.assertIn("score", resp2["critique"])
+
+    def test_cli_design_and_critique(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_gsl = Path(td) / "gen.gsl"
+            rc = cli_main(["design", "--prompt", "Vibrant AI event poster", "--out", str(out_gsl)])
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_gsl.exists())
+
+            rc2 = cli_main(["critique", str(out_gsl), "--json"])
+            self.assertEqual(rc2, 0)
