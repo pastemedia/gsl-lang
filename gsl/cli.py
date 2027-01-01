@@ -174,6 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pre = sub.add_parser("preflight", help="Run print preflight verification")
     p_pre.add_argument("input")
     p_pre.add_argument("--profile")
+    p_pre.add_argument("--ppi", type=float, help="Check QR and barcode sampling at this output resolution")
     p_pre.add_argument("--json", action="store_true", dest="as_json")
 
     p_pk = sub.add_parser("pack", help="Package a GSL project into .gpack")
@@ -344,7 +345,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 kwargs["max_total_ink_coverage"] = prof_data.get("max_total_ink_coverage")
                 kwargs["require_cmyk"] = prof_data.get("require_cmyk", False)
                 kwargs["profile_name"] = prof_data.get("name", Path(args.profile).stem)
-            report = run_preflight(gir, **kwargs)
+            report = run_preflight(gir, ppi=args.ppi, **kwargs)
             if args.as_json:
                 print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
             else:

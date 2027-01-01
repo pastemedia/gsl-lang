@@ -64,19 +64,38 @@ def encode_code128(data: str) -> List[bool]:
     return modules
 
 
-def encode_qr(text: str, border: int = 4) -> List[List[bool]]:
-    """Encode UTF-8 bytes in the smallest fitting level L QR symbol."""
-    validate_payload("qrcode", text)
-    if border < 0:
-        raise ValueError("QR border must be nonnegative")
-    raw = text.encode("utf-8")
+QR_BORDER = 4
+BAR_BORDER = 10
+
+
+def _qr_version(raw: bytes) -> int:
     level = QRErrorCorrectLevel.L
     # ReportLab's automatic version search can stop at 39.
     for version in range(1, 41):
         capacity = sum(block.dataCount for block in QRRSBlock.getRSBlocks(version, level))
         if len(raw) + (2 if version < 10 else 3) <= capacity:
-            break
-    qr = QRCode(version, level)
+            return version
+    raise ValueError("QR capacity exceeded")
+
+
+def module_size_mm(kind: str, data: str, width: float, height: float) -> float:
+    """Smallest rendered feature, including the frame space reserved for quiet zones."""
+    validate_payload(kind, data)
+    if kind == "qrcode":
+        modules = 17 + 4 * _qr_version(data.encode("utf-8")) + 2 * QR_BORDER
+        return min(width, height) / modules
+    # Each character, start and checksum uses 11 modules. Stop uses 13.
+    modules = (len(data) + 2) * 11 + 13 + 2 * BAR_BORDER
+    return min(width / modules, height)
+
+
+def encode_qr(text: str, border: int = QR_BORDER) -> List[List[bool]]:
+    """Encode UTF-8 bytes in the smallest fitting level L QR symbol."""
+    validate_payload("qrcode", text)
+    if border < 0:
+        raise ValueError("QR border must be nonnegative")
+    raw = text.encode("utf-8")
+    qr = QRCode(_qr_version(raw), QRErrorCorrectLevel.L)
     qr.addData(QR8bitByte(raw))
     qr.make()
     width = len(qr.modules) + 2 * border
@@ -96,8 +115,8 @@ def symbol_rects(kind: str, data: str, width: float, height: float) -> Iterator[
     else:
         bars = encode_code128(data)
         rows = [bars]
-        sx, sy = width / (len(bars) + 20), height
-        dx, dy = 10 * sx, 0
+        sx, sy = width / (len(bars) + 2 * BAR_BORDER), height
+        dx, dy = BAR_BORDER * sx, 0
     for y, row in enumerate(rows):
         start = None
         for x, dark in enumerate(row + [False]):

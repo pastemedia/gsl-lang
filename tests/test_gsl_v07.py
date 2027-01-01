@@ -242,3 +242,34 @@ class Stabilization(unittest.TestCase):
         self.assertEqual(len(encode_qr("é" * 1476 + "a")), 177 + 8)
         self.assertEqual(next(symbol_rects("qrcode", "A", 49, 29)), (14, 4, 7, 1))
         self.assertEqual(next(symbol_rects("barcode", "A", 66, 20)), (10, 0, 2, 20))
+
+    def test_symbol_sampling_thresholds(self):
+        # Both symbols have 0.1 mm modules, including quiet zones.
+        doc = self.compile(document("""
+            qrcode qr { size: 20mm 2.9mm; data: "A"; }
+            barcode bars { size: 6.6mm 5mm; data: "A"; }
+        """))
+        doc.preview_ppi = 100
+        preview = run_preflight(doc)
+        self.assertTrue(preview.passed)
+        self.assertEqual({d.node_id for d in preview.warnings if d.code == "GSL-PRE-052"}, {"qr", "bars"})
+        low = run_preflight(doc, ppi=100)
+        self.assertEqual(len(low.errors), 2)
+        self.assertIn("508 ppi", low.errors[0].message)
+        self.assertEqual(len(run_preflight(doc, ppi=254).warnings), 2)
+        self.assertFalse(run_preflight(doc, ppi=508).warnings)
+        doc.pages[0].layers[0].visible = False
+        self.assertTrue(run_preflight(doc, ppi=100).passed)
+
+    def test_symbol_preflight_cli(self):
+        path = self.root / "qr.gsl"
+        path.write_text(document('qrcode qr { size: 5mm 5mm; data: "A"; }'))
+        for resolution, status in [("72", 5), ("300", 0), ("nan", 2), ("0", 2)]:
+            self.assertEqual(main(["preflight", str(path), "--ppi", resolution, "--json"]), status)
+
+    def test_symbol_preflight_matches_encoder(self):
+        from gsl.barcodes import encode_code128, encode_qr, module_size_mm
+        for data in ("A", "é" * 9, "x" * 79, "x" * 2953):
+            self.assertEqual(module_size_mm("qrcode", data, 1000, len(encode_qr(data))), 1)
+        for data in ("A", "GSL-2027"):
+            self.assertEqual(module_size_mm("barcode", data, len(encode_code128(data)) + 20, 20), 1)
