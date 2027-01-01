@@ -4,13 +4,13 @@ use std::process;
 
 fn print_usage() {
     println!(
-        "gsl-cli (Rust native core v0.6.0)\n\
+        "gsl-cli (Rust native core v{})\n\
          Usage:\n\
            gsl-cli lex <file.gsl>              Tokenize GSL source\n\
            gsl-cli gir <file.gsl>              Compile GSL source to unified GIR v0.2 JSON\n\
-           gsl-cli svg <file.gsl> [--page <id|index>]  Render GSL source to standalone SVG natively\n\
+           gsl-cli svg <file.gsl|file.gir> [--page <id|index>]  Render GSL source to standalone SVG natively\n\
            gsl-cli geom <w_mm> <h_mm> <ppi>            Compute exact pixel dimensions\n\
-           gsl-cli --help                              Show this help message"
+           gsl-cli --help                              Show this help message", env!("CARGO_PKG_VERSION")
     );
 }
 
@@ -42,7 +42,9 @@ fn main() {
                 eprintln!("I/O error: {}", e);
                 process::exit(3);
             });
-            match gsl_gir::compile_to_gir_json(&src) {
+            let path = std::path::Path::new(&args[2]).canonicalize().unwrap_or_else(|_| args[2].clone().into());
+            let base = path.parent().and_then(|p| p.to_str()).unwrap_or(".");
+            match gsl_gir::compile_to_gir_at(&src, base) {
                 Ok(json) => println!("{}", json),
                 Err(e) => {
                     eprintln!("Compile error: {}", e);
@@ -65,7 +67,8 @@ fn main() {
                     i += 1;
                 }
             }
-            match gsl_gir::compile_to_svg_page(&src, page_sel) {
+            let render = if args[2].ends_with(".gir") { gsl_gir::gir_to_svg_page } else { gsl_gir::compile_to_svg_page };
+            match render(&src, page_sel) {
                 Ok(svg) => print!("{}", svg),
                 Err(e) => {
                     eprintln!("SVG render error: {}", e);

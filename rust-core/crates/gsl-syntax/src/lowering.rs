@@ -15,7 +15,7 @@ impl Definitions {
     pub(super) fn parse(&mut self, p: &mut Parser) -> Result<(), String> {
         let directive = p.advance().lexeme;
         let name = p.expect(TokenKind::Ident)?.lexeme;
-        if directive == "@tokens" {
+        if directive == "@tokens" || directive == "@palette" {
             if !self.namespaces.insert(name.clone()) {
                 return Err(format!("Duplicate namespace {name}"));
             }
@@ -168,6 +168,9 @@ impl Definitions {
             self.value(key, &empty, &mut vec![])?;
         }
         self.substitute(&mut doc.props, &empty)?;
+        for output in &mut doc.outputs {
+            self.substitute(&mut output.props, &empty)?;
+        }
         let mut budget = 50_000;
         for page in &mut doc.pages {
             self.substitute(&mut page.props, &empty)?;

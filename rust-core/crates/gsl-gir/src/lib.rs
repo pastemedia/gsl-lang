@@ -1,61 +1,11 @@
-//! Zero-dependency GSL GIR compiler in Rust.
+//! Native GSL GIR compiler and SVG renderer.
+mod shaping;
 
-use gsl_syntax::{parse_document, DocumentAst, LayerAst, NodeAst, PageAst};
+use gsl_syntax::{parse_document, DocumentAst, NodeAst};
 
-fn escape_json(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\x08' => out.push_str("\\b"),
-            '\x0c' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn node_to_json(n: &NodeAst) -> String {
-    let props: Vec<String> = n
-        .props
-        .iter()
-        .map(|p| format!("\"{}\":\"{}\"", escape_json(&p.key), escape_json(&p.value)))
-        .collect();
-    let children: Vec<String> = n.children.iter().map(node_to_json).collect();
-    format!(
-        "{{\"kind\":\"{}\",\"id\":\"{}\",\"props\":{{{}}},\"children\":[{}]}}",
-        escape_json(&n.kind),
-        escape_json(&n.id),
-        props.join(","),
-        children.join(",")
-    )
-}
-
-fn layer_to_json(l: &LayerAst) -> String {
-    let nodes: Vec<String> = l.nodes.iter().map(node_to_json).collect();
-    format!(
-        "{{\"id\":\"{}\",\"is_plate\":{},\"nodes\":[{}]}}",
-        escape_json(&l.id),
-        if l.is_plate { "true" } else { "false" },
-        nodes.join(",")
-    )
-}
-
-fn page_to_json(p: &PageAst) -> String {
-    let layers: Vec<String> = p.layers.iter().map(layer_to_json).collect();
-    format!(
-        "{{\"id\":\"{}\",\"layers\":[{}]}}",
-        escape_json(&p.id),
-        layers.join(",")
-    )
-}
+mod interchange;
+mod read_gir;
+pub use read_gir::gir_to_svg_page;
 
 fn parse_mm_pair(doc: &DocumentAst, key: &str, default_val: (f64, f64)) -> (f64, f64) {
     let value = doc.props.iter().find(|p| p.key == key).map(|p| p.value.as_str());
@@ -75,27 +25,17 @@ fn parse_scalar_prop(doc: &DocumentAst, key: &str, suffix: &str, default_val: f6
 }
 
 pub fn document_to_gir_json(doc: &DocumentAst) -> String {
-    let pages: Vec<String> = doc.pages.iter().map(page_to_json).collect();
-    let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
-    let bleed_mm = parse_scalar_prop(doc, "bleed", "mm", 0.0);
-    let safe_inset_mm = parse_scalar_prop(doc, "safe-inset", "mm", 0.0);
-    let preview_ppi = parse_scalar_prop(doc, "preview-ppi", "ppi", 144.0);
-    format!(
-        "{{\"gir_version\":\"0.2\",\"gsl_version\":\"{}\",\"source_hash\":\"\",\"base_dir\":\".\",\"palettes\":{{}},\"plates\":{{}},\"document\":{{\"id\":\"{}\",\"size_mm\":[{},{}],\"bleed_mm\":{},\"safe_inset_mm\":{},\"preview_ppi\":{},\"working_profile\":null,\"pages\":[{}],\"outputs\":{{}}}}}}",
-        escape_json(&doc.gsl_version),
-        escape_json(&doc.id),
-        w_mm,
-        h_mm,
-        bleed_mm,
-        safe_inset_mm,
-        preview_ppi,
-        pages.join(",")
-    )
+    interchange::encode(doc, "", ".")
 }
 
 pub fn compile_to_gir_json(src: &str) -> Result<String, String> {
+    compile_to_gir_at(src, ".")
+}
+
+pub fn compile_to_gir_at(src: &str, base_dir: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
     let ast = parse_document(src)?;
-    Ok(document_to_gir_json(&ast))
+    Ok(interchange::encode(&ast, &format!("{:x}", Sha256::digest(src.as_bytes())), base_dir))
 }
 
 fn xml_escape(s: &str) -> String {
@@ -197,7 +137,7 @@ fn collect_svg_defs(n: &NodeAst, defs: &mut Vec<String>) {
                         stop_start = 1;
                     }
                 }
-                let cols: Vec<&str> = parts[stop_start..].iter().copied().collect();
+                let cols: Vec<&str> = parts[stop_start..].to_vec();
                 if cols.len() >= 2 {
                     let gid = format!("grad_{}", xml_escape(&n.id));
                     if is_rad {
@@ -244,7 +184,7 @@ fn collect_svg_defs(n: &NodeAst, defs: &mut Vec<String>) {
     }
 }
 
-fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
+fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<cosmic_text::FontSystem>) {
     let (x, y) = parse_two_mm(prop_val(n, "at"), (0.0, 0.0));
     let (w, h) = parse_two_mm(prop_val(n, "size"), (0.0, 0.0));
     let raw_fill = prop_val(n, "fill").unwrap_or("none");
@@ -458,8 +398,13 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
             let fs_mm = prop_val(n, "font-size")
                 .and_then(|s| gsl_syntax::length_mm(s).ok().or_else(|| s.parse::<f64>().ok().map(|pt| pt * 25.4 / 72.0)))
                 .unwrap_or(12.0 * 25.4 / 72.0);
-            let families = prop_val(n, "font-family").unwrap_or("Noto Sans")
-                .split(',').map(|f| f.trim().trim_matches('"')).collect::<Vec<_>>().join(", ");
+            let families = shaping::families(n);
+            if let Some(path) = shaping::outline(fonts,n,content,fs_mm) {
+                let direction = xml_escape(prop_val(n, "direction").unwrap_or("auto"));
+                out.push_str(&format!(r#"{indent}<path id="{id}" aria-label="{}" font-family="{}" data-direction="{direction}" fill="{}" d="{path}"{extra}/>
+"#,xml_escape(content),xml_escape(&families),xml_escape(fill)));
+                return;
+            }
             if prop_val(n, "direction") == Some("rtl") {
                 extra.push_str(" direction=\"rtl\" text-anchor=\"end\"");
             }
@@ -472,7 +417,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
             if !n.children.is_empty() {
                 out.push_str(&format!("{}<g id=\"{}\" transform=\"{}\"{}>\n", indent, id, group_transform, extra));
                 for ch in &n.children {
-                    node_to_svg(ch, out, &format!("{}  ", indent));
+                    node_to_svg(ch, out, &format!("{}  ", indent), fonts);
                 }
                 out.push_str(&format!("{}</g>\n", indent));
             }
@@ -496,6 +441,8 @@ pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> R
         let sel = page_selector.unwrap_or("0");
         return Err(format!("Page '{}' not found in document '{}'", sel, doc.id));
     };
+    let (w_mm, h_mm) = parse_two_mm(page.props.iter().find(|p| p.key == "size").map(|p| p.value.as_str()), (w_mm,h_mm));
+    let mut fonts = None;
     let mut defs: Vec<String> = Vec::new();
     for layer in &page.layers {
         for n in &layer.nodes {
@@ -531,7 +478,7 @@ pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> R
         }
         out.push_str(&format!("  <g id=\"layer-{}\"{}>\n", xml_escape(&layer.id), lattrs));
         for n in &layer.nodes {
-            node_to_svg(n, &mut out, "    ");
+            node_to_svg(n, &mut out, "    ", &mut fonts);
         }
         out.push_str("  </g>\n");
     }

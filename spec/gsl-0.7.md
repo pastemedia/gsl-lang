@@ -1,6 +1,14 @@
 # GSL 0.7 language and compatibility guide
 
-The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. Declare one numeric version with `@version 0.7;`. Unversioned files retain the legacy 0.2 default. An unknown version produces a warning and fails strict checking. Version selection controls compatibility checks. Earlier versions can still use extension syntax. GIR remains 0.2 with optional text and output fields. Compile again from source to upgrade old GIR files. The native Rust CLI and FFI support a subset of 0.7 including token blocks, named component instances and explicit sibling frames in page artwork. Place definitions before the document. Native SVG uses browser text with family lists and RTL positioning. Use the Python compiler for shaped outlines, full semantic validation and production output. Native GIR stores node properties as strings and is not interchangeable with the Python renderer’s complete GIR.
+The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. Declare one numeric version with `@version 0.7;`. Unversioned files retain the legacy 0.2 default. An unknown version produces a warning and fails strict checking. Version selection controls compatibility checks. Earlier versions can still use extension syntax. GIR remains 0.2 with optional text and output fields. Compile again from source to upgrade old GIR files. The native Rust 0.7 CLI and FFI support a subset including token blocks, named component instances and explicit sibling frames in page artwork. Place definitions before the document.
+
+## Native interchange
+
+The native compiler uses Cosmic Text, Rustybuzz and ttf-parser to shape multilingual SVG text and emit labelled vector paths. Installed fonts and their versions affect geometry. If native outlines are unavailable, the renderer falls back to SVG text. Ordinary ASCII text also uses SVG text. Browser rendering, native shaping and Python Pango shaping may differ in glyph positioning.
+
+- Rust to Python. Native GIR 0.2 includes source hashes, page boxes, geometry, basic paints, text, layer settings, linked images and press settings. The native CLI records the source directory for linked assets. String-based library calls use the current directory. Python resolves fonts, wrapping and image resolution on import.
+- Python to Rust. The native SVG command accepts a GIR 0.2 file with groups, text, rectangles, circles, ellipses, lines and paths. It rejects unsupported node types, gradients and shadows. It uses colour previews and installed fonts.
+- The adapters cover common artwork. They do not preserve every style, effect, technical plate, or print configuration. Keep the source for editing. For production preflight, compile the original GSL with the Python reference compiler.
 
 ## Source, layout and identity
 

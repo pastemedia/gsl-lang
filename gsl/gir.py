@@ -466,7 +466,7 @@ class GIRDocument:
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "GIRDocument":
         doc = d["document"]
-        return cls(
+        result = cls(
             gir_version=d["gir_version"],
             gsl_version=d["gsl_version"],
             source_hash=d["source_hash"],
@@ -485,6 +485,12 @@ class GIRDocument:
             pages=[GIRPage.from_dict(p) for p in doc.get("pages", [])],
             outputs={oid: GIROutputProfile.from_dict(op) for oid, op in doc.get("outputs", {}).items()},
         )
+
+        if d.get("producer") == "gsl-rust":
+            # Native GIR has portable frames and text, without host-specific font paths.
+            from .semantics import SemanticCompiler
+            SemanticCompiler(result.base_dir).resolve_native_resources(result)
+        return result
 
     @classmethod
     def from_json(cls, raw: str) -> "GIRDocument":

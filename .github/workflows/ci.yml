@@ -21,6 +21,9 @@ jobs:
           pip install -e .
       - name: Run GSL Conformance Suite
         run: python3 -m unittest discover -s tests -v
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check Rust and Python GIR interoperability
+        run: python3 -m unittest discover -s tests -p native_interop.py -v
       - name: Run AI Token & Compile Benchmark
         run: python3 benchmarks/bench_gsl_vs_html.py
 
@@ -31,4 +34,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test Rust Workspace
         working-directory: rust-core
-        run: cargo test --workspace
+        run: cargo test --workspace --locked

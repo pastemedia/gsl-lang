@@ -1,4 +1,4 @@
-/* GSL (Graphic Styling Language) C99 FFI Header v0.6.0
+/* GSL (Graphic Styling Language) C99 FFI Header v0.7.0
  * Embeddable C ABI for BLOOD, Omega Graphics SDK, and native desktop/server hosts.
  */
 #ifndef GSL_H
@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/* Returns static semantic version string (e.g. "0.6.0"). Do not free. */
+/* Returns static semantic version string (e.g. "0.7.0"). Do not free. */
 const char *gsl_version(void);
 
 /* Exact physical-unit conversion: integer mm at integer ppi -> half-to-even rounded pixels. */

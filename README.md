@@ -15,6 +15,21 @@ python3 -m gsl export examples/multilingual/label.gsl --strict --format pdf --ou
 
 PDF/X-4 metadata alone does not demonstrate standards compliance. Use an independent validator before production.
 
+## Native SVG and GIR interchange
+
+With stable Rust and a Python editable install, run the following from the repository root.
+
+```bash
+cargo build --manifest-path rust-core/Cargo.toml --locked -p gsl-cli
+rust-core/target/debug/gsl-cli gir examples/multilingual/label.gsl > native.gir
+python3 -m gsl export native.gir --strict --format pdf --out label.pdf
+python3 -m gsl compile examples/multilingual/label.gsl --out python.gir
+rust-core/target/debug/gsl-cli svg python.gir > label.svg
+python3 -m unittest discover -s tests -p native_interop.py -v
+```
+
+See the [supported interchange subset](spec/gsl-0.7.md#native-interchange) before using these commands on other artwork.
+
 ## Feature Matrix (v0.1 – v0.7)
 
 - **Core Compiler & Unified GIR v0.2**: Formal EBNF grammar (`grammar/gsl.ebnf`), property registry (`spec/property_registry.json`), JSON schema (`schemas/gir.schema.json`), exact rational units (`1in = 25.4mm = 72pt = 96px`), CMYK/Lab/Spot colour model, and curated print swatches (`gsl/swatches.py`).
@@ -23,7 +38,7 @@ PDF/X-4 metadata alone does not demonstrate standards compliance. Use an indepen
 - **Multi-Page, Templates & VDP**: `@master` pages with `{{page_number}}`, `@template`/`use` components, `@var` interpolation, `flow: vertical | horizontal | grid` layout, and `gsl batch` CSV/JSON Variable-Data Printing.
 - **Industrial Press Imposition & CAD (`gsl impose`, `gsl import-dxf`)**: Step-and-Repeat N-Up (`--duplex` front/back mirrored sheets with shop offsets), Saddle-Stitch spreads with creep compensation, and DXF-lite dieline importer.
 - **Colour Proofing & Separations (`gsl proof`, `gsl separate`)**: Little CMS ICC transforms, coated/uncoated press stock soft-proofing with out-of-gamut overlay, per-plate `C`/`M`/`Y`/`K` + named `Spot`/`@plate` separations, and TAC heatmap.
-- **SDK, C ABI & Rust Core**: High-level Python SDK (`gsl.sdk.GSLProject`), C99 FFI header (`sdk/include/gsl.h` with `gsl_compile_to_gir_json` and `gsl_compile_to_svg`), and zero-dependency Rust Cargo workspace (`rust-core/`: `gsl-units`, `gsl-syntax`, `gsl-gir`, `gsl-ffi`, `gsl-cli` with `svg`/`gir`/`lex`/`geom`).
+- **SDK, C ABI & Rust Core**: High-level Python SDK (`gsl.sdk.GSLProject`), C99 FFI header (`sdk/include/gsl.h` with `gsl_compile_to_gir_json` and `gsl_compile_to_svg`), and Rust Cargo workspace (`rust-core/`: `gsl-units`, `gsl-syntax`, `gsl-gir`, `gsl-ffi`, `gsl-cli` with `svg`/`gir`/`lex`/`geom`).
 - **AI-First Tooling & Benchmarks**: Deterministic AST patch engine (`gsl patch`), empirical AI token & edit-cost benchmark (`benchmarks/bench_gsl_vs_html.py`), LSP server (`gsl lsp`), VS Code extension (`editors/vscode-gsl/`), and interactive **GSL Studio** (`gsl studio` with AI prompt bar, Critique auto-fix, click-to-drag SVG editing, Undo/Redo).
 
 ## Quick Start
@@ -54,4 +69,4 @@ python3 benchmarks/bench_gsl_vs_html.py
 - Gradients (incl. PDF `/Shading`), drop shadows, blend modes (incl. PDF `/ExtGState /BM`), `rotate` (`deg`/`rad`), dashed/capped strokes, Bézier `path`, `polygon`, `star`, `table`, multi-column text, `letter-spacing` (incl. PDF `Tc`), `text-transform`/`text-decoration`, and PDF `overflow: clip`.
 - Zero-dependency vector `qrcode` (ISO/IEC 18004 V1–V4) and `barcode` (Code 128B) primitives across SVG, PNG, and PDF.
 - Offline AI design generator (`gsl design`), WCAG/print design critic (`gsl critique`), interactive Studio (`gsl studio` with `/api/design`, `/api/critique`, `/api/patch`, click-to-drag), DXF dieline importer (`gsl import-dxf`), and PDF/X-4 XMP `/Metadata`.
-- Unified GIR v0.2 schema and native zero-dependency Rust SVG renderer (`gsl-cli svg`, `gsl_compile_to_svg`).
+- Unified GIR v0.2 schema and native Rust SVG renderer (`gsl-cli svg`, `gsl_compile_to_svg`).

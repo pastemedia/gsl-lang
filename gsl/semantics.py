@@ -348,6 +348,23 @@ class SemanticCompiler:
                 node.id,
             )
 
+    def resolve_native_resources(self, gir: GIRDocument) -> None:
+        """Measure imported text and images using the local rendering environment."""
+        pending = [n for page in gir.pages for layer in page.layers for n in layer.nodes]
+        while pending:
+            node = pending.pop()
+            pending.extend(node.children)
+            if node.kind == "text":
+                self._layout_text_node(node)
+            elif node.kind == "image" and node.src:
+                path = Path(node.src)
+                if path.is_absolute() or not (self.base_dir / path).resolve().is_relative_to(self.base_dir):
+                    self._error("GSL-SEC-002", "Image must stay within project directory", node.source_span)
+                else:
+                    self._inspect_image_node(node)
+        if any(d.severity == "error" for d in self.diagnostics):
+            raise GSLError(self.diagnostics)
+
     def _inspect_image_node(self, node: GIRNode) -> None:
         if not node.src:
             return

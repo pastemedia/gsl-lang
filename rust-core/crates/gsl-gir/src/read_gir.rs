@@ -1,0 +1,197 @@
+//! Import typed GIR directly. Do not evaluate source strings in extension fields.
+use gsl_syntax::{DocumentAst, LayerAst, NodeAst, PageAst, Prop};
+use serde_json::Value;
+
+fn id(v: &Value) -> Result<String, String> {
+    v["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "Missing GIR ID".into())
+}
+fn field(k: &str, v: impl ToString) -> Prop {
+    Prop {
+        key: k.into(),
+        value: v.to_string(),
+    }
+}
+fn dimension(g: &Value, key: &str) -> Result<f64, String> {
+    g[key]
+        .as_f64()
+        .ok_or_else(|| format!("Missing or invalid {key}"))
+}
+fn geometry(g: &Value) -> Result<Prop, String> {
+    let (w, h) = (dimension(g, "w_mm")?, dimension(g, "h_mm")?);
+    if w < 0. || h < 0. {
+        return Err("Negative frame size".into());
+    }
+    Ok(field("size", format!("{w}mm {h}mm")))
+}
+fn paint(v: &Value) -> Result<String, String> {
+    if v["space"] == "none" {
+        return Ok("none".into());
+    }
+    let rgb = if v["space"] == "rgb" {
+        &v["channels"]
+    } else {
+        &v["preview_rgb"]
+    };
+    if let Some(c) = rgb.as_array().filter(|c| c.len() == 3) {
+        let mut color = String::from("#");
+        for channel in c {
+            let byte = channel.as_f64().ok_or("Invalid RGB channel")?.round() as u8;
+            color.push_str(&format!("{byte:02x}"));
+        }
+        return Ok(color);
+    }
+    if v["space"] == "cmyk" {
+        let values = v["channels"]
+            .as_array()
+            .filter(|v| v.len() == 4)
+            .ok_or("Invalid CMYK")?;
+        let channels = values
+            .iter()
+            .map(|x| x.as_f64().map(|n| format!("{n}%")).ok_or("Invalid channel"))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(format!("cmyk({})", channels.join(",")));
+    }
+    Err("Unsupported GIR colour".into())
+}
+fn styles(v: &Value) -> Vec<Prop> {
+    vec![
+        field("opacity", v["opacity"].as_f64().unwrap_or(1.)),
+        field("blend", v["blend"].as_str().unwrap_or("normal")),
+    ]
+}
+fn children(v: &Value) -> Result<Vec<NodeAst>, String> {
+    let Some(items) = v.as_array() else {
+        if v.is_null() {
+            return Ok(vec![]);
+        }
+        return Err("Invalid GIR nodes".into());
+    };
+    items
+        .iter()
+        .filter(|v| v["visible"] != false)
+        .map(node)
+        .collect()
+}
+fn node(v: &Value) -> Result<NodeAst, String> {
+    let kind = v["kind"].as_str().ok_or("Missing node kind")?;
+    if !matches!(
+        kind,
+        "group" | "text" | "rect" | "ellipse" | "circle" | "path" | "line"
+    ) || !v["fill_gradient"].is_null()
+        || !v["shadow"].is_null()
+    {
+        return Err(format!("Unsupported GIR node or effect on {}", id(v)?));
+    }
+    let g = &v["geometry"];
+    let mut props = styles(v);
+    props.push(geometry(g)?);
+    props.push(field(
+        "at",
+        format!("{}mm {}mm", dimension(g, "x_mm")?, dimension(g, "y_mm")?),
+    ));
+    for key in ["fill", "stroke"] {
+        if !v[key].is_null() {
+            props.push(field(key, paint(&v[key])?));
+        }
+    }
+    for (src, dest) in [
+        ("stroke_width_mm", "stroke-width"),
+        ("radius_mm", "radius"),
+        ("rotate_deg", "rotate"),
+    ] {
+        if let Some(n) = v[src].as_f64() {
+            props.push(field(dest, n));
+        }
+    }
+    if let Some(path) = v["d"].as_str() {
+        props.push(field("d", path));
+    }
+    if let Some(pair) = v["to_mm"].as_array().filter(|p| p.len() == 2) {
+        props.push(field(
+            "to",
+            format!(
+                "{}mm {}mm",
+                pair[0].as_f64().ok_or("Invalid line")?,
+                pair[1].as_f64().ok_or("Invalid line")?
+            ),
+        ));
+    }
+    if kind == "text" {
+        let t = &v["text"];
+        props.push(field(
+            "content",
+            format!(
+                "\"{}\"",
+                t["content"].as_str().ok_or("Missing text content")?
+            ),
+        ));
+        for key in ["font_family", "direction", "font_features", "text_align"] {
+            if let Some(s) = t[key].as_str() {
+                props.push(field(&key.replace('_', "-"), s));
+            }
+        }
+        for (key, unit) in [
+            ("font_size_pt", "pt"),
+            ("font_weight", ""),
+            ("line_height", ""),
+            ("letter_spacing_pt", "pt"),
+        ] {
+            if let Some(n) = t[key].as_f64() {
+                props.push(field(
+                    &key.trim_end_matches("_pt").replace('_', "-"),
+                    format!("{n}{unit}"),
+                ));
+            }
+        }
+    }
+    Ok(NodeAst {
+        kind: kind.into(),
+        id: id(v)?,
+        props,
+        children: children(&v["children"])?,
+    })
+}
+
+pub fn gir_to_svg_page(raw: &str, selector: Option<&str>) -> Result<String, String> {
+    let root: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if root["gir_version"] != "0.2" {
+        return Err("Expected GIR version 0.2".into());
+    }
+    let d = &root["document"];
+    let mut pages = vec![];
+    for p in d["pages"].as_array().ok_or("Missing pages")? {
+        let mut layers = vec![];
+        for l in p["layers"].as_array().ok_or("Missing layers")? {
+            if l["visible"] == false {
+                continue;
+            }
+            layers.push(LayerAst {
+                id: id(l)?,
+                implicit: false,
+                is_plate: false,
+                props: styles(l),
+                nodes: children(&l["nodes"])?,
+            });
+        }
+        pages.push(PageAst {
+            id: id(p)?,
+            props: vec![geometry(&p["trim_box"])?],
+            layers,
+        });
+    }
+    let doc = DocumentAst {
+        id: id(d)?,
+        gsl_version: root["gsl_version"]
+            .as_str()
+            .ok_or("Missing GSL version")?
+            .into(),
+        pages,
+        outputs: vec![],
+        props: vec![],
+    };
+    super::document_to_svg_page(&doc, selector)
+}

@@ -3,7 +3,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
-static VERSION_CSTR: &[u8] = b"0.6.0\0";
+static VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
 
 #[no_mangle]
 pub extern "C" fn gsl_version() -> *const c_char {
@@ -15,6 +15,8 @@ pub extern "C" fn gsl_mm_to_pixels(mm: i64, ppi: i64) -> i64 {
     gsl_units::Length::from_mm(mm as i128).to_pixels(ppi as i128)
 }
 
+/// # Safety
+/// The input must be null or a readable NUL-terminated string valid for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn gsl_count_tokens(utf8_source: *const c_char) -> i64 {
     if utf8_source.is_null() {
@@ -29,6 +31,8 @@ pub unsafe extern "C" fn gsl_count_tokens(utf8_source: *const c_char) -> i64 {
     }
 }
 
+/// # Safety
+/// The input must be null or a readable NUL-terminated string valid for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn gsl_compile_to_gir_json(utf8_source: *const c_char) -> *mut c_char {
     if utf8_source.is_null() {
@@ -43,6 +47,8 @@ pub unsafe extern "C" fn gsl_compile_to_gir_json(utf8_source: *const c_char) -> 
     }
 }
 
+/// # Safety
+/// The input must be null or a readable NUL-terminated string valid for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn gsl_compile_to_svg(utf8_source: *const c_char) -> *mut c_char {
     if utf8_source.is_null() {
@@ -57,6 +63,8 @@ pub unsafe extern "C" fn gsl_compile_to_svg(utf8_source: *const c_char) -> *mut 
     }
 }
 
+/// # Safety
+/// Pass null or an uncopied, unmodified pointer returned by a GSL compile function, exactly once.
 #[no_mangle]
 pub unsafe extern "C" fn gsl_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {

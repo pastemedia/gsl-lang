@@ -55,3 +55,22 @@ fn invalid_definitions_and_frames_fail_before_rendering() {
  "document d {page p {rect a {top: missing.bottom;}}}"
  ]{assert!(compile_to_svg(source).is_err(),"{source}");}
 }
+
+#[test]
+fn gir_reader_rejects_invalid_or_unsupported_artwork() {
+    use gsl_gir::gir_to_svg_page;
+    assert!(gir_to_svg_page("{}", None).is_err());
+    let json = compile_to_gir_json("document d {page p {image logo {}}}").unwrap();
+    assert!(gir_to_svg_page(&json, None).unwrap_err().contains("logo"));
+}
+
+#[test]
+fn native_roundtrip_preserves_page_selector() {
+    let json = compile_to_gir_json(
+        "document d {page a {} page b {size: 32mm 50mm; rect box {size: 10mm 10mm;}}}",
+    )
+    .unwrap();
+    let svg = gsl_gir::gir_to_svg_page(&json, Some("b")).unwrap();
+    assert!(svg.contains(r#"viewBox="0 0 32 50""#));
+    assert!(svg.contains(r#"id="box""#));
+}

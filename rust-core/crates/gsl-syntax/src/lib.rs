@@ -63,6 +63,7 @@ pub struct DocumentAst {
     pub id: String,
     pub props: Vec<Prop>,
     pub pages: Vec<PageAst>,
+    pub outputs: Vec<NodeAst>,
 }
 
 pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
@@ -391,7 +392,7 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
     let mut defs = lowering::Definitions::default();
     let mut p = Parser { tokens, pos: 0 };
     while p.peek().kind != TokenKind::Eof {
-        if p.peek().kind == TokenKind::AtIdent && matches!(p.peek().lexeme.as_str(), "@component" | "@tokens") {
+        if p.peek().kind == TokenKind::AtIdent && matches!(p.peek().lexeme.as_str(), "@component" | "@tokens" | "@palette") {
             defs.parse(&mut p)?;
             continue;
         }
@@ -417,10 +418,17 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
             p.expect(TokenKind::LBrace)?;
             let mut props = Vec::new();
             let mut pages = Vec::new();
+            let mut outputs = Vec::new();
             while !matches!(p.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
                 if (p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@page") || (p.peek().kind == TokenKind::Ident && p.peek().lexeme == "page") {
                     let _ = p.advance();
                     pages.push(p.parse_page()?);
+                } else if p.peek().kind == TokenKind::Ident && p.peek().lexeme == "output" {
+                    let output = p.parse_node()?;
+                    if outputs.iter().any(|o: &NodeAst| o.id == output.id) {
+                        return Err(format!("Duplicate output '{}'", output.id));
+                    }
+                    outputs.push(output);
                 } else if p.pos + 1 < p.tokens.len() && p.tokens[p.pos + 1].kind == TokenKind::Colon {
                     let key = p.advance().lexeme;
                     p.expect(TokenKind::Colon)?;
@@ -433,7 +441,7 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
             p.expect(TokenKind::RBrace)?;
             let mut doc = DocumentAst {
                 gsl_version: version.unwrap_or_else(|| "0.2".into()),
-                id, props, pages,
+                id, props, pages, outputs,
             };
             defs.apply(&mut doc)?;
             validate_ids(&doc)?;
