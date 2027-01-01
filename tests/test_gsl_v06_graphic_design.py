@@ -133,9 +133,19 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
         self.assertIn("safe-margin", cats)
         self.assertIn("typography-hierarchy", cats)
         self.assertTrue(rep["suggested_patches"])
+        self.assertEqual(rep["suggested_patches"][0]["op"], "set-prop")
+        self.assertEqual(rep["suggested_patches"][0]["node_id"], "t1")
         self.assertEqual(rep["suggested_patches"][0]["property"], "fill")
         self.assertEqual(rep["suggested_patches"][0]["value"], "black")
         self.assertGreater(contrast_ratio((0, 0, 0), (255, 255, 255)), 20.0)
+
+        # Verify one-click /api/patch auto-fix improves score
+        p_code, p_resp = process_api_request("/api/patch", {"source": bad_gsl, "patches": rep["suggested_patches"]})
+        self.assertEqual(p_code, 200)
+        self.assertTrue(p_resp["ok"])
+        c_code, c_resp = process_api_request("/api/critique", {"source": p_resp["source"]})
+        self.assertEqual(c_code, 200)
+        self.assertGreater(c_resp["critique"]["score"], rep["score"])
 
     def test_studio_api_design_and_critique(self) -> None:
         code, resp = process_api_request("/api/design", {"prompt": "Luxury gold business card", "brand": "OMEGA"})
@@ -149,6 +159,15 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
         self.assertEqual(code2, 200)
         self.assertTrue(resp2["ok"])
         self.assertIn("score", resp2["critique"])
+
+        # Verify interactive drag-style set-prop patch via /api/patch
+        code3, resp3 = process_api_request(
+            "/api/patch",
+            {"source": resp["source"], "patches": [{"op": "set-prop", "node_id": "main_title", "property": "at", "value": "10mm 14mm"}]},
+        )
+        self.assertEqual(code3, 200)
+        self.assertTrue(resp3["ok"])
+        self.assertIn("10mm 14mm", resp3["source"])
 
     def test_cli_design_and_critique(self) -> None:
         with tempfile.TemporaryDirectory() as td:

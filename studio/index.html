@@ -810,6 +810,8 @@ document.getElementById("btnAiGenerate").addEventListener("click", async () => {
   }
 });
 
+let lastCritiquePatches = [];
+
 document.getElementById("btnAiCritique").addEventListener("click", async () => {
   try {
     const r = await fetch("/api/critique", {
@@ -820,10 +822,34 @@ document.getElementById("btnAiCritique").addEventListener("click", async () => {
     const j = await r.json();
     if (j.ok && j.critique) {
       const c = j.critique;
+      lastCritiquePatches = c.suggested_patches || [];
+      const fixBtn = lastCritiquePatches.length
+        ? `<button id="btnApplyFixes" class="primary" style="margin-bottom:10px;">Apply ${lastCritiquePatches.length} AI Fix(es)</button>`
+        : "";
       const items = c.findings.length
         ? c.findings.map(f => `<div class="diag-item ${f.severity}"><strong>${f.category}</strong>: ${f.message}</div>`).join("")
         : `<div class="diag-item"><strong>PERFECT</strong>: No WCAG contrast, bleed, margin, hierarchy, or PPI issues detected.</div>`;
-      critiqueOut.innerHTML = `<div class="diag-item"><strong>Score: ${c.score}/100 (Grade ${c.grade})</strong> — ${c.finding_count} finding(s)</div>${items}`;
+      critiqueOut.innerHTML = `<div class="diag-item"><strong>Score: ${c.score}/100 (Grade ${c.grade})</strong> — ${c.finding_count} finding(s)</div>${fixBtn}${items}`;
+      const applyBtn = document.getElementById("btnApplyFixes");
+      if (applyBtn) {
+        applyBtn.addEventListener("click", async () => {
+          const pr = await fetch("/api/patch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source: editor.value, patches: lastCritiquePatches }),
+          });
+          const pj = await pr.json();
+          if (pj.ok && pj.source) {
+            editor.value = pj.source;
+            pushHistory(editor.value);
+            lastSvg = pj.svg;
+            canvasFrame.innerHTML = lastSvg;
+            attachCanvasDrag();
+            statusText.textContent = `Applied ${lastCritiquePatches.length} AI patch(es)`;
+            document.getElementById("btnAiCritique").click();
+          }
+        });
+      }
       showTab("critique");
       statusText.textContent = `AI Critique: ${c.score}/100 (Grade ${c.grade})`;
     }
@@ -832,6 +858,80 @@ document.getElementById("btnAiCritique").addEventListener("click", async () => {
     showTab("critique");
   }
 });
+
+// Interactive click-to-drag SVG node repositioning (persists back to .gsl via /api/patch)
+function attachCanvasDrag() {
+  const svg = canvasFrame.querySelector("svg");
+  if (!svg) return;
+  let dragState = null;
+
+  function clientToSvgMm(evt) {
+    const pt = svg.createSVGPoint();
+    pt.x = evt.clientX;
+    pt.y = evt.clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    return pt.matrixTransform(ctm.inverse());
+  }
+
+  svg.querySelectorAll("[id]").forEach(el => {
+    const id = el.getAttribute("id");
+    if (!id || id.startsWith("layer-") || id.startsWith("gsl-") || id.startsWith("clip_") || id.startsWith("grad_") || id.startsWith("shd_")) return;
+    el.style.cursor = "grab";
+    el.addEventListener("pointerdown", evt => {
+      if (evt.button !== 0) return;
+      evt.stopPropagation();
+      const start = clientToSvgMm(evt);
+      const bx = parseFloat(el.getAttribute("x") ?? el.getAttribute("cx") ?? "0") || 0;
+      const by = parseFloat(el.getAttribute("y") ?? el.getAttribute("cy") ?? "0") || 0;
+      dragState = { id, el, startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
+      el.setPointerCapture(evt.pointerId);
+      el.style.cursor = "grabbing";
+    });
+    el.addEventListener("pointermove", evt => {
+      if (!dragState || dragState.el !== el) return;
+      const p = clientToSvgMm(evt);
+      const dx = p.x - dragState.startX;
+      const dy = p.y - dragState.startY;
+      dragState.curX = Math.round((dragState.origX + dx) * 2) / 2; // 0.5mm snap
+      dragState.curY = Math.round((dragState.origY + dy) * 2) / 2;
+      el.setAttribute("transform", `translate(${dragState.curX - dragState.origX}, ${dragState.curY - dragState.origY})`);
+      statusText.textContent = `Moving '${dragState.id}' -> ${dragState.curX.toFixed(1)}mm ${dragState.curY.toFixed(1)}mm`;
+    });
+    el.addEventListener("pointerup", async evt => {
+      if (!dragState || dragState.el !== el) return;
+      const st = dragState;
+      dragState = null;
+      el.style.cursor = "grab";
+      el.removeAttribute("transform");
+      if (Math.abs(st.curX - st.origX) < 0.25 && Math.abs(st.curY - st.origY) < 0.25) return;
+      if (!location.protocol.startsWith("http")) return;
+      try {
+        const r = await fetch("/api/patch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: editor.value,
+            patches: [{ op: "set-prop", node_id: st.id, property: "at", value: `${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm` }],
+          }),
+        });
+        const j = await r.json();
+        if (j.ok && j.source) {
+          editor.value = j.source;
+          pushHistory(editor.value);
+          lastSvg = j.svg;
+          canvasFrame.innerHTML = lastSvg;
+          attachCanvasDrag();
+          statusText.textContent = `Moved '${st.id}' -> at: ${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm`;
+        }
+      } catch (_) {}
+    });
+  });
+}
+
+// Re-bind drag listeners whenever canvas SVG updates
+const _canvasObs = new MutationObserver(() => attachCanvasDrag());
+_canvasObs.observe(canvasFrame, { childList: true });
 
 document.getElementById("btnDownloadSvg").addEventListener("click", () => {
   const blob = new Blob([lastSvg], { type: "image/svg+xml" });

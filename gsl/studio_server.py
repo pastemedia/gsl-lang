@@ -57,6 +57,30 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
         except Exception as exc:
             return 500, {"ok": False, "error": str(exc)}
 
+    if path == "/api/patch":
+        from .patch import apply_patches
+        try:
+            ops = payload.get("patches") or []
+            if not isinstance(ops, list):
+                return 400, {"ok": False, "error": "'patches' must be a list of patch operations"}
+            patched_source = apply_patches(source, ops, filename="studio.gsl")
+            mod = parse_source(patched_source, filename="studio.gsl")
+            compiler = SemanticCompiler(base_dir=work_dir)
+            gir = compiler.compile(mod, raw_source=patched_source)
+            svg = export_svg_string(gir, page_index=0)
+            return 200, {
+                "ok": True,
+                "source": patched_source,
+                "document_id": gir.id,
+                "pages": len(gir.pages),
+                "gir": gir.to_dict(),
+                "svg": svg,
+            }
+        except GSLError as err:
+            return 400, {"ok": False, "diagnostics": [d.to_dict() for d in err.diagnostics]}
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+
     if path == "/api/critique":
         from .ai_design import critique_gir
         try:

@@ -451,8 +451,8 @@ def critique_gir(gir: GIRDocument) -> Dict[str, Any]:
                         "message": f"Text '{node.id}' has low contrast ({ratio:.2f}:1 < {min_req}:1). Suggest fill: {suggested_fill}.",
                     })
                     suggested_patches.append({
-                        "op": "set",
-                        "target": node.id,
+                        "op": "set-prop",
+                        "node_id": node.id,
                         "property": "fill",
                         "value": suggested_fill,
                     })
