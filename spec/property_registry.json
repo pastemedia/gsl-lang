@@ -3,14 +3,14 @@
   "properties": {
     "size": {
       "type": "length_pair",
-      "applies_to": ["document", "page", "rect", "image", "text", "group", "ellipse", "mask", "use"],
+      "applies_to": ["document", "page", "rect", "image", "text", "group", "ellipse", "mask", "qrcode", "barcode", "use"],
       "inherited": false,
       "default": null,
       "description": "Physical width and height (e.g. 210mm 297mm)."
     },
     "at": {
       "type": "length_pair",
-      "applies_to": ["rect", "circle", "ellipse", "line", "path", "text", "image", "group", "mask", "use"],
+      "applies_to": ["rect", "circle", "ellipse", "line", "path", "text", "image", "group", "mask", "qrcode", "barcode", "use"],
       "inherited": false,
       "default": "0mm 0mm",
       "description": "Top-left or origin position relative to trim box (negative allowed for bleed)."
@@ -63,11 +63,11 @@
     },
     "columns": {
       "type": "number",
-      "applies_to": ["group"],
+      "applies_to": ["group", "text"],
       "inherited": false,
       "default": 2,
       "min": 1,
-      "description": "Number of columns when flow: grid."
+      "description": "Number of columns when flow: grid or multi-column text."
     },
     "gap": {
       "type": "length",
@@ -102,10 +102,10 @@
     },
     "fill": {
       "type": "color",
-      "applies_to": ["rect", "circle", "ellipse", "path", "text"],
+      "applies_to": ["rect", "circle", "ellipse", "path", "text", "qrcode", "barcode"],
       "inherited": true,
       "default": "#000000",
-      "description": "Fill color (RGB, CMYK, Lab, Spot, hex, named, or palette token)."
+      "description": "Fill color (RGB, CMYK, Lab, Spot, gradient, hex, named, swatch, or palette token)."
     },
     "stroke": {
       "type": "color",

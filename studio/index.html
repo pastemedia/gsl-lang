@@ -196,7 +196,7 @@
 <header>
   <div class="brand">
     <span>GSL Studio</span>
-    <span class="badge">v0.2 • Offline Print IDE</span>
+    <span class="badge">v0.6 • AI &amp; Print IDE</span>
   </div>
   <div class="toolbar">
     <select id="templateSelect" title="Load GSL template">
@@ -204,11 +204,46 @@
       <option value="card">Business Card (90×55mm + DieCut)</option>
       <option value="cert">VDP Certificate (297×210mm)</option>
     </select>
-    <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Trim/Bleed/Safe Guides</label>
+    <button id="btnUndo" title="Undo">Undo</button>
+    <button id="btnRedo" title="Redo">Redo</button>
+    <button id="btnFormat" title="Canonical format">Format</button>
+    <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Guides</label>
     <button id="btnDownloadSvg" class="primary">Export SVG</button>
     <button id="btnDownloadGsl">Download .gsl</button>
   </div>
 </header>
+
+<div style="display:flex;align-items:center;gap:8px;padding:8px 16px;background:#162033;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+  <input id="aiPrompt" type="text" placeholder="Describe a graphic design (e.g. 'Luxury gold business card with QR code')..." style="flex:1;min-width:220px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:#0b1120;color:var(--text);font-size:13px;" />
+  <select id="aiType" title="Preset type" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border);background:#0b1120;color:var(--text);font-size:12px;">
+    <option value="">Auto type</option>
+    <option value="poster">A4 Poster</option>
+    <option value="poster-a3">A3 Poster</option>
+    <option value="card">Business Card</option>
+    <option value="flyer">A5 Flyer</option>
+    <option value="social">Instagram Post</option>
+    <option value="story">Story / Reel</option>
+    <option value="thumbnail">YouTube Thumbnail</option>
+    <option value="banner">Web Banner</option>
+    <option value="packaging">Packaging Label</option>
+    <option value="certificate">Certificate</option>
+    <option value="menu">Menu</option>
+    <option value="invoice">Invoice</option>
+  </select>
+  <select id="aiPalette" title="Color harmony" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border);background:#0b1120;color:var(--text);font-size:12px;">
+    <option value="">Auto palette</option>
+    <option value="corporate">Corporate</option>
+    <option value="luxury">Luxury</option>
+    <option value="vibrant">Vibrant</option>
+    <option value="minimal">Minimal</option>
+    <option value="nature">Nature</option>
+    <option value="tech">Tech</option>
+    <option value="sunset">Sunset</option>
+    <option value="monochrome">Monochrome</option>
+  </select>
+  <button id="btnAiGenerate" class="primary">Generate with AI</button>
+  <button id="btnAiCritique">AI Critique</button>
+</div>
 
 <main>
   <section class="pane">
@@ -225,6 +260,7 @@
         <button class="tab active" data-view="preview">Live Canvas</button>
         <button class="tab" data-view="gir">GIR v0.2 JSON</button>
         <button class="tab" data-view="preflight">Preflight</button>
+        <button class="tab" data-view="critique">AI Critique</button>
       </div>
       <span id="preflightBadge" style="color:var(--ok);font-weight:600;">PREFLIGHT PASS</span>
     </div>
@@ -233,6 +269,7 @@
     </div>
     <pre id="girOut"></pre>
     <div id="preflightOut"></div>
+    <div id="critiqueOut" style="flex:1;margin:0;padding:14px;overflow:auto;background:#0b1120;font-size:12px;line-height:1.5;display:none;"></div>
   </section>
 </main>
 
@@ -637,23 +674,164 @@ function compileAndRender() {
   }
 }
 
+const critiqueOut = document.getElementById("critiqueOut");
+const historyStack = [];
+let historyIdx = -1;
+let isApplyingHistory = false;
+
+function pushHistory(val) {
+  if (isApplyingHistory) return;
+  if (historyStack[historyIdx] === val) return;
+  historyStack.splice(historyIdx + 1);
+  historyStack.push(val);
+  if (historyStack.length > 50) historyStack.shift();
+  historyIdx = historyStack.length - 1;
+}
+
+function showTab(v) {
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.view === v));
+  document.getElementById("previewWrap").style.display = v === "preview" ? "flex" : "none";
+  girOut.style.display = v === "gir" ? "block" : "none";
+  preflightOut.style.display = v === "preflight" ? "block" : "none";
+  critiqueOut.style.display = v === "critique" ? "block" : "none";
+}
+
 document.querySelectorAll(".tab").forEach(btn => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    const v = btn.dataset.view;
-    document.getElementById("previewWrap").style.display = v === "preview" ? "flex" : "none";
-    girOut.style.display = v === "gir" ? "block" : "none";
-    preflightOut.style.display = v === "preflight" ? "block" : "none";
-  });
+  btn.addEventListener("click", () => showTab(btn.dataset.view));
 });
+
+async function compileViaServerOrOffline() {
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/compile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: editor.value }),
+      });
+      if (r.ok) {
+        const j = await r.json();
+        if (j.ok && j.svg) {
+          lastSvg = j.svg;
+          canvasFrame.innerHTML = lastSvg;
+          girOut.textContent = JSON.stringify(j.gir, null, 2);
+          const doc = j.gir && j.gir.document ? j.gir.document : null;
+          if (doc && doc.size_mm) {
+            const [w, h] = doc.size_mm;
+            metaMetrics.textContent = `${w} × ${h} mm (Bleed ${doc.bleed_mm}mm) • 300 ppi = ${Math.round((w / 25.4) * 300)} × ${Math.round((h / 25.4) * 300)} px`;
+          }
+          preflightBadge.textContent = `LIVE • ${j.pages} PAGE(S)`;
+          preflightBadge.style.color = "var(--ok)";
+          statusText.textContent = `Live GSL Compiler • '${j.document_id}' (${j.warnings.length} warning(s))`;
+          return;
+        }
+      }
+    } catch (_) {
+      // Fallback to offline browser parser below
+    }
+  }
+  compileAndRender();
+}
 
 document.getElementById("templateSelect").addEventListener("change", e => {
   editor.value = TEMPLATES[e.target.value];
-  compileAndRender();
+  pushHistory(editor.value);
+  compileViaServerOrOffline();
 });
-editor.addEventListener("input", compileAndRender);
+editor.addEventListener("input", () => {
+  pushHistory(editor.value);
+  compileViaServerOrOffline();
+});
 chkGuides.addEventListener("change", compileAndRender);
+
+document.getElementById("btnUndo").addEventListener("click", () => {
+  if (historyIdx > 0) {
+    isApplyingHistory = true;
+    historyIdx--;
+    editor.value = historyStack[historyIdx];
+    isApplyingHistory = false;
+    compileViaServerOrOffline();
+  }
+});
+
+document.getElementById("btnRedo").addEventListener("click", () => {
+  if (historyIdx < historyStack.length - 1) {
+    isApplyingHistory = true;
+    historyIdx++;
+    editor.value = historyStack[historyIdx];
+    isApplyingHistory = false;
+    compileViaServerOrOffline();
+  }
+});
+
+document.getElementById("btnFormat").addEventListener("click", async () => {
+  try {
+    const r = await fetch("/api/format", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: editor.value }),
+    });
+    const j = await r.json();
+    if (j.ok && j.formatted) {
+      editor.value = j.formatted;
+      pushHistory(editor.value);
+      statusText.textContent = "Formatted canonically";
+      compileViaServerOrOffline();
+    }
+  } catch (err) {
+    statusText.textContent = "Format requires live server (`gsl studio`)";
+  }
+});
+
+document.getElementById("btnAiGenerate").addEventListener("click", async () => {
+  const prompt = document.getElementById("aiPrompt").value;
+  const type = document.getElementById("aiType").value || null;
+  const palette = document.getElementById("aiPalette").value || null;
+  statusText.textContent = "Generating AI design...";
+  try {
+    const r = await fetch("/api/design", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, type, palette }),
+    });
+    const j = await r.json();
+    if (j.ok) {
+      editor.value = j.source;
+      pushHistory(editor.value);
+      lastSvg = j.svg;
+      canvasFrame.innerHTML = lastSvg;
+      showTab("preview");
+      statusText.textContent = `AI Generated ${j.preset} (${j.palette}, ${j.size_mm[0]}×${j.size_mm[1]}mm)`;
+      compileViaServerOrOffline();
+    } else {
+      statusText.textContent = "AI Generate error: " + (j.error || "invalid request");
+    }
+  } catch (err) {
+    statusText.textContent = "AI Generate requires live server (`gsl studio`)";
+  }
+});
+
+document.getElementById("btnAiCritique").addEventListener("click", async () => {
+  try {
+    const r = await fetch("/api/critique", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: editor.value }),
+    });
+    const j = await r.json();
+    if (j.ok && j.critique) {
+      const c = j.critique;
+      const items = c.findings.length
+        ? c.findings.map(f => `<div class="diag-item ${f.severity}"><strong>${f.category}</strong>: ${f.message}</div>`).join("")
+        : `<div class="diag-item"><strong>PERFECT</strong>: No WCAG contrast, bleed, margin, hierarchy, or PPI issues detected.</div>`;
+      critiqueOut.innerHTML = `<div class="diag-item"><strong>Score: ${c.score}/100 (Grade ${c.grade})</strong> — ${c.finding_count} finding(s)</div>${items}`;
+      showTab("critique");
+      statusText.textContent = `AI Critique: ${c.score}/100 (Grade ${c.grade})`;
+    }
+  } catch (err) {
+    critiqueOut.innerHTML = `<div class="diag-item warning"><strong>Offline</strong>: AI Critique requires live server (<code>gsl studio</code>).</div>`;
+    showTab("critique");
+  }
+});
 
 document.getElementById("btnDownloadSvg").addEventListener("click", () => {
   const blob = new Blob([lastSvg], { type: "image/svg+xml" });
@@ -671,7 +849,8 @@ document.getElementById("btnDownloadGsl").addEventListener("click", () => {
 });
 
 editor.value = TEMPLATES.poster;
-compileAndRender();
+pushHistory(editor.value);
+compileViaServerOrOffline();
 </script>
 </body>
 </html>
