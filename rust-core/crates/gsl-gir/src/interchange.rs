@@ -39,13 +39,31 @@ fn asset(raw: Option<&str>) -> Option<&str> {
         .strip_prefix('"')?
         .strip_suffix('"')
 }
-fn color(raw: &str) -> Option<Value> {
+pub(super) fn color(raw: &str) -> Option<Value> {
     let s = raw.trim();
     if s == "none" {
         return Some(json!({"space":"none"}));
     }
     if let Some((name, vals)) = s.split_once('(') {
         let name = name.trim();
+        if name == "spot" {
+            let args = super::effects::arguments(vals.strip_suffix(')')?)?;
+            let ink = args.first()?.strip_prefix('"')?.strip_suffix('"')?;
+            let tint = args
+                .get(1)
+                .and_then(|s| s.trim_end_matches('%').parse::<f64>().ok())
+                .unwrap_or(100.);
+            let fallback = match args
+                .last()
+                .filter(|v| args.len() > 1 && !v.ends_with('%') && v.parse::<f64>().is_err())
+            {
+                Some(v) => super::effects::rgb(&color(v)?)?,
+                None => [128, 128, 128],
+            };
+            return Some(
+                json!({"space":"spot","ink_name":ink,"tint":tint/100.,"channels":[tint],"preview_rgb":fallback}),
+            );
+        }
         let mut v = vals
             .strip_suffix(')')?
             .split(|c: char| c == ',' || c.is_whitespace())
@@ -61,18 +79,19 @@ fn color(raw: &str) -> Option<Value> {
         }
         return None;
     }
-    let hex = match s {
-        "black" => "000000",
-        "white" => "ffffff",
-        "red" => "ff0000",
-        "green" => "008000",
-        "blue" => "0000ff",
-        other => other.strip_prefix('#')?,
-    };
-    if !hex.is_ascii() || !matches!(hex.len(), 3 | 6) {
+    if let Some(c) = super::effects::named(s) {
+        return Some(c);
+    }
+    let hex = s.strip_prefix('#')?;
+    if !hex.is_ascii() || !matches!(hex.len(), 3 | 4 | 6 | 8) {
         return None;
     }
-    let step = hex.len() / 3;
+    let step = if hex.len() <= 4 { 1 } else { 2 };
+    let alpha = if hex.len() == 4 * step {
+        u8::from_str_radix(&hex[3 * step..], 16).ok()? as f64 / if step == 1 { 15. } else { 255. }
+    } else {
+        1.
+    };
     let channels = (0..3)
         .map(|i| {
             u8::from_str_radix(&hex[i * step..(i + 1) * step], 16)
@@ -80,9 +99,9 @@ fn color(raw: &str) -> Option<Value> {
                 .map(|v| if step == 1 { v * 17 } else { v })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(json!({"space":"rgb","channels":channels}))
+    Some(json!({"space":"rgb","channels":channels,"alpha":alpha}))
 }
-fn node(n: &NodeAst) -> Value {
+fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     let get = |key: &str| prop_val(n, key);
     let (x, y) = parse_two_mm(get("at"), (0., 0.));
     let (w, h) = parse_two_mm(get("size"), (0., 0.));
@@ -99,19 +118,44 @@ fn node(n: &NodeAst) -> Value {
         number(Some(rotate.trim_end_matches("deg")), 0.)
     };
     let mut result = json!({"id":n.id,"kind":n.kind,"props":props,"geometry":frame(x,y,w,h),
-        "children":n.children.iter().map(node).collect::<Vec<_>>(),"visible":get("visible")!=Some("false"),
+        "children":n.children.iter().map(|child|node(child,plates)).collect::<Vec<_>>(),"visible":get("visible")!=Some("false"),
         "opacity":number(get("opacity"),1.) / if get("opacity").is_some_and(|v|v.ends_with('%')){100.}else{1.},
         "rotate_deg":angle,"blend":get("blend").unwrap_or("normal"),"radius_mm":parse_one_mm(get("radius"),0.),
         "stroke_width_mm":parse_one_mm(get("stroke-width"),0.25),"to_mm":[tx,ty],
         "d":get("d").unwrap_or("").trim_matches('"'),"overprint":get("overprint")==Some("true")});
+    if let Some(id) = get("plate") {
+        result["plate"] = json!(id);
+        if plates[id]["overprint"] == true {
+            result["overprint"] = json!(true);
+        }
+    }
     for key in ["fill", "stroke"] {
         if let Some(value) = get(key).and_then(color) {
             result[key] = value;
         }
     }
+    if let Some(grad) = super::effects::gradient(n) {
+        result["fill"] = grad["stops"][0]["color"].clone();
+        result["fill_gradient"] = grad;
+    } else if get("fill").is_none()
+        && matches!(
+            n.kind.as_str(),
+            "rect" | "circle" | "ellipse" | "path" | "text" | "barcode" | "qrcode"
+        )
+    {
+        result["fill"] = color("black").unwrap();
+    }
+    if let Some(shadow) = super::effects::shadow(n) {
+        result["shadow"] = shadow;
+    }
+    if let Some(dash) = get("stroke-dasharray") {
+        result["stroke_dasharray"] = json!(super::effects::dashes(dash));
+    }
+    result["stroke_linecap"] = json!(get("stroke-linecap").unwrap_or("butt"));
+    result["stroke_linejoin"] = json!(get("stroke-linejoin").unwrap_or("miter"));
     match n.kind.as_str() {
         "text" => {
-            result["text"] = json!({"content":get("content").unwrap_or("").trim_matches('"'),
+            result["text"] = json!({"content":shaping::content(n),"text_transform":get("text-transform").unwrap_or("none"),
               "font_family":shaping::families(n),"font_weight":shaping::weight(n),
               "font_size_pt":parse_one_mm(get("font-size"),12.*25.4/72.)*72./25.4,
               "letter_spacing_pt":parse_one_mm(get("letter-spacing"),0.)*72./25.4,
@@ -123,7 +167,7 @@ fn node(n: &NodeAst) -> Value {
             result["image"] = json!({"src":asset(get("src")),"fit":get("fit").unwrap_or("contain"),"crop_anchor":get("crop-anchor").unwrap_or("center")})
         }
         "qrcode" | "barcode" => {
-            result["code"] = json!({"value":get("value").unwrap_or("").trim_matches('"'),"type":get("type").unwrap_or("qr")})
+            result["code"] = json!({"value":get("data").or_else(||get("content")).unwrap_or("").trim_matches('"'),"type":if n.kind=="qrcode"{"qr"}else{"code128"}})
         }
         _ => (),
     }
@@ -134,6 +178,18 @@ pub(super) fn encode(doc: &DocumentAst, hash: &str, base_dir: &str) -> String {
     let size = parse_mm_pair(doc, "size", (210., 297.));
     let bleed = parse_scalar_prop(doc, "bleed", "mm", 0.);
     let safe = parse_scalar_prop(doc, "safe-inset", "mm", 0.);
+    let mut plates = Map::new();
+    for plate in &doc.plates {
+        let get = |key: &str| prop_val(plate, key);
+        plates.insert(
+            plate.id.clone(),
+            json!({"id":plate.id,
+          "ink_name":get("ink-name").unwrap_or(&plate.id).trim_matches('"'),
+          "plate_type":get("type").unwrap_or("spot"),
+          "overprint":get("overprint")!=Some("false"),
+          "choke_mm":parse_one_mm(get("choke"),0.)}),
+        );
+    }
     let mut pages = vec![];
     for page in &doc.pages {
         let (w, h) = parse_two_mm(prop(&page.props, "size"), size);
@@ -141,7 +197,7 @@ pub(super) fn encode(doc: &DocumentAst, hash: &str, base_dir: &str) -> String {
         let s = parse_one_mm(prop(&page.props, "safe-inset"), safe);
         let layers=page.layers.iter().map(|l|json!({"id":l.id,"is_plate":l.is_plate,
           "opacity":number(prop(&l.props,"opacity"),1.),"visible":prop(&l.props,"visible")!=Some("false"),
-          "blend":prop(&l.props,"blend").unwrap_or("normal"),"nodes":l.nodes.iter().map(node).collect::<Vec<_>>() })).collect::<Vec<_>>();
+          "blend":prop(&l.props,"blend").unwrap_or("normal"),"nodes":l.nodes.iter().map(|child|node(child,&plates)).collect::<Vec<_>>() })).collect::<Vec<_>>();
         pages.push(
             json!({"id":page.id,"layers":layers,"bleed_mm":b,"safe_inset_mm":s,
           "trim_box":frame(0.,0.,w,h),"bleed_box":frame(-b,-b,w+2.*b,h+2.*b),
@@ -164,7 +220,7 @@ pub(super) fn encode(doc: &DocumentAst, hash: &str, base_dir: &str) -> String {
             "max_total_ink_coverage":get("maximum-ink-coverage").map(|s|number(Some(s),300.))}));
     }
     json!({"gir_version":"0.2","gsl_version":doc.gsl_version,"source_hash":hash,"base_dir":base_dir,"producer":"gsl-rust",
-       "palettes":{},"plates":{},"document":{"id":doc.id,"size_mm":[scalar(size.0),scalar(size.1)],
+       "palettes":{},"plates":plates,"document":{"id":doc.id,"size_mm":[scalar(size.0),scalar(size.1)],
        "bleed_mm":scalar(bleed),"safe_inset_mm":scalar(safe),"preview_ppi":parse_scalar_prop(doc,"preview-ppi","ppi",144.),
        "working_profile":asset(prop(&doc.props,"working-profile")),"pages":pages,"outputs":outputs}}).to_string()
 }

@@ -245,6 +245,62 @@ def _composite_blend(base: Image.Image, overlay: Image.Image, mode: str) -> Imag
     return Image.fromarray((out * 255.0).astype(np.uint8), mode="RGBA")
 
 
+def _patterned_stroke(overlay, node, color, ppi, offset_x, offset_y):
+    """Rasterize the continuous dash phase around a shape in local millimetres."""
+    import cairocffi as cairo
+
+    surface = cairo.ImageSurface(cairo.FORMAT_A8, *overlay.size)
+    ctx = cairo.Context(surface)
+    ctx.scale(ppi / 25.4, ppi / 25.4)
+    ctx.translate(-offset_x, -offset_y)
+    ctx.set_line_width(node.stroke_width_mm)
+    ctx.set_line_cap({"round": cairo.LINE_CAP_ROUND, "square": cairo.LINE_CAP_SQUARE}.get(
+        node.stroke_linecap, cairo.LINE_CAP_BUTT))
+    ctx.set_line_join({"round": cairo.LINE_JOIN_ROUND, "bevel": cairo.LINE_JOIN_BEVEL}.get(
+        node.stroke_linejoin, cairo.LINE_JOIN_MITER))
+    ctx.set_dash(node.stroke_dasharray)
+    x, y, w, h = node.x_mm, node.y_mm, node.w_mm, node.h_mm
+    if node.kind == "line":
+        ctx.move_to(x, y)
+        ctx.line_to(node.to_x_mm, node.to_y_mm)
+    elif node.kind == "path":
+        points = _parse_simple_polygon_mm(node.path_d, x, y)
+        if not points:
+            return
+        ctx.move_to(*points[0])
+        for pt in points[1:]:
+            ctx.line_to(*pt)
+        if node.path_d.rstrip().lower().endswith("z"):
+            ctx.close_path()
+    elif node.kind == "circle":
+        ctx.arc(x, y, node.radius_mm, 0, math.tau)
+    elif node.kind == "ellipse":
+        if min(w, h) <= 0:
+            return
+        ctx.save()
+        ctx.translate(x + w / 2, y + h / 2)
+        ctx.scale(w / 2, h / 2)
+        ctx.arc(0, 0, 1, 0, math.tau)
+        ctx.restore()
+    else:
+        r = min(node.radius_mm, w / 2, h / 2)
+        if r > 0:
+            ctx.move_to(x + r, y)
+            for i, (cx, cy) in enumerate(((x+w-r, y+r), (x+w-r, y+h-r),
+                                          (x+r, y+h-r), (x+r, y+r))):
+                ctx.arc(cx, cy, r, (i-1)*math.pi/2, i*math.pi/2)
+            ctx.close_path()
+        else:
+            ctx.rectangle(x, y, w, h)
+    ctx.set_source_rgba(0, 0, 0, color[3] / 255)
+    ctx.stroke()
+    surface.flush()
+    mask = Image.frombytes("L", overlay.size, bytes(surface.get_data()), "raw", "L", surface.get_stride())
+    stroke = Image.new("RGBA", overlay.size, color)
+    stroke.putalpha(mask)
+    overlay.alpha_composite(stroke)
+
+
 def _draw_node(
     canvas: Image.Image,
     node: GIRNode,
@@ -269,6 +325,10 @@ def _draw_node(
 
     fill_rgba = node.fill.to_rgba_tuple(eff_op) if (node.fill and not node.fill.is_none) else None
     stroke_rgba = node.stroke.to_rgba_tuple(eff_op) if (node.stroke and not node.stroke.is_none) else None
+    patterned = None
+    if (stroke_rgba and node.kind in ("rect", "ellipse", "circle", "line", "path")
+            and node.stroke_dasharray and min(node.stroke_dasharray) >= 0 and max(node.stroke_dasharray) > 0):
+        patterned, stroke_rgba = stroke_rgba, None
     stroke_w = max(1, int(round(mm_to_px_float(node.stroke_width_mm, ppi)))) if stroke_rgba else 0
 
     def paste_gradient_clipped(mask_img: Image.Image, gx: int, gy: int, gw: int, gh: int) -> None:
@@ -424,6 +484,9 @@ def _draw_node(
         for ch in node.children:
             _draw_node(overlay, ch, base_dir, offset_x_mm - node.x_mm, offset_y_mm - node.y_mm, ppi, eff_op)
 
+    if patterned:
+        _patterned_stroke(overlay, node, patterned, ppi, offset_x_mm, offset_y_mm)
+
     if abs(node.rotate_deg) > 1e-4:
         if node.kind in ("circle", "path", "line", "group"):
             rcx, rcy = tx(node.x_mm), ty(node.y_mm)
@@ -436,10 +499,10 @@ def _draw_node(
     if node.shadow is not None:
         sh = node.shadow
         alpha_mask = overlay.getchannel("A")
-        blur_px = max(0.0, mm_to_px_float(sh.blur_mm, ppi))
+        blur_px = max(0.0, mm_to_px_float(sh.blur_mm, ppi) / 2.0)
         if blur_px > 0.2:
             alpha_mask = alpha_mask.filter(ImageFilter.GaussianBlur(radius=blur_px))
-        sc = sh.color.to_rgba_tuple(eff_op) if sh.color else (0, 0, 0, int(90 * eff_op))
+        sc = sh.color.to_rgba_tuple(1.0) if sh.color else (0, 0, 0, int(90 * eff_op))
         sh_alpha = alpha_mask.point(lambda a: int(round(a * (sc[3] / 255.0))))
         shadow_layer = Image.new("RGBA", canvas.size, (sc[0], sc[1], sc[2], 0))
         shadow_layer.putalpha(sh_alpha)

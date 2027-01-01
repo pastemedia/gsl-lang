@@ -95,7 +95,9 @@ class Stabilization(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"prior")
 
     def test_ink_and_effect_policies(self):
-        for body, policy in [(BOX.replace("red", "cmyk(80%,80%,80%,80%)"), "maximum-ink-coverage: 300%;"),
+        for body, policy in [(BOX.replace("red", "linear-gradient(90deg, white, cmyk(90%,90%,90%,90%))"),
+                              "maximum-ink-coverage: 300%;"),
+                             (BOX.replace("red", "cmyk(80%,80%,80%,80%)"), "maximum-ink-coverage: 300%;"),
                              (BOX.replace("fill:", "shadow: 1mm 1mm 2mm black; fill:"), "unsupported-effect: error;")]:
             gir = self.compile(document(body, policy))
             self.assertFalse(run_preflight(gir).passed)
@@ -157,3 +159,23 @@ class Stabilization(unittest.TestCase):
         kinds = grammar.split("node_kind   =", 1)[1].split(";", 1)[0]
         self.assertEqual(set(re.findall(r'"(\w+)"', kinds)), NODE_KINDS)
         self.assertEqual(load_property_registry()["spec_version"], __spec_version__)
+
+    def test_gradient_pdf_opacity_and_raster_dash_spacing(self):
+        source = document("""rect fade { size: 25.4mm 25.4mm;
+            fill: linear-gradient(90deg, rgba(255,0,0,1), rgba(255,0,0,0)); }
+            line rule { at: 0mm 12.7mm; to: 25.4mm 12.7mm; stroke: black;
+                stroke-width: 1mm; stroke-dasharray: 2.54mm 2.54mm; }""")
+        doc = self.compile(source)
+        pdf = export_pdf(doc, self.root / "fade.pdf", include_bleed=False)
+        subprocess.run(["pdftoppm", "-singlefile", "-png", "-r", "100", str(pdf),
+                        str(self.root / "proof")], check=True)
+        with Image.open(self.root / "proof.png") as proof:
+            for x in (10, 50, 90):
+                red, green, blue = proof.getpixel((x, 20))
+                self.assertEqual(red, 255)
+                self.assertAlmostEqual(green, x * 2.55, delta=5)
+                self.assertEqual(green, blue)
+        render_raster(doc, self.root / "dash.png", ppi=100)
+        with Image.open(self.root / "dash.png") as raster:
+            self.assertEqual(raster.getpixel((5, 50))[0], 0)
+            self.assertEqual(raster.getpixel((15, 50))[0], 255)

@@ -74,3 +74,24 @@ fn native_roundtrip_preserves_page_selector() {
     assert!(svg.contains(r#"viewBox="0 0 32 50""#));
     assert!(svg.contains(r#"id="box""#));
 }
+
+#[test]
+fn malformed_effects_fail_both_outputs() {
+    for prop in ["fill: linear-gradient(90deg, red)", "shadow: 1mm black"] {
+        let src = format!("@version 0.7; document demo {{ size: 30mm 30mm; page p {{ layer art {{ rect box {{ size: 10mm 10mm; {prop}; }} }} }} }}");
+        assert!(compile_to_gir_json(&src).is_err());
+        assert!(compile_to_svg(&src).is_err());
+    }
+}
+
+#[test]
+fn plate_references_must_resolve_once() {
+    let src = include_str!("../../../../examples/packaging_label/label.gsl");
+    assert!(parse_document(src).is_ok());
+    assert!(parse_document(&src.replace("@plate die-cut", "@plate missing")).is_err());
+    assert!(parse_document(&src.replace(
+        "document packaging_label",
+        "@plate die-cut { type: cutting; } document packaging_label"
+    ))
+    .is_err());
+}

@@ -7,7 +7,7 @@ The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. D
 The native compiler uses Cosmic Text, Rustybuzz and ttf-parser to shape multilingual SVG text and emit labelled vector paths. Installed fonts and their versions affect geometry. If native outlines are unavailable, the renderer falls back to SVG text. Ordinary ASCII text also uses SVG text. Browser rendering, native shaping and Python Pango shaping may differ in glyph positioning.
 
 - Rust to Python. Native GIR 0.2 includes source hashes, page boxes, geometry, basic paints, text, layer settings, linked images and press settings. The native CLI records the source directory for linked assets. String-based library calls use the current directory. Python resolves fonts, wrapping and image resolution on import.
-- Python to Rust. The native SVG command accepts a GIR 0.2 file with groups, text, rectangles, circles, ellipses, lines and paths. It rejects unsupported node types, gradients and shadows. It uses colour previews and installed fonts.
+- Python to Rust. The native SVG command accepts a GIR 0.2 file with groups, text, rectangles, circles, ellipses, lines and paths. Linear and radial gradients preserve stop offsets and alpha. Shadows and dashed strokes are supported. Unsupported node types, including QR codes and barcodes, are rejected on GIR import. It uses colour previews and installed fonts.
 - The adapters cover common artwork. They do not preserve every style, effect, technical plate, or print configuration. Keep the source for editing. For production preflight, compile the original GSL with the Python reference compiler.
 
 ## Source, layout and identity
@@ -29,7 +29,7 @@ Use quoted family names in fallback order, `direction: auto;` (or `ltr`, `rtl`) 
 
 The press output takes precedence, followed by the first declared output. An omitted output intent selects the bundled CMYK profile. Missing explicit profiles fail PDF export and proofing unless the output sets `missing-profile: allow-fallback;`. Invalid, non-CMYK or out-of-project output profiles fail even with fallback enabled. An explicit proof override must exist. The PDF output intent identifies the profile actually embedded. Selecting an output intent does not convert every author colour to that profile.
 
-Use `missing-font: error;` to reject unresolved families, `maximum-ink-coverage: 280%;` for the CMYK channel sum on solid fills and strokes, and `unsupported-effect: error;` to reject PDF shadow approximations. This effect check covers blurred shadows and unsupported shadow shapes. The ink check does not simulate overlapping ink, transparency or press conditions.
+Use `missing-font: error;` to reject unresolved families, `maximum-ink-coverage: 280%;` for the CMYK channel sum on solid fills, gradient stops, strokes and shadows, and `unsupported-effect: error;` to reject PDF shadow approximations. This effect check covers blurred shadows and unsupported shadow shapes. The ink check does not simulate overlapping ink, transparency or press conditions.
 
 For independent PDF/X-4 validation, supply a trusted executable or wrapper that accepts a single absolute PDF path and exits zero only on compliance.
 

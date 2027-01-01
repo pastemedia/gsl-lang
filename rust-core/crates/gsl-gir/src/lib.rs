@@ -4,6 +4,7 @@ mod shaping;
 use gsl_syntax::{parse_document, DocumentAst, NodeAst};
 
 mod interchange;
+mod effects;
 mod read_gir;
 pub use read_gir::gir_to_svg_page;
 
@@ -35,6 +36,11 @@ pub fn compile_to_gir_json(src: &str) -> Result<String, String> {
 pub fn compile_to_gir_at(src: &str, base_dir: &str) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let ast = parse_document(src)?;
+    for page in &ast.pages {
+        for layer in &page.layers {
+            layer.nodes.iter().try_for_each(effects::validate)?;
+        }
+    }
     Ok(interchange::encode(&ast, &format!("{:x}", Sha256::digest(src.as_bytes())), base_dir))
 }
 
@@ -92,135 +98,37 @@ fn resolve_svg_col(raw: &str) -> &str {
     }
 }
 
-fn parse_shadow(raw: &str) -> Option<(f64, f64, f64, String, f64)> {
-    let toks: Vec<&str> = raw.split_whitespace().collect();
-    if toks.len() < 3 {
-        return None;
-    }
-    let dx = toks[0].trim_end_matches("mm").parse::<f64>().ok()?;
-    let dy = toks[1].trim_end_matches("mm").parse::<f64>().ok()?;
-    let blur = toks[2].trim_end_matches("mm").parse::<f64>().ok()?;
-    if toks.len() == 3 {
-        return Some((dx, dy, blur, "#000000".to_string(), 0.35));
-    }
-    let col_raw = toks[3..].join(" ");
-    let ct = col_raw.trim();
-    if let (Some(lp), Some(rp)) = (ct.find('('), ct.rfind(')')) {
-        if ct.starts_with("rgba") {
-            let parts: Vec<&str> = ct[lp + 1..rp].split(',').map(|s| s.trim()).collect();
-            if parts.len() == 4 {
-                let r = parts[0].parse::<u8>().unwrap_or(0);
-                let g = parts[1].parse::<u8>().unwrap_or(0);
-                let b = parts[2].parse::<u8>().unwrap_or(0);
-                let a = parts[3].parse::<f64>().unwrap_or(0.35).clamp(0.0, 1.0);
-                return Some((dx, dy, blur, format!("#{:02x}{:02x}{:02x}", r, g, b), a));
-            }
-        }
-    }
-    Some((dx, dy, blur, resolve_svg_col(ct).to_string(), 0.35))
-}
-
-fn collect_svg_defs(n: &NodeAst, defs: &mut Vec<String>) {
-    if let Some(raw_fill) = prop_val(n, "fill") {
-        let rf = raw_fill.trim();
-        let is_lin = rf.starts_with("linear-gradient");
-        let is_rad = rf.starts_with("radial-gradient");
-        if is_lin || is_rad {
-            if let (Some(lp), Some(rp)) = (rf.find('('), rf.rfind(')')) {
-                let inner = &rf[lp + 1..rp];
-                let parts: Vec<&str> = inner.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-                let mut angle_deg = 180.0f64;
-                let mut stop_start = 0usize;
-                if is_lin && !parts.is_empty() && parts[0].ends_with("deg") {
-                    if let Ok(a) = parts[0].trim_end_matches("deg").trim().parse::<f64>() {
-                        angle_deg = a;
-                        stop_start = 1;
-                    }
-                }
-                let cols: Vec<&str> = parts[stop_start..].to_vec();
-                if cols.len() >= 2 {
-                    let gid = format!("grad_{}", xml_escape(&n.id));
-                    if is_rad {
-                        let mut g = format!("    <radialGradient id=\"{}\" cx=\"50%\" cy=\"50%\" r=\"50%\">\n", gid);
-                        for (i, c) in cols.iter().enumerate() {
-                            let off = (i as f64 / (cols.len() - 1) as f64) * 100.0;
-                            g.push_str(&format!("      <stop offset=\"{:.1}%\" stop-color=\"{}\" />\n", off, xml_escape(resolve_svg_col(c))));
-                        }
-                        g.push_str("    </radialGradient>\n");
-                        defs.push(g);
-                    } else {
-                        let rad = (angle_deg - 90.0).to_radians();
-                        let x1 = 50.0 - rad.cos() * 50.0;
-                        let y1 = 50.0 - rad.sin() * 50.0;
-                        let x2 = 50.0 + rad.cos() * 50.0;
-                        let y2 = 50.0 + rad.sin() * 50.0;
-                        let mut g = format!(
-                            "    <linearGradient id=\"{}\" x1=\"{:.1}%\" y1=\"{:.1}%\" x2=\"{:.1}%\" y2=\"{:.1}%\">\n",
-                            gid, x1, y1, x2, y2
-                        );
-                        for (i, c) in cols.iter().enumerate() {
-                            let off = (i as f64 / (cols.len() - 1) as f64) * 100.0;
-                            g.push_str(&format!("      <stop offset=\"{:.1}%\" stop-color=\"{}\" />\n", off, xml_escape(resolve_svg_col(c))));
-                        }
-                        g.push_str("    </linearGradient>\n");
-                        defs.push(g);
-                    }
-                }
-            }
-        }
-    }
-    if let Some(raw_sh) = prop_val(n, "shadow") {
-        if let Some((dx, dy, blur, col, alpha)) = parse_shadow(raw_sh) {
-            let fid = format!("shd_{}", xml_escape(&n.id));
-            let std_dev = blur / 2.0;
-            defs.push(format!(
-                "    <filter id=\"{}\" x=\"-30%\" y=\"-30%\" width=\"160%\" height=\"160%\"><feDropShadow dx=\"{:.3}\" dy=\"{:.3}\" stdDeviation=\"{:.3}\" flood-color=\"{}\" flood-opacity=\"{:.3}\" /></filter>\n",
-                fid, dx, dy, std_dev, xml_escape(&col), alpha
-            ));
-        }
-    }
-    for ch in &n.children {
-        collect_svg_defs(ch, defs);
-    }
-}
-
 fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<cosmic_text::FontSystem>) {
     let (x, y) = parse_two_mm(prop_val(n, "at"), (0.0, 0.0));
     let (w, h) = parse_two_mm(prop_val(n, "size"), (0.0, 0.0));
-    let raw_fill = prop_val(n, "fill").unwrap_or("none");
-    let preview = cmyk_preview(raw_fill);
-    let grad_fill_buf;
-    let fill = if raw_fill.trim().starts_with("linear-gradient") || raw_fill.trim().starts_with("radial-gradient") {
-        grad_fill_buf = format!("url(#grad_{})", xml_escape(&n.id));
-        grad_fill_buf.as_str()
-    } else {
-        preview.as_deref().unwrap_or_else(|| resolve_svg_col(raw_fill))
-    };
+    let raw_fill = prop_val(n, "fill").unwrap_or(if n.kind=="group" {"none"}else{"black"});
     let mut extra = String::new();
-    if let Some(raw_sh) = prop_val(n, "shadow") {
-        if parse_shadow(raw_sh).is_some() {
-            extra.push_str(&format!(" filter=\"url(#shd_{})\"", xml_escape(&n.id)));
-        }
+    let fill_value = if prop_val(n,"@gradient").is_some() || raw_fill.starts_with("linear-gradient") || raw_fill.starts_with("radial-gradient") {
+        format!("url(#grad_{})", n.id)
+    } else {
+        effects::svg_paint(raw_fill,"fill",&mut extra)
+    };
+    let fill=fill_value.as_str();
+    if prop_val(n,"shadow").is_some() || prop_val(n,"@shadow").is_some(){
+        extra.push_str(&format!(" filter=\"url(#shd_{})\"", xml_escape(&n.id)));
     }
-    if n.kind != "table" {
-        if let Some(st_raw) = prop_val(n, "stroke") {
-            if st_raw != "none" {
-                let st_col = if st_raw.starts_with("cmyk") || st_raw.starts_with("spot") || st_raw.contains('.') {
-                    "#e11d48"
-                } else {
-                    st_raw
-                };
-                let sw = parse_one_mm(prop_val(n, "stroke-width"), 0.3);
-                extra.push_str(&format!(" stroke=\"{}\" stroke-width=\"{}\"", xml_escape(st_col), sw));
-                if let Some(dash) = prop_val(n, "stroke-dasharray") {
-                    let d_clean = dash.replace("mm", "");
-                    extra.push_str(&format!(" stroke-dasharray=\"{}\"", xml_escape(d_clean.trim())));
-                }
+    if n.kind!="table" {
+        if let Some(st)=prop_val(n,"stroke").or_else(||(n.kind=="line").then_some("black")).filter(|s|*s!="none"){
+            let ink=effects::svg_paint(st,"stroke",&mut extra);
+            let width=parse_one_mm(prop_val(n,"stroke-width"),0.25);
+            extra.push_str(&format!(" stroke=\"{}\" stroke-width=\"{width}\"",xml_escape(&ink)));
+            if let Some(dash)=prop_val(n,"stroke-dasharray"){
+                let values=effects::dashes(dash).iter().map(f64::to_string).collect::<Vec<_>>().join(" ");
+                extra.push_str(&format!(" stroke-dasharray=\"{values}\""));
+            }
+            for attr in ["stroke-linecap","stroke-linejoin"]{
+                if let Some(value)=prop_val(n,attr){extra.push_str(&format!(" {attr}=\"{}\"",xml_escape(value)));}
             }
         }
     }
     if let Some(op_raw) = prop_val(n, "opacity") {
-        if let Ok(op) = op_raw.trim().parse::<f64>() {
+        if let Ok(raw) = op_raw.trim_end_matches('%').parse::<f64>() {
+            let op = if op_raw.ends_with('%') {raw / 100.} else {raw};
             if op < 1.0 {
                 extra.push_str(&format!(" opacity=\"{:.3}\"", op));
             }
@@ -279,12 +187,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
         }
         "line" => {
             let (x2, y2) = parse_two_mm(prop_val(n, "to"), (x, y));
-            let sw = parse_one_mm(prop_val(n, "stroke-width"), 0.3);
-            let sc = prop_val(n, "stroke").unwrap_or("#000000");
-            out.push_str(&format!(
-                "{}<line id=\"{}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\" />\n",
-                indent, id, x, y, x2, y2, xml_escape(sc), sw
-            ));
+            out.push_str(&format!("{indent}<line id=\"{id}\" x1=\"{x}\" y1=\"{y}\" x2=\"{x2}\" y2=\"{y2}\"{extra} />\n"));
         }
         "path" => {
             let d = prop_val(n, "d").unwrap_or("").trim_matches('"');
@@ -394,7 +297,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             }
         }
         "text" => {
-            let content = prop_val(n, "content").unwrap_or("").trim_matches('"');
+            let content = &shaping::content(n);
             let fs_mm = prop_val(n, "font-size")
                 .and_then(|s| gsl_syntax::length_mm(s).ok().or_else(|| s.parse::<f64>().ok().map(|pt| pt * 25.4 / 72.0)))
                 .unwrap_or(12.0 * 25.4 / 72.0);
@@ -446,7 +349,7 @@ pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> R
     let mut defs: Vec<String> = Vec::new();
     for layer in &page.layers {
         for n in &layer.nodes {
-            collect_svg_defs(n, &mut defs);
+            effects::collect(n, &mut defs)?;
         }
     }
     let mut out = format!(

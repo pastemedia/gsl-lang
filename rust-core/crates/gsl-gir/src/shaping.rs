@@ -154,3 +154,25 @@ pub(super) fn outline(
     }
     (!d.is_empty()).then_some(d)
 }
+
+pub(super) fn content(n: &NodeAst) -> String {
+    let text = prop_val(n, "content").unwrap_or("").trim_matches('"');
+    match prop_val(n, "text-transform") {
+        Some("uppercase") => text.to_uppercase(),
+        Some("lowercase") => text.to_lowercase(),
+        Some("capitalize") => {
+            let mut start = true;
+            let mut out = String::new();
+            for c in text.chars() {
+                if start {
+                    out.extend(c.to_uppercase());
+                } else {
+                    out.extend(c.to_lowercase());
+                }
+                start = !c.is_alphabetic();
+            }
+            out
+        }
+        _ => text.to_owned(),
+    }
+}

@@ -27,7 +27,7 @@ fn geometry(g: &Value) -> Result<Prop, String> {
     }
     Ok(field("size", format!("{w}mm {h}mm")))
 }
-fn paint(v: &Value) -> Result<String, String> {
+pub(super) fn paint(v: &Value) -> Result<String, String> {
     if v["space"] == "none" {
         return Ok("none".into());
     }
@@ -81,9 +81,7 @@ fn node(v: &Value) -> Result<NodeAst, String> {
     if !matches!(
         kind,
         "group" | "text" | "rect" | "ellipse" | "circle" | "path" | "line"
-    ) || !v["fill_gradient"].is_null()
-        || !v["shadow"].is_null()
-    {
+    ) {
         return Err(format!("Unsupported GIR node or effect on {}", id(v)?));
     }
     let g = &v["geometry"];
@@ -94,9 +92,39 @@ fn node(v: &Value) -> Result<NodeAst, String> {
         format!("{}mm {}mm", dimension(g, "x_mm")?, dimension(g, "y_mm")?),
     ));
     for key in ["fill", "stroke"] {
-        if !v[key].is_null() {
-            props.push(field(key, paint(&v[key])?));
+        let col = &v[key];
+        if !col.is_null() {
+            let hex = super::effects::preview(col)?;
+            let opacity = col["alpha"].as_f64().unwrap_or(1.);
+            if opacity < 1. && hex != "none" {
+                let [r, g, b] = super::effects::rgb(col).ok_or("Invalid paint")?;
+                props.push(field(key, format!("rgba({r},{g},{b},{opacity})")));
+            } else {
+                props.push(field(key, hex));
+            }
         }
+    }
+    // Reserved internal properties retain typed offsets and colour data.
+    for (key, tag) in [("fill_gradient", "@gradient"), ("shadow", "@shadow")] {
+        if !v[key].is_null() {
+            props.push(field(tag, &v[key]));
+        }
+    }
+    for key in ["stroke_linecap", "stroke_linejoin"] {
+        if let Some(s) = v[key].as_str() {
+            props.push(field(&key.replace('_', "-"), s));
+        }
+    }
+    if let Some(dash) = v["stroke_dasharray"].as_array().filter(|a| !a.is_empty()) {
+        let values = dash
+            .iter()
+            .map(|d| {
+                d.as_f64()
+                    .map(|x| format!("{x}mm"))
+                    .ok_or("Invalid dash length")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        props.push(field("stroke-dasharray", values.join(" ")));
     }
     for (src, dest) in [
         ("stroke_width_mm", "stroke-width"),
@@ -191,6 +219,7 @@ pub fn gir_to_svg_page(raw: &str, selector: Option<&str>) -> Result<String, Stri
             .into(),
         pages,
         outputs: vec![],
+        plates: vec![],
         props: vec![],
     };
     super::document_to_svg_page(&doc, selector)

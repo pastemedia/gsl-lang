@@ -41,7 +41,7 @@ from reportlab.pdfgen import canvas as rl_canvas
 from ..barcodes import encode_code128, encode_qr
 from ..color import GSLColor
 from ..diagnostics import Diagnostic, ExitCode, GSLError
-from ..gir import GIRDocument, GIRNode, GIRPage
+from ..gir import GIRDocument, GIRNode, GIRPage, GIRPlate
 from ..units import mm_to_pt
 from .raster_exporter import _apply_image_adjustments, _crop_and_resize, _PATH_TOKEN_RE
 
@@ -141,6 +141,8 @@ def _draw_node_pdf(
     trim_top_y: float,
     parent_opacity: float,
     font_policy: str,
+    plates: Optional[Dict[str, GIRPlate]] = None,
+    alpha_shadings: Optional[List[str]] = None,
     plate_ink: Optional[str] = None,
     plate_overprint: bool = False,
     spot_registry: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
@@ -151,6 +153,11 @@ def _draw_node_pdf(
         return
     eff_op = max(0.0, min(1.0, parent_opacity * node.opacity))
 
+    if plates and node.plate in plates:
+        plate = plates[node.plate]
+        plate_ink = plate.ink_name
+        plate_overprint = node.overprint or plate.overprint
+
     # Track spot inks for PDF /Separation colour spaces
     if spot_registry is not None:
         if plate_ink:
@@ -160,7 +167,7 @@ def _draw_node_pdf(
             elif node.fill and not node.fill.is_none:
                 cmyk = _color_to_cmyk_01(node.fill)
             spot_registry.setdefault(plate_ink, cmyk)
-        for col in (node.fill, node.stroke):
+        for col in (None if node.fill_gradient else node.fill, node.stroke):
             spot_n = getattr(col, "ink_name", None) or getattr(col, "name", None)
             if col and col.space == "spot" and spot_n:
                 spot_registry.setdefault(spot_n, _color_to_cmyk_01(col))
@@ -175,9 +182,9 @@ def _draw_node_pdf(
     if not eff_spot_ink:
         if node.stroke and node.stroke.space == "spot" and getattr(node.stroke, "ink_name", None):
             eff_spot_ink = node.stroke.ink_name
-        elif node.fill and node.fill.space == "spot" and getattr(node.fill, "ink_name", None):
+        elif not node.fill_gradient and node.fill and node.fill.space == "spot" and getattr(node.fill, "ink_name", None):
             eff_spot_ink = node.fill.ink_name
-    eff_overprint = plate_overprint or (eff_spot_ink is not None)
+    eff_overprint = plate_overprint or node.overprint
 
     # Emit true PDF /Separation + Overprint vector operators inline to preserve layer z-order
     if eff_spot_ink and spot_ops is not None and node.kind in ("rect", "line", "circle", "ellipse"):
@@ -219,9 +226,21 @@ def _draw_node_pdf(
             paint = "B" if (has_fill and has_stroke) else ("f" if has_fill else "S")
         else:
             y_bot = y_top_pt - h_pt
-            geom_op = f"{x_pt:.3f} {y_bot:.3f} {w_pt:.3f} {h_pt:.3f} re"
+            if node.radius_mm > 0:
+                outline = c.beginPath()
+                outline.roundRect(x_pt, y_bot, w_pt, h_pt, mm_to_pt(node.radius_mm))
+                geom_op = outline.getCode()
+            else:
+                geom_op = f"{x_pt:.3f} {y_bot:.3f} {w_pt:.3f} {h_pt:.3f} re"
             paint = "B" if (has_fill and has_stroke) else ("f" if has_fill else "S")
-        op_line = f"q {op_cmd}{cs_name} CS 1 SCN {cs_name} cs 1 scn {lw:.3f} w {geom_op} {paint} Q"
+        dash = ""
+        if node.stroke_dasharray:
+            pattern = " ".join(f"{mm_to_pt(v):.4f}" for v in node.stroke_dasharray)
+            dash = f"[{pattern}] 0 d "
+        ink = node.stroke if has_stroke else node.fill
+        tint = ink.tint if ink and ink.space == "spot" else 1.0
+        op_line = (f"q {op_cmd}{cs_name} CS {tint:g} SCN {cs_name} cs {tint:g} scn "
+                   f"{lw:.3f} w {dash}{geom_op} {paint} Q")
         c._code.append(op_line)
         return
 
@@ -281,20 +300,41 @@ def _draw_node_pdf(
             return
         import math as _math
         stops = sorted(grad.stops, key=lambda s: s[0])
-        colors = [_to_rl_color(s[1], eff_op) for s in stops]
-        positions = [max(0.0, min(1.0, float(s[0]))) for s in stops]
+        if bw <= 0 or bh <= 0:
+            return
+        # ReportLab requires every stop in a shading to use one colour space.
+        if any(col.space in ("cmyk", "spot") for _, col in stops):
+            colors = [CMYKColor(*_color_to_cmyk_01(col)) for _, col in stops]
+        else:
+            colors = [_to_rl_color(col) for _, col in stops]
+        positions = [max(0.0, min(1.0, float(off))) for off, _ in stops]
         c.saveState()
         c.clipPath(clip_path, stroke=0, fill=0)
+        # Use normalized coordinates so non-square frames follow SVG objectBoundingBox.
+        c.translate(bx, by)
+        c.scale(bw, bh)
         if grad.kind == "radial":
-            rcx, rcy = bx + bw / 2.0, by + bh / 2.0
-            rad_pt = max(1.0, max(bw, bh) / 2.0)
-            c.radialGradient(rcx, rcy, rad_pt, colors, positions, extend=True)
+            coords = (0.5, 0.5, 0.0, 0.5, 0.5, 0.5)
         else:
             ang = _math.radians(grad.angle_deg - 90.0)
-            dx = _math.cos(ang) * bw / 2.0
-            dy = -_math.sin(ang) * bh / 2.0
-            mcx, mcy = bx + bw / 2.0, by + bh / 2.0
-            c.linearGradient(mcx - dx, mcy - dy, mcx + dx, mcy + dy, colors, positions, extend=True)
+            dx, dy = _math.cos(ang) / 2, -_math.sin(ang) / 2
+            coords = (0.5 - dx, 0.5 - dy, 0.5 + dx, 0.5 + dy)
+        alphas = [col.alpha for _, col in stops]
+        if len(set(alphas)) > 1 and alpha_shadings is not None:
+            from reportlab.pdfbase.pdfdoc import PDFAxialShading, PDFRadialShading
+            from reportlab.pdfgen.canvas import _buildColorFunction, _gradientExtendStr
+            shading = PDFRadialShading if grad.kind == "radial" else PDFAxialShading
+            mask = shading(*coords, ColorSpace="DeviceGray", Extend=_gradientExtendStr(True),
+                           Function=_buildColorFunction([(a,) for a in alphas], positions))
+            alpha_shadings.append(c._addShading(mask))
+            c.setFillAlpha(eff_op)
+            c._code.append(f"/GSLAlpha{len(alpha_shadings)} gs")
+        else:
+            c.setFillAlpha(eff_op * alphas[0])
+        if grad.kind == "radial":
+            c.radialGradient(0.5, 0.5, 0.5, colors, positions, extend=True)
+        else:
+            c.linearGradient(*coords, colors, positions, extend=True)
         c.restoreState()
 
     has_grad = node.fill_gradient is not None and bool(node.fill_gradient.stops)
@@ -534,6 +574,7 @@ def _draw_node_pdf(
         for ch in node.children:
             _draw_node_pdf(
                 c, ch, base_dir, x_pt, y_top_pt, eff_op, font_policy,
+                plates=plates, alpha_shadings=alpha_shadings,
                 plate_ink=plate_ink, plate_overprint=plate_overprint,
                 spot_registry=spot_registry, spot_ops=spot_ops,
                 blend_registry=blend_registry,
@@ -588,6 +629,39 @@ def _attach_pdfx4_output_intent(writer: PdfWriter, icc_path: Optional[Path] = No
     xmp_stream[NameObject("/Type")] = NameObject("/Metadata")
     xmp_stream[NameObject("/Subtype")] = NameObject("/XML")
     writer._root_object[NameObject("/Metadata")] = writer._add_object(xmp_stream)
+
+
+def _attach_gradient_masks(writer: PdfWriter, page, names: List[str]) -> None:
+    """Use the matching grey shading as a vector luminosity mask in unit coordinates."""
+    if not names:
+        return
+    resources = page["/Resources"]
+    if "/ExtGState" not in resources:
+        resources[NameObject("/ExtGState")] = DictionaryObject()
+    for index, name in enumerate(names, 1):
+        form = DecodedStreamObject()
+        form.set_data(b"/Alpha sh")
+        form.update({
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Form"),
+            NameObject("/BBox"): ArrayObject([NumberObject(i) for i in (0, 0, 1, 1)]),
+            NameObject("/Group"): DictionaryObject({
+                NameObject("/S"): NameObject("/Transparency"),
+                NameObject("/CS"): NameObject("/DeviceGray"),
+                NameObject("/I"): BooleanObject(True),
+            }),
+            NameObject("/Resources"): DictionaryObject({
+                NameObject("/Shading"): DictionaryObject({
+                    NameObject("/Alpha"): resources["/Shading"].raw_get("/" + name)
+                })
+            }),
+        })
+        resources["/ExtGState"][NameObject(f"/GSLAlpha{index}")] = DictionaryObject({
+            NameObject("/SMask"): DictionaryObject({
+                NameObject("/S"): NameObject("/Luminosity"),
+                NameObject("/G"): writer._add_object(form),
+            })
+        })
 
 
 def _attach_spot_separations(
@@ -698,7 +772,7 @@ def export_pdf(
         c.setAuthor("GSL Compiler v0.5")
 
         page_box_specs = []
-        page_spot_data: List[Tuple[Dict[str, Tuple[float, float, float, float]], List[str]]] = []
+        page_spot_data = []
 
         for page in gir.pages:
             bleed = page.bleed_mm if include_bleed else 0.0
@@ -721,6 +795,7 @@ def export_pdf(
             spot_registry: Dict[str, Tuple[float, float, float, float]] = {}
             spot_ops: List[str] = []
             blend_registry: set = set()
+            alpha_shadings: List[str] = []
 
             for layer in page.layers:
                 if not layer.visible:
@@ -736,6 +811,7 @@ def export_pdf(
                 for node in layer.nodes:
                     _draw_node_pdf(
                         c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
+                        plates=gir.plates, alpha_shadings=alpha_shadings,
                         plate_ink=p_ink, plate_overprint=p_op,
                         spot_registry=spot_registry, spot_ops=spot_ops,
                         blend_registry=blend_registry,
@@ -752,7 +828,7 @@ def export_pdf(
                     (bleed_x, bleed_y, bleed_x + bleed_w, bleed_y + bleed_h),
                 )
             )
-            page_spot_data.append((spot_registry, spot_ops, blend_registry))
+            page_spot_data.append((spot_registry, spot_ops, blend_registry, alpha_shadings))
             c.showPage()
 
         c.save()
@@ -760,11 +836,12 @@ def export_pdf(
         # Stamp TrimBox, BleedBox, PDF/X-4 OutputIntent, /Separation spot plates, and /BM blend modes via pypdf
         reader = PdfReader(str(tmp_out))
         writer = PdfWriter()
-        for p, (trim_rect, bleed_rect), (s_reg, s_ops, b_reg) in zip(reader.pages, page_box_specs, page_spot_data):
+        for p, (trim_rect, bleed_rect), (s_reg, s_ops, b_reg, alpha_shadings) in zip(reader.pages, page_box_specs, page_spot_data):
             p[NameObject("/TrimBox")] = ArrayObject([FloatObject(v) for v in trim_rect])
             p[NameObject("/BleedBox")] = ArrayObject([FloatObject(v) for v in bleed_rect])
             added_page = writer.add_page(p)
             _attach_spot_separations(writer, added_page, s_reg, s_ops, blend_registry=b_reg)
+            _attach_gradient_masks(writer, added_page, alpha_shadings)
 
         _attach_pdfx4_output_intent(writer, icc_path=icc_path)
 

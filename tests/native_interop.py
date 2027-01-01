@@ -87,3 +87,53 @@ class NativeInterop(unittest.TestCase):
             render_raster(doc, b, ppi=72)
             with Image.open(a) as first, Image.open(b) as second:
                 self.assertEqual(first.tobytes(), second.tobytes())
+
+    def test_print_examples(self):
+        for example in ("brand_poster_v06/poster.gsl", "packaging_label/label.gsl"):
+            with self.subTest(example=example), tempfile.TemporaryDirectory() as folder:
+                source = ROOT / "examples" / example
+                doc = GIRDocument.from_json(native("gir", source))
+                reference = GSLProject.open(source).gir
+                self.assertEqual(doc.plates, reference.plates)
+                a, b = Path(folder) / "ref.png", Path(folder) / "native.png"
+                render_raster(reference, a, ppi=72)
+                render_raster(doc, b, ppi=72)
+                with Image.open(a) as first, Image.open(b) as second:
+                    self.assertEqual(first.size, second.size)
+                    self.assertTrue(first.tobytes() == second.tobytes())
+                page = PdfReader(export_pdf(doc, Path(folder) / "out.pdf")).pages[0]
+                resources = page["/Resources"]
+                if example.startswith("brand"):
+                    state = resources["/ExtGState"]["/GSLAlpha1"]
+                    self.assertEqual(state["/SMask"]["/S"], "/Luminosity")
+                else:
+                    space = resources["/ColorSpace"]["/CS_Spot_DieCut"]
+                    self.assertEqual(space[0], "/Separation")
+                    stream = page.get_contents().get_data()
+                    self.assertIn(b"/GS_OP gs", stream)
+                    plate = stream.split(b"/CS_Spot_DieCut CS")[-1]
+                    self.assertIn(b"] 0 d", plate)
+                    self.assertIn(b" c", plate)
+
+    def test_nested_colour_functions_and_alpha(self):
+        from gsl.exporters.svg_exporter import export_svg_string
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "art.gsl"
+            source.write_text("""@version 0.7; document demo { size: 30mm 30mm;
+                page front { layer art { rect box { size: 20mm 20mm;
+                fill: linear-gradient(90deg, cmyk(0%,50%,0%,0%), rgba(255,0,0,0.5), #fff);
+                shadow: 1mm 2mm 4mm rgba(13,40,255,0.25);
+                } } } }""")
+            doc = GSLProject.open(source).gir
+            gir = source.with_suffix(".gir")
+            gir.write_text(doc.to_json())
+            compiled = GIRDocument.from_json(native("gir", source))
+            for svg in (native("svg", source), native("svg", gir), export_svg_string(compiled)):
+                root = ET.fromstring(svg)
+                stops = root.findall(".//{*}stop")
+                self.assertEqual(len(stops), 3)
+                self.assertEqual(float(stops[1].get("stop-opacity")), 0.5)
+                self.assertNotIn("rgba", stops[1].get("stop-color"))
+                shadow = root.find(".//{*}feDropShadow")
+                self.assertEqual(float(shadow.get("flood-opacity")), 0.25)
+                self.assertNotIn("rgba", shadow.get("flood-color"))

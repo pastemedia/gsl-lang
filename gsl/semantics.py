@@ -525,6 +525,10 @@ class SemanticCompiler:
                 stop_args = list(fv.args)
                 if g_kind == "linear" and stop_args and isinstance(stop_args[0], NumberValue):
                     angle = float(stop_args[0].value)
+                    if stop_args[0].unit == "rad":
+                        angle = math.degrees(angle)
+                    elif stop_args[0].unit not in ("deg", None):
+                        self._error("GSL-TYPE-013", "Expected gradient angle in deg or rad", fv.span)
                     stop_args = stop_args[1:]
                 cols = [self.eval_color(a, ast_node.name) for a in stop_args]
                 if len(cols) >= 2:

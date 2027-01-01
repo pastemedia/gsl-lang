@@ -168,7 +168,7 @@ impl Definitions {
             self.value(key, &empty, &mut vec![])?;
         }
         self.substitute(&mut doc.props, &empty)?;
-        for output in &mut doc.outputs {
+        for output in doc.outputs.iter_mut().chain(&mut doc.plates) {
             self.substitute(&mut output.props, &empty)?;
         }
         let mut budget = 50_000;

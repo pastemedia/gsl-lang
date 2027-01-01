@@ -119,7 +119,15 @@ def run_preflight(
                     warnings.append(Diagnostic("GSL-PRE-022", "warning", msg, node.source_span, node.id))
 
         # 3. Colour checks: TAC ink limit & RGB in press job
-        for prop_name, col in (("fill", node.fill), ("stroke", node.stroke)):
+        paints = [("stroke", node.stroke)]
+        if node.fill_gradient and node.fill_gradient.stops:
+            paints.extend((f"gradient stop {i}", col)
+                          for i, (_, col) in enumerate(node.fill_gradient.stops, 1))
+        else:
+            paints.append(("fill", node.fill))
+        if node.shadow:
+            paints.append(("shadow", node.shadow.color))
+        for prop_name, col in paints:
             if col is None or col.is_none:
                 continue
             checks += 1

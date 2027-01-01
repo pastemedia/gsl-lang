@@ -26,6 +26,11 @@ def _embed_image_data_uri(base_dir: str, rel_src: str) -> str:
     return f"data:{mime};base64,{b64}"
 
 
+def _opaque_rgb(col):
+    # Stops and filters carry their own alpha in a separate attribute.
+    return "#{:02x}{:02x}{:02x}".format(*col.to_rgb_tuple())
+
+
 def _collect_defs(node: GIRNode, defs: List[str]) -> None:
     if node.fill_gradient is not None and node.fill_gradient.stops:
         gid = f"grad_{escape(node.id)}"
@@ -33,7 +38,7 @@ def _collect_defs(node: GIRNode, defs: List[str]) -> None:
         if g.kind == "radial":
             defs.append(f'    <radialGradient id="{gid}" cx="50%" cy="50%" r="50%">')
             for off, col in g.stops:
-                defs.append(f'      <stop offset="{off * 100:.1f}%" stop-color="{col.to_svg_color()}" stop-opacity="{col.alpha:.3f}" />')
+                defs.append(f'      <stop offset="{off * 100:.1f}%" stop-color="{_opaque_rgb(col)}" stop-opacity="{col.alpha:.3f}" />')
             defs.append("    </radialGradient>")
         else:
             rad = math.radians(g.angle_deg - 90.0)
@@ -43,13 +48,13 @@ def _collect_defs(node: GIRNode, defs: List[str]) -> None:
             y2 = 50.0 + math.sin(rad) * 50.0
             defs.append(f'    <linearGradient id="{gid}" x1="{x1:.1f}%" y1="{y1:.1f}%" x2="{x2:.1f}%" y2="{y2:.1f}%">')
             for off, col in g.stops:
-                defs.append(f'      <stop offset="{off * 100:.1f}%" stop-color="{col.to_svg_color()}" stop-opacity="{col.alpha:.3f}" />')
+                defs.append(f'      <stop offset="{off * 100:.1f}%" stop-color="{_opaque_rgb(col)}" stop-opacity="{col.alpha:.3f}" />')
             defs.append("    </linearGradient>")
 
     if node.shadow is not None:
         fid = f"shd_{escape(node.id)}"
         sh = node.shadow
-        sc = sh.color.to_svg_color() if sh.color else "#000000"
+        sc = _opaque_rgb(sh.color) if sh.color else "#000000"
         sa = sh.color.alpha if sh.color else 0.35
         std_dev = sh.blur_mm / 2.0
         defs.append(

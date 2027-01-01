@@ -64,6 +64,7 @@ pub struct DocumentAst {
     pub props: Vec<Prop>,
     pub pages: Vec<PageAst>,
     pub outputs: Vec<NodeAst>,
+    pub plates: Vec<NodeAst>,
 }
 
 pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
@@ -354,6 +355,11 @@ fn validate_ids(doc: &DocumentAst) -> Result<(), String> {
                 if node.kind != "use" {
                     register(seen, &node.id)?;
                 }
+                if let Some(plate) = node.props.iter().find(|p| p.key == "plate") {
+                    if !doc.plates.iter().any(|p| p.id == plate.value) {
+                        return Err(format!("Unknown plate '{}'", plate.value));
+                    }
+                }
                 stack.extend(&node.children);
             }
         }
@@ -389,9 +395,18 @@ pub fn length_mm(raw: &str) -> Result<f64, String> {
 pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
     let tokens = tokenize(src)?;
     let mut version = None;
+    let mut plates = Vec::new();
     let mut defs = lowering::Definitions::default();
     let mut p = Parser { tokens, pos: 0 };
     while p.peek().kind != TokenKind::Eof {
+        if p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@plate" {
+            let plate = p.parse_node()?;
+            if plate.id.is_empty() || plates.iter().any(|other: &NodeAst| other.id == plate.id) {
+                return Err(format!("Missing or duplicate plate name '{}'", plate.id));
+            }
+            plates.push(plate);
+            continue;
+        }
         if p.peek().kind == TokenKind::AtIdent && matches!(p.peek().lexeme.as_str(), "@component" | "@tokens" | "@palette") {
             defs.parse(&mut p)?;
             continue;
@@ -441,7 +456,7 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
             p.expect(TokenKind::RBrace)?;
             let mut doc = DocumentAst {
                 gsl_version: version.unwrap_or_else(|| "0.2".into()),
-                id, props, pages, outputs,
+                id, props, pages, outputs, plates,
             };
             defs.apply(&mut doc)?;
             validate_ids(&doc)?;
