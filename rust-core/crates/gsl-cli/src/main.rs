@@ -2,13 +2,27 @@ use std::env;
 use std::fs;
 use std::process;
 
+fn print_usage() {
+    println!(
+        "gsl-cli (Rust native core v0.5.0)\n\
+         Usage:\n\
+           gsl-cli lex <file.gsl>              Tokenize GSL source\n\
+           gsl-cli gir <file.gsl>              Compile GSL source to unified GIR v0.2 JSON\n\
+           gsl-cli geom <w_mm> <h_mm> <ppi>    Compute exact pixel dimensions\n\
+           gsl-cli --help                      Show this help message"
+    );
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("gsl-cli (Rust native core v0.3.0)\nUsage: gsl-cli lex <file.gsl> | geom <w_mm> <h_mm> <ppi>");
+        print_usage();
         process::exit(2);
     }
     match args[1].as_str() {
+        "--help" | "-h" | "help" => {
+            print_usage();
+        }
         "lex" if args.len() >= 3 => {
             let src = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
                 eprintln!("I/O error: {}", e);
@@ -18,6 +32,19 @@ fn main() {
                 Ok(toks) => println!("Tokenized {} tokens cleanly.", toks.len()),
                 Err(e) => {
                     eprintln!("Lex error: {}", e);
+                    process::exit(2);
+                }
+            }
+        }
+        "gir" if args.len() >= 3 => {
+            let src = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
+                eprintln!("I/O error: {}", e);
+                process::exit(3);
+            });
+            match gsl_gir::compile_to_gir_json(&src) {
+                Ok(json) => println!("{}", json),
+                Err(e) => {
+                    eprintln!("Compile error: {}", e);
                     process::exit(2);
                 }
             }
@@ -35,8 +62,8 @@ fn main() {
                 gsl_units::Length::from_mm(h).to_pixels(ppi)
             );
         }
-        _ => {
-            eprintln!("Unknown subcommand.");
+        other => {
+            eprintln!("Unknown subcommand '{}'. Run 'gsl-cli --help' for usage.", other);
             process::exit(4);
         }
     }

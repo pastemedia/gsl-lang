@@ -286,6 +286,11 @@ def _draw_node_pdf(
                 ExitCode.RESOURCE_ERROR,
             )
         rl_font = _ensure_font(node.resolved_font_path)
+        if font_policy == "embed-required" and rl_font == "Helvetica":
+            raise GSLError(
+                [Diagnostic("GSL-PDF-001", "error", f"Could not embed TrueType font for '{node.font_family}' under font-policy: embed-required", node.source_span, node.id)],
+                ExitCode.RESOURCE_ERROR,
+            )
         c.setFont(rl_font, node.font_size_pt)
         line_step = node.font_size_pt * node.line_height
         cur_y = y_top_pt - node.font_size_pt * 0.85

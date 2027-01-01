@@ -344,11 +344,19 @@ mod tests {
 
     #[test]
     fn parse_basic_doc_and_page() {
-        let src = r#"@doc poster { @page p1 { size: 210mm 297mm; @layer bg { rect card { at: 0mm 0mm; size: 90mm 55mm; } } } }"#;
+        let src = r#"document poster { page p1 { size: 210mm 297mm; layer bg { rect card { at: 0mm 0mm; size: 90mm 55mm; } } } }"#;
         let doc = parse_document(src).expect("should parse");
         assert_eq!(doc.id, "poster");
         assert_eq!(doc.pages.len(), 1);
         assert_eq!(doc.pages[0].layers.len(), 1);
+        assert_eq!(doc.pages[0].layers[0].nodes[0].id, "card");
+    }
+
+    #[test]
+    fn parse_legacy_at_doc_alias() {
+        let src = r#"@doc poster { @page p1 { @layer bg { rect card { at: 0mm 0mm; size: 90mm 55mm; } } } }"#;
+        let doc = parse_document(src).expect("should parse legacy alias");
+        assert_eq!(doc.id, "poster");
         assert_eq!(doc.pages[0].layers[0].nodes[0].id, "card");
     }
 }

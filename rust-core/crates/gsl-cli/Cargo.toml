@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 gsl-units = { path = "../gsl-units" }
 gsl-syntax = { path = "../gsl-syntax" }
+gsl-gir = { path = "../gsl-gir" }

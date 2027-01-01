@@ -57,11 +57,45 @@ fn page_to_json(p: &PageAst) -> String {
     )
 }
 
+fn parse_mm_pair(doc: &DocumentAst, key: &str, default_val: (f64, f64)) -> (f64, f64) {
+    if let Some(prop) = doc.props.iter().find(|p| p.key == key) {
+        let nums: Vec<f64> = prop
+            .value
+            .split_whitespace()
+            .filter_map(|tok| {
+                let s = tok.trim_end_matches("mm");
+                s.parse::<f64>().ok()
+            })
+            .collect();
+        if nums.len() >= 2 {
+            return (nums[0], nums[1]);
+        }
+    }
+    default_val
+}
+
+fn parse_scalar_prop(doc: &DocumentAst, key: &str, suffix: &str, default_val: f64) -> f64 {
+    doc.props
+        .iter()
+        .find(|p| p.key == key)
+        .and_then(|p| p.value.trim().trim_end_matches(suffix).parse::<f64>().ok())
+        .unwrap_or(default_val)
+}
+
 pub fn document_to_gir_json(doc: &DocumentAst) -> String {
     let pages: Vec<String> = doc.pages.iter().map(page_to_json).collect();
+    let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
+    let bleed_mm = parse_scalar_prop(doc, "bleed", "mm", 0.0);
+    let safe_inset_mm = parse_scalar_prop(doc, "safe-inset", "mm", 0.0);
+    let preview_ppi = parse_scalar_prop(doc, "preview-ppi", "ppi", 144.0);
     format!(
-        "{{\"gir_version\":\"0.5\",\"id\":\"{}\",\"pages\":[{}]}}",
+        "{{\"gir_version\":\"0.2\",\"gsl_version\":\"0.5.0\",\"source_hash\":\"\",\"base_dir\":\".\",\"palettes\":{{}},\"plates\":{{}},\"document\":{{\"id\":\"{}\",\"size_mm\":[{},{}],\"bleed_mm\":{},\"safe_inset_mm\":{},\"preview_ppi\":{},\"working_profile\":null,\"pages\":[{}],\"outputs\":{{}}}}}}",
         escape_json(&doc.id),
+        w_mm,
+        h_mm,
+        bleed_mm,
+        safe_inset_mm,
+        preview_ppi,
         pages.join(",")
     )
 }
@@ -76,17 +110,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compiles_poster_to_gir_json() {
-        let src = r#"@doc poster { @page p1 { @layer bg { rect r1 { at: 0mm 0mm; size: 210mm 297mm; } } } }"#;
+    fn compiles_canonical_poster_to_unified_gir_v02() {
+        let src = r#"document poster { size: 210mm 297mm; bleed: 3mm; safe-inset: 5mm; page p1 { layer bg { rect r1 { at: 0mm 0mm; size: 210mm 297mm; } } } }"#;
         let json = compile_to_gir_json(src).expect("should compile");
-        assert!(json.contains("\"gir_version\":\"0.5\""));
+        assert!(json.contains("\"gir_version\":\"0.2\""));
+        assert!(json.contains("\"gsl_version\":\"0.5.0\""));
+        assert!(json.contains("\"document\":{"));
         assert!(json.contains("\"id\":\"poster\""));
+        assert!(json.contains("\"size_mm\":[210,297]"));
+        assert!(json.contains("\"bleed_mm\":3"));
+        assert!(json.contains("\"safe_inset_mm\":5"));
         assert!(json.contains("\"id\":\"r1\""));
     }
 
     #[test]
-    fn compiles_canonical_syntax_and_escapes_control_chars() {
-        let src = "document card { page front { layer art { rect r1 { label: \"a\x07b\x08c\"; } } } }";
+    fn compiles_legacy_at_syntax_and_escapes_control_chars() {
+        let src = "@doc card { @page front { @layer art { rect r1 { label: \"a\x07b\x08c\"; } } } }";
         let json = compile_to_gir_json(src).expect("should compile");
         assert!(json.contains("\"id\":\"card\""));
         assert!(json.contains("\\u0007"));
