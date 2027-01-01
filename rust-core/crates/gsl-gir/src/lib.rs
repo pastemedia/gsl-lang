@@ -173,6 +173,23 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
             }
         }
     }
+    if let Some(rot_raw) = prop_val(n, "rotate") {
+        let rt = rot_raw.trim();
+        let deg_opt = if let Some(v) = rt.strip_suffix("rad") {
+            v.trim().parse::<f64>().ok().map(|r| r.to_degrees())
+        } else {
+            rt.trim_end_matches("deg").trim().parse::<f64>().ok()
+        };
+        if let Some(deg) = deg_opt {
+            if deg.abs() > 1e-4 {
+                let (cx, cy) = match n.kind.as_str() {
+                    "circle" | "path" | "line" | "group" => (x, y),
+                    _ => (x + w / 2.0, y + h / 2.0),
+                };
+                extra.push_str(&format!(" transform=\"rotate({:.3} {} {})\"", deg, cx, cy));
+            }
+        }
+    }
     let id = xml_escape(&n.id);
     match n.kind.as_str() {
         "rect" => {
@@ -289,11 +306,12 @@ mod tests {
 
     #[test]
     fn renders_native_rust_svg() {
-        let src = r#"document card { size: 90mm 55mm; page front { layer bg { rect r1 { at: 0mm 0mm; size: 90mm 55mm; fill: #0f172a; } text t1 { at: 6mm 10mm; content: "HELLO RUST"; font-size: 14pt; fill: white; } } } }"#;
+        let src = r#"document card { size: 90mm 55mm; page front { layer bg { rect r1 { at: 0mm 0mm; size: 90mm 55mm; fill: #0f172a; rotate: -10deg; } text t1 { at: 6mm 10mm; content: "HELLO RUST"; font-size: 14pt; fill: white; } } } }"#;
         let svg = compile_to_svg(src).expect("should render svg");
         assert!(svg.contains("<svg "));
         assert!(svg.contains("width=\"90mm\" height=\"55mm\""));
         assert!(svg.contains("id=\"r1\""));
+        assert!(svg.contains("transform=\"rotate(-10.000 45 27.5)\""));
         assert!(svg.contains("HELLO RUST"));
     }
 }

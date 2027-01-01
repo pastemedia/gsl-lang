@@ -258,16 +258,68 @@ def _draw_node_pdf(
             c.ellipse(x_pt + dx_pt, y_top_pt - h_pt + dy_pt, x_pt + w_pt + dx_pt, y_top_pt + dy_pt, stroke=0, fill=1)
         c.restoreState()
 
+    def _paint_pdf_gradient(clip_path, bx: float, by: float, bw: float, bh: float) -> None:
+        grad = node.fill_gradient
+        if grad is None or not grad.stops:
+            return
+        import math as _math
+        stops = sorted(grad.stops, key=lambda s: s[0])
+        colors = [_to_rl_color(s[1], eff_op) for s in stops]
+        positions = [max(0.0, min(1.0, float(s[0]))) for s in stops]
+        c.saveState()
+        c.clipPath(clip_path, stroke=0, fill=0)
+        if grad.kind == "radial":
+            rcx, rcy = bx + bw / 2.0, by + bh / 2.0
+            rad_pt = max(1.0, max(bw, bh) / 2.0)
+            c.radialGradient(rcx, rcy, rad_pt, colors, positions, extend=True)
+        else:
+            ang = _math.radians(grad.angle_deg - 90.0)
+            dx = _math.cos(ang) * bw / 2.0
+            dy = -_math.sin(ang) * bh / 2.0
+            mcx, mcy = bx + bw / 2.0, by + bh / 2.0
+            c.linearGradient(mcx - dx, mcy - dy, mcx + dx, mcy + dy, colors, positions, extend=True)
+        c.restoreState()
+
+    has_grad = node.fill_gradient is not None and bool(node.fill_gradient.stops)
+
     if node.kind == "rect":
         y_bot = y_top_pt - h_pt
-        if node.radius_mm > 0:
+        if has_grad:
+            cp = c.beginPath()
+            if node.radius_mm > 0:
+                cp.roundRect(x_pt, y_bot, w_pt, h_pt, mm_to_pt(node.radius_mm))
+            else:
+                cp.rect(x_pt, y_bot, w_pt, h_pt)
+            _paint_pdf_gradient(cp, x_pt, y_bot, w_pt, h_pt)
+            if has_stroke:
+                if node.radius_mm > 0:
+                    c.roundRect(x_pt, y_bot, w_pt, h_pt, mm_to_pt(node.radius_mm), stroke=1, fill=0)
+                else:
+                    c.rect(x_pt, y_bot, w_pt, h_pt, stroke=1, fill=0)
+        elif node.radius_mm > 0:
             c.roundRect(x_pt, y_bot, w_pt, h_pt, mm_to_pt(node.radius_mm), stroke=int(has_stroke), fill=int(has_fill))
         else:
             c.rect(x_pt, y_bot, w_pt, h_pt, stroke=int(has_stroke), fill=int(has_fill))
     elif node.kind == "circle":
-        c.circle(x_pt, y_top_pt, mm_to_pt(node.radius_mm), stroke=int(has_stroke), fill=int(has_fill))
+        r_pt = mm_to_pt(node.radius_mm)
+        if has_grad:
+            cp = c.beginPath()
+            cp.circle(x_pt, y_top_pt, r_pt)
+            _paint_pdf_gradient(cp, x_pt - r_pt, y_top_pt - r_pt, 2 * r_pt, 2 * r_pt)
+            if has_stroke:
+                c.circle(x_pt, y_top_pt, r_pt, stroke=1, fill=0)
+        else:
+            c.circle(x_pt, y_top_pt, r_pt, stroke=int(has_stroke), fill=int(has_fill))
     elif node.kind == "ellipse":
-        c.ellipse(x_pt, y_top_pt - h_pt, x_pt + w_pt, y_top_pt, stroke=int(has_stroke), fill=int(has_fill))
+        y_bot = y_top_pt - h_pt
+        if has_grad:
+            cp = c.beginPath()
+            cp.ellipse(x_pt, y_bot, w_pt, h_pt)
+            _paint_pdf_gradient(cp, x_pt, y_bot, w_pt, h_pt)
+            if has_stroke:
+                c.ellipse(x_pt, y_bot, x_pt + w_pt, y_top_pt, stroke=1, fill=0)
+        else:
+            c.ellipse(x_pt, y_bot, x_pt + w_pt, y_top_pt, stroke=int(has_stroke), fill=int(has_fill))
     elif node.kind == "line":
         if has_stroke:
             x2 = trim_origin_x + mm_to_pt(node.to_x_mm)
