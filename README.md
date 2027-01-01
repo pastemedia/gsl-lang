@@ -2,19 +2,19 @@
 
 **Standalone-first, HTML-compatible, print-native, AI-friendly graphic composition and styling language.**
 
-## Full Feature Matrix (v0.1 – v0.4)
+## Full Feature Matrix (v0.1 – v0.5)
 
 - **Core Compiler & GIR**: Formal EBNF grammar (`grammar/gsl.ebnf`), property registry (`spec/property_registry.json`), exact rational units (`1in = 25.4mm = 72pt = 96px`), CMYK/Lab/Spot colour model, and typed GIR JSON output.
 - **Multi-Page, Templates & VDP**: `@master` pages with `{{page_number}}`, `@template`/`use` components, `@var` interpolation, `flow: vertical | horizontal | grid` layout, and `gsl batch` CSV/JSON Variable-Data Printing.
 - **Industrial Press Imposition (`gsl impose`)**: Step-and-Repeat N-Up (single-sided and `--duplex` front/back mirrored sheets with `--back-offset-x`/`--back-offset-y` shop alignment tolerances) and Saddle-Stitch spreads with creep compensation, crop marks, registration targets, and CMYK colour bar.
 - **Colour Proofing & Separations (`gsl proof`, `gsl separate`)**: Little CMS ICC transforms, coated/uncoated press stock soft-proofing with out-of-gamut overlay, per-plate `C`/`M`/`Y`/`K` + named `Spot`/`@plate` separations, and TAC heatmap.
-- **SDK, C ABI & Rust Core**: High-level Python SDK (`gsl.sdk.GSLProject`), C99 FFI header (`sdk/include/gsl.h`), and zero-dependency Rust Cargo workspace (`rust-core/`: `gsl-units`, `gsl-syntax`, `gsl-ffi`, `gsl-cli`).
+- **SDK, C ABI & Rust Core**: High-level Python SDK (`gsl.sdk.GSLProject`), C99 FFI header (`sdk/include/gsl.h`), and zero-dependency Rust Cargo workspace (`rust-core/`: `gsl-units`, `gsl-syntax`, `gsl-gir`, `gsl-ffi`, `gsl-cli`).
 - **AI-First Tooling & Benchmarks**: Deterministic AST patch engine (`gsl patch`), empirical AI token & edit-cost benchmark (`benchmarks/bench_gsl_vs_html.py`), VS Code extension (`editors/vscode-gsl/`), and offline **GSL Studio** IDE (`studio/index.html`).
 
 ## Quick Start
 
 ```bash
-# Run all 25 conformance tests (v0.1 – v0.4)
+# Run all 31 conformance tests (v0.1 – v0.5)
 python3 -m unittest discover -s tests -v
 
 # Impose double-sided (front + back) 90x55mm business cards onto SRA3 press sheets

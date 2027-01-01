@@ -61,6 +61,11 @@ def pack_gpack(entry_gsl_path: str | Path, gir: GIRDocument, out_gpack_path: str
 
     for rel in sorted(_collect_assets(gir)):
         p = (base_dir / rel).resolve()
+        if not p.is_relative_to(base_dir):
+            raise GSLError(
+                [Diagnostic("GSL-GPACK-003", "error", f"Asset path escapes project directory: '{rel}'")],
+                ExitCode.IO_OR_SECURITY_ERROR,
+            )
         if p.exists() and p.is_file():
             files_to_pack.append((p, rel))
             mime, _ = mimetypes.guess_type(str(p))
@@ -133,7 +138,7 @@ def unpack_gpack(
                 )
 
             target = (dest / p).resolve()
-            if not str(target).startswith(str(dest)):
+            if not target.is_relative_to(dest):
                 raise GSLError(
                     [Diagnostic("GSL-GPACK-003", "error", f"Resolved path escapes target directory: '{name}'")],
                     ExitCode.IO_OR_SECURITY_ERROR,
@@ -159,6 +164,11 @@ def unpack_gpack(
             if info.is_dir():
                 continue
             target = (dest / info.filename).resolve()
+            if not target.is_relative_to(dest):
+                raise GSLError(
+                    [Diagnostic("GSL-GPACK-003", "error", f"Resolved path escapes target directory: '{info.filename}'")],
+                    ExitCode.IO_OR_SECURITY_ERROR,
+                )
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info, "r") as src, target.open("wb") as dst:
                 while True:

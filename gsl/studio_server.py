@@ -84,7 +84,18 @@ def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path 
             self.send_error(404, "Not Found")
 
         def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
+            max_body_bytes = 5 * 1024 * 1024  # 5 MB safety limit
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "Invalid Content-Length header"})
+                return
+            if length < 0:
+                self._send_json(400, {"ok": False, "error": "Negative Content-Length header"})
+                return
+            if length > max_body_bytes:
+                self._send_json(413, {"ok": False, "error": f"Request body exceeds {max_body_bytes} bytes limit"})
+                return
             body = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 payload = json.loads(body.decode("utf-8"))

@@ -8,9 +8,14 @@ fn escape_json(s: &str) -> String {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
             c => out.push(c),
         }
     }
@@ -77,5 +82,14 @@ mod tests {
         assert!(json.contains("\"gir_version\":\"0.5\""));
         assert!(json.contains("\"id\":\"poster\""));
         assert!(json.contains("\"id\":\"r1\""));
+    }
+
+    #[test]
+    fn compiles_canonical_syntax_and_escapes_control_chars() {
+        let src = "document card { page front { layer art { rect r1 { label: \"a\x07b\x08c\"; } } } }";
+        let json = compile_to_gir_json(src).expect("should compile");
+        assert!(json.contains("\"id\":\"card\""));
+        assert!(json.contains("\\u0007"));
+        assert!(json.contains("\\b"));
     }
 }

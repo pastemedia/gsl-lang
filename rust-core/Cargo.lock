@@ -24,7 +24,6 @@ name = "gsl-gir"
 version = "0.5.0"
 dependencies = [
  "gsl-syntax",
- "gsl-units",
 ]
 
 [[package]]

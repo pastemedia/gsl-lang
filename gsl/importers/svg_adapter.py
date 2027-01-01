@@ -74,12 +74,16 @@ def import_svg_to_gir(
                 continue
 
             # Sanitize remote hrefs
+            has_remote_href = False
             for attr_k, attr_v in child.attrib.items():
                 if attr_k.lower().endswith("href") and attr_v.strip().startswith(("http://", "https://")):
                     diagnostics.append(
                         Diagnostic("GSL-SVG-002", "warning", f"Blocked remote SVG reference '{attr_v}'", span=span)
                     )
-                    return
+                    has_remote_href = True
+                    break
+            if has_remote_href:
+                continue
 
             idx += 1
             nid = child.attrib.get("id") or f"svg_{tag}_{idx}"

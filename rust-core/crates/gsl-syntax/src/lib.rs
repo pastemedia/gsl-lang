@@ -319,11 +319,7 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
             while !matches!(p.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
                 if (p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@page") || (p.peek().kind == TokenKind::Ident && p.peek().lexeme == "page") {
                     let _ = p.advance();
-                    if true {
-                        pages.push(p.parse_page()?);
-                    } else {
-                        p.skip_block();
-                    }
+                    pages.push(p.parse_page()?);
                 } else if p.pos + 1 < p.tokens.len() && p.tokens[p.pos + 1].kind == TokenKind::Colon {
                     let key = p.advance().lexeme;
                     p.expect(TokenKind::Colon)?;

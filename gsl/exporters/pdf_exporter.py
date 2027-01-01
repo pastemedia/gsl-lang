@@ -11,9 +11,11 @@ Preserves:
 
 from __future__ import annotations
 
+import hashlib
 from io import BytesIO
 from pathlib import Path
 import re
+import tempfile
 from typing import Dict, List, Optional, Tuple
 
 from PIL import Image
@@ -47,10 +49,12 @@ DEFAULT_CMYK_ICC = Path(__file__).resolve().parent.parent / "profiles" / "defaul
 def _ensure_font(font_path: Optional[str], fallback_name: str = "Helvetica") -> str:
     if not font_path or not Path(font_path).exists():
         return fallback_name
-    key = f"GSL_{Path(font_path).stem}"
+    resolved = str(Path(font_path).resolve())
+    path_hash = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+    key = f"GSL_{Path(font_path).stem}_{path_hash}"
     if key not in _REGISTERED_FONTS:
         try:
-            pdfmetrics.registerFont(TTFont(key, font_path))
+            pdfmetrics.registerFont(TTFont(key, resolved))
             _REGISTERED_FONTS[key] = key
         except Exception:
             return fallback_name
@@ -162,25 +166,50 @@ def _draw_node_pdf(
             eff_spot_ink = node.fill.ink_name
     eff_overprint = plate_overprint or (eff_spot_ink is not None)
 
-    # Emit true PDF /Separation + Overprint vector operators for @plate / spot() rect nodes
-    if eff_spot_ink and spot_ops is not None and node.kind == "rect":
+    # Emit true PDF /Separation + Overprint vector operators inline to preserve layer z-order
+    if eff_spot_ink and spot_ops is not None and node.kind in ("rect", "line", "circle", "ellipse"):
         plate_ink = eff_spot_ink
         plate_overprint = eff_overprint
         cs_name = f"/CS_Spot_{_sanitize_pdf_name(plate_ink)}"
-        y_bot = y_top_pt - h_pt
         lw = mm_to_pt(node.stroke_width_mm or 0.25)
         op_cmd = "/GS_OP gs " if plate_overprint else ""
         has_fill = node.fill is not None and not node.fill.is_none
         has_stroke = node.stroke is not None and not node.stroke.is_none
-        if has_fill and has_stroke:
-            paint = "B"
-        elif has_fill:
-            paint = "f"
-        else:
+        if node.kind == "line":
+            x2 = trim_origin_x + mm_to_pt(node.to_x_mm)
+            y2 = trim_top_y - mm_to_pt(node.to_y_mm)
+            geom_op = f"{x_pt:.3f} {y_top_pt:.3f} m {x2:.3f} {y2:.3f} l"
             paint = "S"
-        spot_ops.append(
-            f"q {op_cmd}{cs_name} CS 1 SCN {cs_name} cs 1 scn {lw:.3f} w {x_pt:.3f} {y_bot:.3f} {w_pt:.3f} {h_pt:.3f} re {paint} Q"
-        )
+        elif node.kind == "circle":
+            r = mm_to_pt(node.radius_mm)
+            k = 0.5522847498 * r
+            cx, cy = x_pt, y_top_pt
+            geom_op = (
+                f"{cx + r:.3f} {cy:.3f} m "
+                f"{cx + r:.3f} {cy + k:.3f} {cx + k:.3f} {cy + r:.3f} {cx:.3f} {cy + r:.3f} c "
+                f"{cx - k:.3f} {cy + r:.3f} {cx - r:.3f} {cy + k:.3f} {cx - r:.3f} {cy:.3f} c "
+                f"{cx - r:.3f} {cy - k:.3f} {cx - k:.3f} {cy - r:.3f} {cx:.3f} {cy - r:.3f} c "
+                f"{cx + k:.3f} {cy - r:.3f} {cx + r:.3f} {cy - k:.3f} {cx + r:.3f} {cy:.3f} c h"
+            )
+            paint = "B" if (has_fill and has_stroke) else ("f" if has_fill else "S")
+        elif node.kind == "ellipse":
+            rx, ry = w_pt / 2.0, h_pt / 2.0
+            kx, ky = 0.5522847498 * rx, 0.5522847498 * ry
+            cx, cy = x_pt + rx, y_top_pt - ry
+            geom_op = (
+                f"{cx + rx:.3f} {cy:.3f} m "
+                f"{cx + rx:.3f} {cy + ky:.3f} {cx + kx:.3f} {cy + ry:.3f} {cx:.3f} {cy + ry:.3f} c "
+                f"{cx - kx:.3f} {cy + ry:.3f} {cx - rx:.3f} {cy + ky:.3f} {cx - rx:.3f} {cy:.3f} c "
+                f"{cx - rx:.3f} {cy - ky:.3f} {cx - kx:.3f} {cy - ry:.3f} {cx:.3f} {cy - ry:.3f} c "
+                f"{cx + kx:.3f} {cy - ry:.3f} {cx + rx:.3f} {cy - ky:.3f} {cx + rx:.3f} {cy:.3f} c h"
+            )
+            paint = "B" if (has_fill and has_stroke) else ("f" if has_fill else "S")
+        else:
+            y_bot = y_top_pt - h_pt
+            geom_op = f"{x_pt:.3f} {y_bot:.3f} {w_pt:.3f} {h_pt:.3f} re"
+            paint = "B" if (has_fill and has_stroke) else ("f" if has_fill else "S")
+        op_line = f"q {op_cmd}{cs_name} CS 1 SCN {cs_name} cs 1 scn {lw:.3f} w {geom_op} {paint} Q"
+        c._code.append(op_line)
         return
 
     c.saveState()
@@ -212,7 +241,13 @@ def _draw_node_pdf(
             y2 = trim_top_y - mm_to_pt(node.to_y_mm)
             c.line(x_pt, y_top_pt, x2, y2)
     elif node.kind == "image" and node.src:
-        img_path = (Path(base_dir) / node.src).resolve()
+        base_resolved = Path(base_dir).resolve()
+        img_path = (base_resolved / node.src).resolve()
+        if not img_path.is_relative_to(base_resolved):
+            raise GSLError(
+                [Diagnostic("GSL-PDF-002", "error", f"Image path escapes project directory: '{node.src}'", node.source_span, node.id)],
+                ExitCode.IO_OR_SECURITY_ERROR,
+            )
         if img_path.exists():
             if _has_image_filters(node):
                 with Image.open(img_path) as im:
@@ -380,80 +415,90 @@ def export_pdf(
 ) -> Path:
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = out.with_suffix(".tmp.pdf")
+    tmp_fh = tempfile.NamedTemporaryFile(dir=out.parent, prefix=".gsl_", suffix=".tmp.pdf", delete=False)
+    tmp_out = Path(tmp_fh.name)
+    tmp_fh.close()
 
-    press_prof = gir.outputs.get("press") or (next(iter(gir.outputs.values())) if gir.outputs else None)
-    use_crop_marks = crop_marks if crop_marks is not None else (press_prof.crop_marks if press_prof else False)
-    font_policy = press_prof.font_policy if press_prof else "allow-fallback"
+    try:
+        press_prof = gir.outputs.get("press") or (next(iter(gir.outputs.values())) if gir.outputs else None)
+        use_crop_marks = crop_marks if crop_marks is not None else (press_prof.crop_marks if press_prof else False)
+        font_policy = press_prof.font_policy if press_prof else "allow-fallback"
 
-    margin_mm = 8.0 if use_crop_marks else 0.0
-    c = rl_canvas.Canvas(str(tmp_out))
-    c.setTitle(gir.id)
-    c.setAuthor("GSL Compiler v0.5")
+        margin_mm = 8.0 if use_crop_marks else 0.0
+        c = rl_canvas.Canvas(str(tmp_out))
+        c.setTitle(gir.id)
+        c.setAuthor("GSL Compiler v0.5")
 
-    page_box_specs = []
-    page_spot_data: List[Tuple[Dict[str, Tuple[float, float, float, float]], List[str]]] = []
+        page_box_specs = []
+        page_spot_data: List[Tuple[Dict[str, Tuple[float, float, float, float]], List[str]]] = []
 
-    for page in gir.pages:
-        bleed = page.bleed_mm if include_bleed else 0.0
-        pad_mm = bleed + margin_mm
-        media_w_pt = mm_to_pt(page.trim_box.w_mm + 2 * pad_mm)
-        media_h_pt = mm_to_pt(page.trim_box.h_mm + 2 * pad_mm)
-        c.setPageSize((media_w_pt, media_h_pt))
+        for page in gir.pages:
+            bleed = page.bleed_mm if include_bleed else 0.0
+            pad_mm = bleed + margin_mm
+            media_w_pt = mm_to_pt(page.trim_box.w_mm + 2 * pad_mm)
+            media_h_pt = mm_to_pt(page.trim_box.h_mm + 2 * pad_mm)
+            c.setPageSize((media_w_pt, media_h_pt))
 
-        trim_x = mm_to_pt(pad_mm)
-        trim_y = mm_to_pt(pad_mm)
-        trim_w = mm_to_pt(page.trim_box.w_mm)
-        trim_h = mm_to_pt(page.trim_box.h_mm)
-        trim_top_y = trim_y + trim_h
+            trim_x = mm_to_pt(pad_mm)
+            trim_y = mm_to_pt(pad_mm)
+            trim_w = mm_to_pt(page.trim_box.w_mm)
+            trim_h = mm_to_pt(page.trim_box.h_mm)
+            trim_top_y = trim_y + trim_h
 
-        bleed_x = mm_to_pt(margin_mm)
-        bleed_y = mm_to_pt(margin_mm)
-        bleed_w = mm_to_pt(page.trim_box.w_mm + 2 * bleed)
-        bleed_h = mm_to_pt(page.trim_box.h_mm + 2 * bleed)
+            bleed_x = mm_to_pt(margin_mm)
+            bleed_y = mm_to_pt(margin_mm)
+            bleed_w = mm_to_pt(page.trim_box.w_mm + 2 * bleed)
+            bleed_h = mm_to_pt(page.trim_box.h_mm + 2 * bleed)
 
-        spot_registry: Dict[str, Tuple[float, float, float, float]] = {}
-        spot_ops: List[str] = []
+            spot_registry: Dict[str, Tuple[float, float, float, float]] = {}
+            spot_ops: List[str] = []
 
-        for layer in page.layers:
-            if not layer.visible:
-                continue
-            is_plate = getattr(layer, "kind", "layer") == "plate" or bool(getattr(layer, "ink_name", None))
-            p_ink = layer.ink_name if is_plate else None
-            p_op = bool(getattr(layer, "overprint", False)) if is_plate else False
-            for node in layer.nodes:
-                _draw_node_pdf(
-                    c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
-                    plate_ink=p_ink, plate_overprint=p_op,
-                    spot_registry=spot_registry, spot_ops=spot_ops,
+            for layer in page.layers:
+                if not layer.visible:
+                    continue
+                is_plate = getattr(layer, "kind", "layer") == "plate" or bool(getattr(layer, "ink_name", None))
+                p_ink = layer.ink_name if is_plate else None
+                p_op = bool(getattr(layer, "overprint", False)) if is_plate else False
+                for node in layer.nodes:
+                    _draw_node_pdf(
+                        c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
+                        plate_ink=p_ink, plate_overprint=p_op,
+                        spot_registry=spot_registry, spot_ops=spot_ops,
+                    )
+
+            if use_crop_marks:
+                _draw_crop_marks(c, trim_x, trim_y, trim_w, trim_h)
+
+            page_box_specs.append(
+                (
+                    (trim_x, trim_y, trim_x + trim_w, trim_y + trim_h),
+                    (bleed_x, bleed_y, bleed_x + bleed_w, bleed_y + bleed_h),
                 )
-
-        if use_crop_marks:
-            _draw_crop_marks(c, trim_x, trim_y, trim_w, trim_h)
-
-        page_box_specs.append(
-            (
-                (trim_x, trim_y, trim_x + trim_w, trim_y + trim_h),
-                (bleed_x, bleed_y, bleed_x + bleed_w, bleed_y + bleed_h),
             )
-        )
-        page_spot_data.append((spot_registry, spot_ops))
-        c.showPage()
+            page_spot_data.append((spot_registry, spot_ops))
+            c.showPage()
 
-    c.save()
+        c.save()
 
-    # Stamp TrimBox, BleedBox, PDF/X-4 OutputIntent, and true /Separation spot plates via pypdf
-    reader = PdfReader(str(tmp_out))
-    writer = PdfWriter()
-    for p, (trim_rect, bleed_rect), (s_reg, s_ops) in zip(reader.pages, page_box_specs, page_spot_data):
-        p[NameObject("/TrimBox")] = ArrayObject([FloatObject(v) for v in trim_rect])
-        p[NameObject("/BleedBox")] = ArrayObject([FloatObject(v) for v in bleed_rect])
-        added_page = writer.add_page(p)
-        _attach_spot_separations(writer, added_page, s_reg, s_ops)
+        # Stamp TrimBox, BleedBox, PDF/X-4 OutputIntent, and true /Separation spot plates via pypdf
+        reader = PdfReader(str(tmp_out))
+        writer = PdfWriter()
+        for p, (trim_rect, bleed_rect), (s_reg, s_ops) in zip(reader.pages, page_box_specs, page_spot_data):
+            p[NameObject("/TrimBox")] = ArrayObject([FloatObject(v) for v in trim_rect])
+            p[NameObject("/BleedBox")] = ArrayObject([FloatObject(v) for v in bleed_rect])
+            added_page = writer.add_page(p)
+            _attach_spot_separations(writer, added_page, s_reg, s_ops)
 
-    _attach_pdfx4_output_intent(writer)
+        icc_path: Optional[Path] = None
+        if press_prof and press_prof.output_intent:
+            base_resolved = Path(gir.base_dir).resolve()
+            candidate = (base_resolved / press_prof.output_intent).resolve()
+            if candidate.is_relative_to(base_resolved) and candidate.exists():
+                icc_path = candidate
+        _attach_pdfx4_output_intent(writer, icc_path=icc_path)
 
-    with out.open("wb") as fh:
-        writer.write(fh)
-    tmp_out.unlink(missing_ok=True)
+        with out.open("wb") as fh:
+            writer.write(fh)
+    finally:
+        tmp_out.unlink(missing_ok=True)
     return out
