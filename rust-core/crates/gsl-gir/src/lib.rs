@@ -89,7 +89,8 @@ pub fn document_to_gir_json(doc: &DocumentAst) -> String {
     let safe_inset_mm = parse_scalar_prop(doc, "safe-inset", "mm", 0.0);
     let preview_ppi = parse_scalar_prop(doc, "preview-ppi", "ppi", 144.0);
     format!(
-        "{{\"gir_version\":\"0.2\",\"gsl_version\":\"0.6.0\",\"source_hash\":\"\",\"base_dir\":\".\",\"palettes\":{{}},\"plates\":{{}},\"document\":{{\"id\":\"{}\",\"size_mm\":[{},{}],\"bleed_mm\":{},\"safe_inset_mm\":{},\"preview_ppi\":{},\"working_profile\":null,\"pages\":[{}],\"outputs\":{{}}}}}}",
+        "{{\"gir_version\":\"0.2\",\"gsl_version\":\"{}\",\"source_hash\":\"\",\"base_dir\":\".\",\"palettes\":{{}},\"plates\":{{}},\"document\":{{\"id\":\"{}\",\"size_mm\":[{},{}],\"bleed_mm\":{},\"safe_inset_mm\":{},\"preview_ppi\":{},\"working_profile\":null,\"pages\":[{}],\"outputs\":{{}}}}}}",
+        escape_json(&doc.gsl_version),
         escape_json(&doc.id),
         w_mm,
         h_mm,
@@ -547,11 +548,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preserves_source_version_and_rejects_invalid_versions() {
+        let json = compile_to_gir_json("@version 0.7; document d {}").unwrap();
+        assert!(json.contains(r#""gsl_version":"0.7""#));
+        assert!(compile_to_gir_json("@version 99; document d {}").is_err());
+        assert!(compile_to_gir_json("@version 0.1; @version 0.7; document d {}").is_err());
+    }
+
+    #[test]
+    fn checks_ids_across_layers_and_versioned_page_scopes() {
+        let pages = "document d { page a { rect r {} } page b { rect r {} } }";
+        assert!(compile_to_gir_json(pages).is_ok());
+        assert!(compile_to_gir_json(&format!("@version 0.7; {pages}")).is_err());
+        let duplicate = "document d { page a { layer x { rect r {} } layer y { rect r {} } } }";
+        assert!(compile_to_svg(duplicate).unwrap_err().contains("Duplicate node ID"));
+    }
+
+    #[test]
     fn compiles_canonical_poster_to_unified_gir_v02() {
         let src = r#"document poster { size: 210mm 297mm; bleed: 3mm; safe-inset: 5mm; page p1 { layer bg { rect r1 { at: 0mm 0mm; size: 210mm 297mm; } } } }"#;
         let json = compile_to_gir_json(src).expect("should compile");
         assert!(json.contains("\"gir_version\":\"0.2\""));
-        assert!(json.contains("\"gsl_version\":\"0.6.0\""));
+        assert!(json.contains("\"gsl_version\":\"0.2\""));
         assert!(json.contains("\"document\":{"));
         assert!(json.contains("\"id\":\"poster\""));
         assert!(json.contains("\"size_mm\":[210,297]"));

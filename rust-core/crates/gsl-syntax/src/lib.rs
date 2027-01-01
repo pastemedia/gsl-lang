@@ -42,6 +42,7 @@ pub struct NodeAst {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerAst {
+    pub implicit: bool,
     pub id: String,
     pub is_plate: bool,
     pub props: Vec<Prop>,
@@ -57,6 +58,7 @@ pub struct PageAst {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentAst {
+    pub gsl_version: String,
     pub id: String,
     pub props: Vec<Prop>,
     pub pages: Vec<PageAst>,
@@ -248,7 +250,7 @@ impl Parser {
             }
         }
         self.expect(TokenKind::RBrace)?;
-        Ok(LayerAst { id, is_plate, props, nodes })
+        Ok(LayerAst { implicit: false, id, is_plate, props, nodes })
     }
 
     fn parse_page(&mut self) -> Result<PageAst, String> {
@@ -260,6 +262,7 @@ impl Parser {
         self.expect(TokenKind::LBrace)?;
         let mut props = Vec::new();
         let mut layers = Vec::new();
+        let mut implicit = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             if matches!(self.peek().lexeme.as_str(), "@layer" | "layer" | "@plate" | "plate") {
                 let tag = self.advance().lexeme;
@@ -272,10 +275,19 @@ impl Parser {
                 props.push(Prop { key, value });
             } else {
                 let node = self.parse_node()?;
-                layers.push(LayerAst { id: "default".into(), is_plate: false, props: vec![], nodes: vec![node] });
+                implicit.push(node);
             }
         }
         self.expect(TokenKind::RBrace)?;
+        if !implicit.is_empty() {
+            layers.push(LayerAst {
+                implicit: true,
+                id: "default".into(),
+                is_plate: false,
+                props: vec![],
+                nodes: implicit,
+            });
+        }
         Ok(PageAst { id, props, layers })
     }
 
@@ -301,10 +313,60 @@ impl Parser {
     }
 }
 
+fn validate_ids(doc: &DocumentAst) -> Result<(), String> {
+    use std::collections::HashSet;
+    fn register<'a>(seen: &mut HashSet<&'a str>, id: &'a str) -> Result<(), String> {
+        if !id.is_empty() && !seen.insert(id) {
+            return Err(format!("Duplicate node ID '{id}'"));
+        }
+        Ok(())
+    }
+
+    let mut global = HashSet::new();
+    let modern = doc.gsl_version == "0.7";
+    if modern {
+        register(&mut global, &doc.id)?;
+    }
+    for page in &doc.pages {
+        register(&mut global, &page.id)?;
+        let mut local = HashSet::new();
+        if page.layers.iter().any(|l| l.implicit) && page.layers.iter().any(|l| !l.implicit && l.id == "default") {
+            return Err("Duplicate node ID 'default'".into());
+        }
+        let seen = if modern { &mut global } else { &mut local };
+        for layer in &page.layers {
+            if !layer.implicit {
+                register(seen, &layer.id)?;
+            }
+            let mut stack: Vec<_> = layer.nodes.iter().collect();
+            while let Some(node) = stack.pop() {
+                if node.kind != "use" {
+                    register(seen, &node.id)?;
+                }
+                stack.extend(&node.children);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
     let tokens = tokenize(src)?;
+    let mut version = None;
     let mut p = Parser { tokens, pos: 0 };
     while p.peek().kind != TokenKind::Eof {
+        if p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@version" {
+            p.advance();
+            let value = p.expect(TokenKind::Number)?.lexeme;
+            p.expect(TokenKind::Semicolon)?;
+            if !matches!(value.as_str(), "0.1" | "0.2" | "0.3" | "0.4" | "0.5" | "0.6" | "0.7") {
+                return Err(format!("Unsupported GSL version '{value}'"));
+            }
+            if version.replace(value).is_some() {
+                return Err("Duplicate @version directive".into());
+            }
+            continue;
+        }
         if (p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@doc") || (p.peek().kind == TokenKind::Ident && p.peek().lexeme == "document") {
             p.advance();
             let id = if matches!(p.peek().kind, TokenKind::Ident | TokenKind::String) {
@@ -329,7 +391,12 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
                 }
             }
             p.expect(TokenKind::RBrace)?;
-            return Ok(DocumentAst { id, props, pages });
+            let doc = DocumentAst {
+                gsl_version: version.unwrap_or_else(|| "0.2".into()),
+                id, props, pages,
+            };
+            validate_ids(&doc)?;
+            return Ok(doc);
         } else {
             p.skip_block();
         }
