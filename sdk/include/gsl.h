@@ -22,6 +22,9 @@ int64_t gsl_count_tokens(const char *utf8_source);
 /* Parses and compiles UTF-8 GSL source to a newly allocated GIR JSON string (free via gsl_free_string), or NULL on error. */
 char *gsl_compile_to_gir_json(const char *utf8_source);
 
+/* Parses and renders UTF-8 GSL source to a newly allocated standalone SVG string (free via gsl_free_string), or NULL on error. */
+char *gsl_compile_to_svg(const char *utf8_source);
+
 /* Frees strings allocated by gsl-ffi. */
 void gsl_free_string(char *ptr);
 

@@ -236,6 +236,47 @@ def generate_design_gsl(
       }}"""
         )
 
+    if preset == "invoice":
+        tb_y = round(hero_h + safe + 18.0, 2)
+        tb_w = round(w - 2 * safe, 2)
+        tb_h = 56.0
+        code_nodes.append(
+            f"""      table invoice_items {{
+        at: {safe:.1f}mm {tb_y:.2f}mm;
+        size: {tb_w:.2f}mm {tb_h:.2f}mm;
+        header-fill: theme.primary;
+        header-color: white;
+        stripe-fill: cmyk(2%, 2%, 3%, 0%);
+        stroke: cmyk(0%, 0%, 0%, 20%);
+        stroke-width: 0.25mm;
+        font-family: "Noto Sans";
+        font-size: 9.5pt;
+        padding: 2mm;
+        fill: {text_on_bg};
+        rows: "Item | Qty | Rate | Total\\nDesign Concept | 1 | 250.00 | 250.00\\nPrint Production | 500 | 0.80 | 400.00\\nFinishing & Delivery | 1 | 75.00 | 75.00";
+      }}"""
+        )
+    elif preset == "menu":
+        tb_y = round(hero_h + safe + 18.0, 2)
+        tb_w = round(w - 2 * safe, 2)
+        tb_h = 64.0
+        code_nodes.append(
+            f"""      table menu_items {{
+        at: {safe:.1f}mm {tb_y:.2f}mm;
+        size: {tb_w:.2f}mm {tb_h:.2f}mm;
+        header-fill: theme.primary;
+        header-color: white;
+        stripe-fill: cmyk(2%, 2%, 4%, 0%);
+        stroke: cmyk(0%, 0%, 0%, 15%);
+        stroke-width: 0.2mm;
+        font-family: "Noto Sans";
+        font-size: 10pt;
+        padding: 2.2mm;
+        fill: {text_on_bg};
+        rows: "Dish | Notes | Price\\nHouse Espresso | Double shot, single origin | $4.50\\nMatcha Latte | Oat milk, ceremonial grade | $6.00\\nArtisan Croissant | Freshly baked butter pastry | $5.00";
+      }}"""
+        )
+
     code_block = ("\n" + "\n".join(code_nodes)) if code_nodes else ""
     bleed_x = -bleed
     bleed_y = -bleed

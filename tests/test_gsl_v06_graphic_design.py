@@ -107,6 +107,12 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
             gir = SemanticCompiler(base_dir=".").compile(parse_source(res["source"], filename=f"{preset}.gsl"), raw_source=res["source"])
             svg = export_svg_string(gir)
             self.assertIn("<svg", svg)
+            if preset == "invoice":
+                self.assertIn("invoice_items_r0_c0_bg", svg)
+                self.assertIn("Print Production", svg)
+            elif preset == "menu":
+                self.assertIn("menu_items_r0_c0_bg", svg)
+                self.assertIn("Matcha Latte", svg)
 
     def test_ai_critique_contrast_and_patches(self) -> None:
         # Bad contrast: white text on white background + missing bleed

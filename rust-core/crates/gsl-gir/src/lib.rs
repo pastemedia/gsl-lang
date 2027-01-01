@@ -150,27 +150,50 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
     } else {
         raw_fill
     };
+    let mut extra = String::new();
+    if let Some(st_raw) = prop_val(n, "stroke") {
+        if st_raw != "none" {
+            let st_col = if st_raw.starts_with("cmyk") || st_raw.starts_with("spot") || st_raw.contains('.') {
+                "#e11d48"
+            } else {
+                st_raw
+            };
+            let sw = parse_one_mm(prop_val(n, "stroke-width"), 0.3);
+            extra.push_str(&format!(" stroke=\"{}\" stroke-width=\"{}\"", xml_escape(st_col), sw));
+            if let Some(dash) = prop_val(n, "stroke-dasharray") {
+                let d_clean = dash.replace("mm", "");
+                extra.push_str(&format!(" stroke-dasharray=\"{}\"", xml_escape(d_clean.trim())));
+            }
+        }
+    }
+    if let Some(op_raw) = prop_val(n, "opacity") {
+        if let Ok(op) = op_raw.trim().parse::<f64>() {
+            if op < 1.0 {
+                extra.push_str(&format!(" opacity=\"{:.3}\"", op));
+            }
+        }
+    }
     let id = xml_escape(&n.id);
     match n.kind.as_str() {
         "rect" => {
             let r = parse_one_mm(prop_val(n, "radius"), 0.0);
             let rx = if r > 0.0 { format!(" rx=\"{}\" ry=\"{}\"", r, r) } else { String::new() };
             out.push_str(&format!(
-                "{}<rect id=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{} fill=\"{}\" />\n",
-                indent, id, x, y, w, h, rx, xml_escape(fill)
+                "{}<rect id=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{} fill=\"{}\"{} />\n",
+                indent, id, x, y, w, h, rx, xml_escape(fill), extra
             ));
         }
         "circle" => {
             let r = parse_one_mm(prop_val(n, "radius"), 10.0);
             out.push_str(&format!(
-                "{}<circle id=\"{}\" cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" />\n",
-                indent, id, x, y, r, xml_escape(fill)
+                "{}<circle id=\"{}\" cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\"{} />\n",
+                indent, id, x, y, r, xml_escape(fill), extra
             ));
         }
         "ellipse" => {
             out.push_str(&format!(
-                "{}<ellipse id=\"{}\" cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{}\" />\n",
-                indent, id, x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0, xml_escape(fill)
+                "{}<ellipse id=\"{}\" cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{}\"{} />\n",
+                indent, id, x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0, xml_escape(fill), extra
             ));
         }
         "line" => {
@@ -185,8 +208,8 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
         "path" => {
             let d = prop_val(n, "d").unwrap_or("").trim_matches('"');
             out.push_str(&format!(
-                "{}<path id=\"{}\" d=\"{}\" fill=\"{}\" />\n",
-                indent, id, xml_escape(d), xml_escape(fill)
+                "{}<path id=\"{}\" d=\"{}\" fill=\"{}\"{} />\n",
+                indent, id, xml_escape(d), xml_escape(fill), extra
             ));
         }
         "text" => {
