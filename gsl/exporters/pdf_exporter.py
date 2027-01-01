@@ -122,6 +122,15 @@ def _draw_crop_marks(c: rl_canvas.Canvas, trim_x: float, trim_y: float, trim_w: 
     c.restoreState()
 
 
+_PDF_BLEND_MODES = {
+    "multiply": "Multiply",
+    "screen": "Screen",
+    "overlay": "Overlay",
+    "darken": "Darken",
+    "lighten": "Lighten",
+}
+
+
 def _draw_node_pdf(
     c: rl_canvas.Canvas,
     node: GIRNode,
@@ -134,6 +143,7 @@ def _draw_node_pdf(
     plate_overprint: bool = False,
     spot_registry: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
     spot_ops: Optional[List[str]] = None,
+    blend_registry: Optional[set] = None,
 ) -> None:
     if not node.visible:
         return
@@ -214,6 +224,11 @@ def _draw_node_pdf(
         return
 
     c.saveState()
+    if node.blend in _PDF_BLEND_MODES:
+        bm_name = _PDF_BLEND_MODES[node.blend]
+        c._code.append(f"/GS_BM_{bm_name} gs")
+        if blend_registry is not None:
+            blend_registry.add(node.blend)
     if abs(node.rotate_deg) > 1e-4:
         if node.kind in ("circle", "path", "line", "group"):
             rcx, rcy = x_pt, y_top_pt
@@ -468,6 +483,10 @@ def _draw_node_pdf(
                 [Diagnostic("GSL-PDF-001", "error", f"Could not embed TrueType font for '{node.font_family}' under font-policy: embed-required", node.source_span, node.id)],
                 ExitCode.RESOURCE_ERROR,
             )
+        if node.overflow == "clip" and w_pt > 0 and h_pt > 0:
+            cp = c.beginPath()
+            cp.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt)
+            c.clipPath(cp, stroke=0, fill=0)
         c.setFont(rl_font, node.font_size_pt)
         line_step = node.font_size_pt * node.line_height
         cur_y = y_top_pt - node.font_size_pt * 0.85
@@ -505,6 +524,7 @@ def _draw_node_pdf(
                 c, ch, base_dir, x_pt, y_top_pt, eff_op, font_policy,
                 plate_ink=plate_ink, plate_overprint=plate_overprint,
                 spot_registry=spot_registry, spot_ops=spot_ops,
+                blend_registry=blend_registry,
             )
 
     c.restoreState()
@@ -564,9 +584,10 @@ def _attach_spot_separations(
     page_obj,
     spot_registry: Dict[str, Tuple[float, float, float, float]],
     spot_ops: List[str],
+    blend_registry: Optional[set] = None,
 ) -> None:
-    """Inject true PDF /Separation colour spaces, /GS_OP overprint state, and vector spot ops."""
-    if not spot_registry and not spot_ops:
+    """Inject true PDF /Separation colour spaces, /GS_OP overprint state, /GS_BM_* blend modes, and vector spot ops."""
+    if not spot_registry and not spot_ops and not blend_registry:
         return
 
     resources = page_obj.get("/Resources")
@@ -607,13 +628,23 @@ def _attach_spot_separations(
     else:
         extg = extg.get_object()
 
-    gs_op = DictionaryObject({
-        NameObject("/Type"): NameObject("/ExtGState"),
-        NameObject("/OP"): BooleanObject(True),
-        NameObject("/op"): BooleanObject(True),
-        NameObject("/OPM"): NumberObject(1),
-    })
-    extg[NameObject("/GS_OP")] = writer._add_object(gs_op)
+    if spot_registry or spot_ops:
+        gs_op = DictionaryObject({
+            NameObject("/Type"): NameObject("/ExtGState"),
+            NameObject("/OP"): BooleanObject(True),
+            NameObject("/op"): BooleanObject(True),
+            NameObject("/OPM"): NumberObject(1),
+        })
+        extg[NameObject("/GS_OP")] = writer._add_object(gs_op)
+
+    for mode in sorted(blend_registry or ()):
+        if mode in _PDF_BLEND_MODES:
+            bm_name = _PDF_BLEND_MODES[mode]
+            gs_bm = DictionaryObject({
+                NameObject("/Type"): NameObject("/ExtGState"),
+                NameObject("/BM"): NameObject(f"/{bm_name}"),
+            })
+            extg[NameObject(f"/GS_BM_{bm_name}")] = writer._add_object(gs_bm)
 
     if spot_ops:
         extra_stream = DecodedStreamObject()
@@ -673,6 +704,7 @@ def export_pdf(
 
             spot_registry: Dict[str, Tuple[float, float, float, float]] = {}
             spot_ops: List[str] = []
+            blend_registry: set = set()
 
             for layer in page.layers:
                 if not layer.visible:
@@ -685,6 +717,7 @@ def export_pdf(
                         c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
                         plate_ink=p_ink, plate_overprint=p_op,
                         spot_registry=spot_registry, spot_ops=spot_ops,
+                        blend_registry=blend_registry,
                     )
 
             if use_crop_marks:
@@ -696,19 +729,19 @@ def export_pdf(
                     (bleed_x, bleed_y, bleed_x + bleed_w, bleed_y + bleed_h),
                 )
             )
-            page_spot_data.append((spot_registry, spot_ops))
+            page_spot_data.append((spot_registry, spot_ops, blend_registry))
             c.showPage()
 
         c.save()
 
-        # Stamp TrimBox, BleedBox, PDF/X-4 OutputIntent, and true /Separation spot plates via pypdf
+        # Stamp TrimBox, BleedBox, PDF/X-4 OutputIntent, /Separation spot plates, and /BM blend modes via pypdf
         reader = PdfReader(str(tmp_out))
         writer = PdfWriter()
-        for p, (trim_rect, bleed_rect), (s_reg, s_ops) in zip(reader.pages, page_box_specs, page_spot_data):
+        for p, (trim_rect, bleed_rect), (s_reg, s_ops, b_reg) in zip(reader.pages, page_box_specs, page_spot_data):
             p[NameObject("/TrimBox")] = ArrayObject([FloatObject(v) for v in trim_rect])
             p[NameObject("/BleedBox")] = ArrayObject([FloatObject(v) for v in bleed_rect])
             added_page = writer.add_page(p)
-            _attach_spot_separations(writer, added_page, s_reg, s_ops)
+            _attach_spot_separations(writer, added_page, s_reg, s_ops, blend_registry=b_reg)
 
         icc_path: Optional[Path] = None
         if press_prof and press_prof.output_intent:

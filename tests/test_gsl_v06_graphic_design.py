@@ -61,6 +61,9 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
             self.assertIn("PDF/X-4", xmp)
             res = reader.pages[0]["/Resources"].get_object()
             self.assertIn("/Shading", res)
+            extg = res["/ExtGState"].get_object()
+            self.assertIn("/GS_BM_Screen", extg)
+            self.assertEqual(str(extg["/GS_BM_Screen"].get_object()["/BM"]), "/Screen")
 
     def test_packaging_label_swatches_and_spot_plate(self) -> None:
         label = REPO / "examples" / "packaging_label" / "label.gsl"
