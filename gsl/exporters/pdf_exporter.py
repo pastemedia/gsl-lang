@@ -410,16 +410,26 @@ def _draw_node_pdf(
         c.setFont(rl_font, node.font_size_pt)
         line_step = node.font_size_pt * node.line_height
         cur_y = y_top_pt - node.font_size_pt * 0.85
+        ls_pt = node.letter_spacing_pt if abs(node.letter_spacing_pt) > 0.05 else 0.0
         for ln in (node.wrapped_lines or [node.content]):
-            str_w = pdfmetrics.stringWidth(ln, rl_font, node.font_size_pt)
+            str_w = pdfmetrics.stringWidth(ln, rl_font, node.font_size_pt) + max(0, len(ln) - 1) * ls_pt
             if node.text_align == "center" and w_pt > 0:
                 draw_x = x_pt + (w_pt - str_w) / 2.0
-                c.drawCentredString(x_pt + w_pt / 2.0, cur_y, ln)
             elif node.text_align == "right" and w_pt > 0:
                 draw_x = x_pt + w_pt - str_w
-                c.drawRightString(x_pt + w_pt, cur_y, ln)
             else:
                 draw_x = x_pt
+            if ls_pt != 0.0:
+                to = c.beginText(draw_x, cur_y)
+                to.setFont(rl_font, node.font_size_pt)
+                to.setCharSpace(ls_pt)
+                to.textOut(ln)
+                c.drawText(to)
+            elif node.text_align == "center" and w_pt > 0:
+                c.drawCentredString(x_pt + w_pt / 2.0, cur_y, ln)
+            elif node.text_align == "right" and w_pt > 0:
+                c.drawRightString(x_pt + w_pt, cur_y, ln)
+            else:
                 c.drawString(x_pt, cur_y, ln)
             if node.text_decoration in ("underline", "line-through"):
                 ly = cur_y - node.font_size_pt * 0.12 if node.text_decoration == "underline" else cur_y + node.font_size_pt * 0.3

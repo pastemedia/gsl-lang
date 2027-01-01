@@ -199,3 +199,37 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
             pdf_p = export_pdf(gir, Path(td) / "inv.pdf")
             self.assertTrue(png_p.exists())
             self.assertTrue(pdf_p.exists())
+
+    def test_multicolumn_text_and_letter_spacing_parity(self) -> None:
+        gsl_src = """
+        document editorial {
+          size: 210mm 297mm;
+          page front {
+            layer body {
+              text article {
+                content: "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+                at: 15mm 20mm;
+                size: 180mm 60mm;
+                font-family: "Noto Sans";
+                font-size: 11pt;
+                letter-spacing: 2pt;
+                columns: 2;
+                column-gap: 8mm;
+                fill: black;
+              }
+            }
+          }
+        }
+        """
+        gir = SemanticCompiler(base_dir=".").compile(parse_source(gsl_src, filename="ed.gsl"), raw_source=gsl_src)
+        svg = export_svg_string(gir)
+        self.assertIn("article_col1", svg)
+        self.assertIn("article_col2", svg)
+        self.assertIn("letter-spacing", svg)
+        with tempfile.TemporaryDirectory() as td:
+            png_p, _ = render_raster(gir, Path(td) / "ed.png", ppi=72.0)
+            pdf_p = export_pdf(gir, Path(td) / "ed.pdf")
+            self.assertTrue(png_p.exists())
+            self.assertTrue(pdf_p.exists())
+            stream = PdfReader(str(pdf_p)).pages[0].get_contents().get_data().decode("latin1")
+            self.assertIn("Tc", stream)

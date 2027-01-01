@@ -617,7 +617,44 @@ class SemanticCompiler:
                 gn.text_columns = max(1, int(self.eval_number(decls["columns"].values[0], 1, 8, ast_node.name)))
             if "column-gap" in decls:
                 gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
-            self._layout_text_node(gn)
+            if gn.text_columns > 1 and gn.w_mm > 0 and gn.content.strip():
+                words = gn.content.split()
+                n_cols = gn.text_columns
+                gap = gn.column_gap_mm
+                col_w = max(4.0, (gn.w_mm - (n_cols - 1) * gap) / n_cols)
+                per_col = max(1, math.ceil(len(words) / n_cols))
+                orig_fill = gn.fill
+                gn.kind = "group"
+                gn.fill = None
+                for ci in range(n_cols):
+                    chunk = words[ci * per_col : (ci + 1) * per_col]
+                    if not chunk:
+                        continue
+                    col_node = GIRNode(
+                        id=f"{ast_node.name}_col{ci + 1}",
+                        kind="text",
+                        x_mm=ci * (col_w + gap),
+                        y_mm=0.0,
+                        w_mm=col_w,
+                        h_mm=gn.h_mm,
+                        fill=orig_fill,
+                        content=" ".join(chunk),
+                        font_family=gn.font_family,
+                        font_size_pt=gn.font_size_pt,
+                        font_weight=gn.font_weight,
+                        line_height=gn.line_height,
+                        text_align=gn.text_align,
+                        overflow=gn.overflow,
+                        letter_spacing_pt=gn.letter_spacing_pt,
+                        text_transform=gn.text_transform,
+                        text_decoration=gn.text_decoration,
+                        opacity=gn.opacity,
+                        source_span=ast_node.span,
+                    )
+                    self._layout_text_node(col_node)
+                    gn.children.append(col_node)
+            else:
+                self._layout_text_node(gn)
 
         if ast_node.kind == "image":
             if "src" in decls:

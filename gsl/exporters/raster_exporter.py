@@ -391,17 +391,26 @@ def _draw_node(
         cur_y = ty(node.y_mm)
         box_w_px = mm_to_px_float(node.w_mm, ppi)
         fg = fill_rgba or (0, 0, 0, 255)
+        ls_px = Length.from_value(node.letter_spacing_pt, "pt").to_pixels_float(ppi) if abs(node.letter_spacing_pt) > 0.05 else 0.0
         for ln in (node.wrapped_lines or [node.content]):
-            lw = float(pil_font.getlength(ln)) if hasattr(pil_font, "getlength") else len(ln) * font_px * 0.56
+            base_lw = float(pil_font.getlength(ln)) if hasattr(pil_font, "getlength") else len(ln) * font_px * 0.56
+            lw = base_lw + max(0, len(ln) - 1) * ls_px if ls_px != 0.0 else base_lw
             lx = tx(node.x_mm)
             if node.text_align == "center" and box_w_px > 0:
                 lx += (box_w_px - lw) / 2.0
             elif node.text_align == "right" and box_w_px > 0:
                 lx += (box_w_px - lw)
-            text_kwargs = {"font": pil_font, "fill": fg}
-            if _HAS_RAQM and getattr(node, "direction", "ltr") in ("ltr", "rtl"):
-                text_kwargs["direction"] = getattr(node, "direction", "ltr")
-            draw.text((lx, cur_y), ln, **text_kwargs)
+            if ls_px != 0.0 and getattr(node, "direction", "ltr") != "rtl":
+                cx = lx
+                for ch in ln:
+                    draw.text((cx, cur_y), ch, font=pil_font, fill=fg)
+                    ch_w = float(pil_font.getlength(ch)) if hasattr(pil_font, "getlength") else font_px * 0.56
+                    cx += ch_w + ls_px
+            else:
+                text_kwargs = {"font": pil_font, "fill": fg}
+                if _HAS_RAQM and getattr(node, "direction", "ltr") in ("ltr", "rtl"):
+                    text_kwargs["direction"] = getattr(node, "direction", "ltr")
+                draw.text((lx, cur_y), ln, **text_kwargs)
             if node.text_decoration == "underline":
                 draw.line([lx, cur_y + font_px * 1.02, lx + lw, cur_y + font_px * 1.02], fill=fg, width=max(1, font_px // 14))
             elif node.text_decoration == "line-through":
