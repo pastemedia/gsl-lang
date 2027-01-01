@@ -420,6 +420,14 @@ def _draw_node(
         for ch in node.children:
             _draw_node(overlay, ch, base_dir, offset_x_mm - node.x_mm, offset_y_mm - node.y_mm, ppi, eff_op)
 
+    if abs(node.rotate_deg) > 1e-4:
+        if node.kind in ("circle", "path", "line", "group"):
+            rcx, rcy = tx(node.x_mm), ty(node.y_mm)
+        else:
+            rcx = tx(node.x_mm + node.w_mm / 2.0)
+            rcy = ty(node.y_mm + node.h_mm / 2.0)
+        overlay = overlay.rotate(-node.rotate_deg, resample=Image.Resampling.BICUBIC, center=(rcx, rcy))
+
     # Render drop shadow beneath node overlay if specified
     if node.shadow is not None:
         sh = node.shadow

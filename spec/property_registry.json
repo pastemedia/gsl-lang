@@ -801,6 +801,25 @@
       "inherited": false,
       "default": "#f1f5f9",
       "description": "Alternating row background fill color for table body rows."
+    },
+    "rotate": {
+      "type": "angle",
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "image",
+        "group",
+        "qrcode",
+        "barcode",
+        "table"
+      ],
+      "inherited": false,
+      "default": "0deg",
+      "description": "Clockwise 2D rotation around the node center (e.g. -12deg, 45deg, 0.5rad)."
     }
   }
 }

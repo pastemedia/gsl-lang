@@ -88,6 +88,7 @@ class GIRNode:
     w_mm: float = 0.0
     h_mm: float = 0.0
     opacity: float = 1.0
+    rotate_deg: float = 0.0
     blend: str = "normal"
     visible: bool = True
     overprint: bool = False
@@ -160,6 +161,8 @@ class GIRNode:
         }
         if self.plate:
             d["plate"] = self.plate
+        if abs(self.rotate_deg) > 1e-6:
+            d["rotate_deg"] = round(self.rotate_deg, 4)
         if self.fill is not None:
             d["fill"] = self.fill.to_dict()
         if self.fill_gradient is not None:
@@ -239,6 +242,7 @@ class GIRNode:
             w_mm=g["w_mm"],
             h_mm=g["h_mm"],
             opacity=d.get("opacity", 1.0),
+            rotate_deg=float(d.get("rotate_deg", 0.0)),
             blend=d.get("blend", "normal"),
             visible=d.get("visible", True),
             overprint=d.get("overprint", False),

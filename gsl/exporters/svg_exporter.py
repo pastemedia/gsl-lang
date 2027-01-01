@@ -86,7 +86,16 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         if node.stroke_linejoin != "miter":
             stroke_attr += f' stroke-linejoin="{escape(node.stroke_linejoin)}"'
 
-    common = f"{op_attr}{blend_attr}{filter_attr}"
+    rot_attr = ""
+    if abs(node.rotate_deg) > 1e-4:
+        if node.kind in ("circle", "path", "line", "group"):
+            rcx, rcy = node.x_mm, node.y_mm
+        else:
+            rcx = node.x_mm + node.w_mm / 2.0
+            rcy = node.y_mm + node.h_mm / 2.0
+        rot_attr = f' transform="rotate({node.rotate_deg:.3f} {rcx:.4f} {rcy:.4f})"'
+
+    common = f"{op_attr}{blend_attr}{filter_attr}{rot_attr}"
 
     if node.kind == "rect":
         rx = f' rx="{node.radius_mm:.4f}" ry="{node.radius_mm:.4f}"' if node.radius_mm > 0 else ""

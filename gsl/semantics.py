@@ -453,6 +453,17 @@ class SemanticCompiler:
             gn.radius_mm = self.eval_length_mm(decls["radius"].values[0], ast_node.name)
         if "opacity" in decls:
             gn.opacity = self.eval_number(decls["opacity"].values[0], 0.0, 1.0, ast_node.name)
+        if "rotate" in decls:
+            rv = decls["rotate"].values[0]
+            if isinstance(rv, NumberValue):
+                if rv.unit == "rad":
+                    gn.rotate_deg = math.degrees(float(rv.value))
+                elif rv.unit in ("deg", None):
+                    gn.rotate_deg = float(rv.value)
+                else:
+                    self._error("GSL-TYPE-013", f"Expected angle unit (deg/rad) for 'rotate', got '{rv.unit}'", rv.span, ast_node.name)
+            else:
+                self._error("GSL-TYPE-013", "Expected numeric angle value for 'rotate'", rv.span, ast_node.name)
         if "blend" in decls and isinstance(decls["blend"].values[0], IdentValue):
             gn.blend = decls["blend"].values[0].name
         if "visible" in decls:

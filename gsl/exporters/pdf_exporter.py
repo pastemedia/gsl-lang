@@ -214,6 +214,15 @@ def _draw_node_pdf(
         return
 
     c.saveState()
+    if abs(node.rotate_deg) > 1e-4:
+        if node.kind in ("circle", "path", "line", "group"):
+            rcx, rcy = x_pt, y_top_pt
+        else:
+            rcx = x_pt + w_pt / 2.0
+            rcy = y_top_pt - h_pt / 2.0
+        c.translate(rcx, rcy)
+        c.rotate(-node.rotate_deg)
+        c.translate(-rcx, -rcy)
     if hasattr(c, "setFillAlpha"):
         c.setFillAlpha(eff_op)
         c.setStrokeAlpha(eff_op)

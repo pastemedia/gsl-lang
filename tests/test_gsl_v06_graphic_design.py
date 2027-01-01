@@ -233,3 +233,41 @@ class TestGSLv06GraphicDesign(unittest.TestCase):
             self.assertTrue(pdf_p.exists())
             stream = PdfReader(str(pdf_p)).pages[0].get_contents().get_data().decode("latin1")
             self.assertIn("Tc", stream)
+
+    def test_rotate_property_all_backends(self) -> None:
+        gsl_src = """
+        document badge_doc {
+          size: 100mm 100mm;
+          page front {
+            layer l1 {
+              rect ribbon {
+                at: 20mm 35mm;
+                size: 60mm 16mm;
+                fill: #dc2626;
+                rotate: -15deg;
+              }
+              text stamp {
+                content: "SALE";
+                at: 20mm 38mm;
+                size: 60mm 12mm;
+                font-family: "Noto Sans";
+                font-size: 14pt;
+                font-weight: 800;
+                text-align: center;
+                fill: white;
+                rotate: -15deg;
+              }
+            }
+          }
+        }
+        """
+        gir = SemanticCompiler(base_dir=".").compile(parse_source(gsl_src, filename="rot.gsl"), raw_source=gsl_src)
+        gir_rt = GIRDocument.from_json(gir.to_json())
+        self.assertAlmostEqual(gir_rt.pages[0].layers[0].nodes[0].rotate_deg, -15.0)
+        svg = export_svg_string(gir)
+        self.assertIn('transform="rotate(-15.000', svg)
+        with tempfile.TemporaryDirectory() as td:
+            png_p, _ = render_raster(gir, Path(td) / "rot.png", ppi=72.0)
+            pdf_p = export_pdf(gir, Path(td) / "rot.pdf")
+            self.assertTrue(png_p.exists())
+            self.assertTrue(pdf_p.exists())
