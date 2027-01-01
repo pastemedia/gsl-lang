@@ -229,6 +229,48 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
                 indent, id, xml_escape(d), xml_escape(fill), extra
             ));
         }
+        "polygon" => {
+            let sides = prop_val(n, "sides")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(6)
+                .max(3);
+            let r = parse_one_mm(prop_val(n, "radius"), 15.0);
+            let mut d_parts = Vec::with_capacity(sides + 1);
+            for k in 0..sides {
+                let ang = (-90.0 + (k as f64) * (360.0 / sides as f64)).to_radians();
+                let px = x + ang.cos() * r;
+                let py = y + ang.sin() * r;
+                let cmd = if k == 0 { "M" } else { "L" };
+                d_parts.push(format!("{} {:.3} {:.3}", cmd, px, py));
+            }
+            d_parts.push("Z".to_string());
+            out.push_str(&format!(
+                "{}<path id=\"{}\" d=\"{}\" fill=\"{}\"{} />\n",
+                indent, id, d_parts.join(" "), xml_escape(fill), extra
+            ));
+        }
+        "star" => {
+            let sides = prop_val(n, "sides")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(5)
+                .max(3);
+            let outer_r = parse_one_mm(prop_val(n, "outer-radius"), parse_one_mm(prop_val(n, "radius"), 20.0));
+            let inner_r = parse_one_mm(prop_val(n, "inner-radius"), outer_r * 0.45);
+            let mut d_parts = Vec::with_capacity(sides * 2 + 1);
+            for k in 0..(sides * 2) {
+                let ang = (-90.0 + (k as f64) * (180.0 / sides as f64)).to_radians();
+                let rr = if k % 2 == 0 { outer_r } else { inner_r };
+                let px = x + ang.cos() * rr;
+                let py = y + ang.sin() * rr;
+                let cmd = if k == 0 { "M" } else { "L" };
+                d_parts.push(format!("{} {:.3} {:.3}", cmd, px, py));
+            }
+            d_parts.push("Z".to_string());
+            out.push_str(&format!(
+                "{}<path id=\"{}\" d=\"{}\" fill=\"{}\"{} />\n",
+                indent, id, d_parts.join(" "), xml_escape(fill), extra
+            ));
+        }
         "text" => {
             let content = prop_val(n, "content").unwrap_or("").trim_matches('"');
             let fs_pt = prop_val(n, "font-size")
@@ -313,5 +355,14 @@ mod tests {
         assert!(svg.contains("id=\"r1\""));
         assert!(svg.contains("transform=\"rotate(-10.000 45 27.5)\""));
         assert!(svg.contains("HELLO RUST"));
+    }
+
+    #[test]
+    fn renders_polygon_and_star_svg() {
+        let src = r#"document shapes { size: 120mm 80mm; page p { layer l { polygon hex { at: 30mm 40mm; sides: 6; radius: 15mm; fill: #2563eb; } star s1 { at: 80mm 40mm; sides: 5; inner-radius: 8mm; outer-radius: 18mm; fill: #f59e0b; } } } }"#;
+        let svg = compile_to_svg(src).expect("should render shapes");
+        assert!(svg.contains("<path id=\"hex\""));
+        assert!(svg.contains("<path id=\"s1\""));
+        assert!(svg.contains(" Z\""));
     }
 }
