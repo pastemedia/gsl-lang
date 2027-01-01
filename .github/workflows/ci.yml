@@ -1,0 +1,34 @@
+name: GSL CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install system fonts & dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-core fonts-dejavu-core
+          pip install -e .
+      - name: Run GSL Conformance Suite
+        run: python3 -m unittest discover -s tests -v
+      - name: Run AI Token & Compile Benchmark
+        run: python3 benchmarks/bench_gsl_vs_html.py
+
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test Rust Workspace
+        working-directory: rust-core
+        run: cargo test --workspace

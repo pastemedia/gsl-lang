@@ -1,0 +1,417 @@
+"""GSL CLI — Graphic Styling Language v0.4 command-line compiler, proofing, duplex imposition, separations, VDP, and AI-first patcher."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import time
+from typing import Dict, List, Optional
+
+from . import __version__
+from .diagnostics import Diagnostic, ExitCode, GSLError
+from .exporters.pdf_exporter import export_pdf
+from .exporters.raster_exporter import render_raster
+from .exporters.svg_exporter import export_svg
+from .formatter import format_source
+from .gir import GIRDocument
+from .gpack import pack_gpack, unpack_gpack
+from .importers.html_adapter import compile_html_with_gsl
+from .importers.svg_adapter import import_svg_to_gir
+from .imposition import impose_saddle_stitch, impose_step_and_repeat
+from .parser import parse_file
+from .patch import apply_patches
+from .preflight import run_preflight
+from .proofing import generate_soft_proof
+from .semantics import SemanticCompiler
+from .separations import generate_separations
+from .vdp import run_vdp_batch_pdf
+
+TEMPLATES = {
+    "a4-poster": """@version 0.4;
+
+@palette brand {
+  ink: cmyk(100%, 76%, 0%, 18%);
+  accent: cmyk(0%, 90%, 85%, 0%);
+  paper: cmyk(0%, 0%, 0%, 0%);
+}
+
+document poster {
+  size: 210mm 297mm;
+  bleed: 3mm;
+  safe-inset: 5mm;
+  preview-ppi: 144ppi;
+
+  page front {
+    layer background {
+      rect paper { at: -3mm -3mm; size: 216mm 303mm; fill: brand.paper; }
+      rect header_bar { at: -3mm -3mm; size: 216mm 48mm; fill: brand.ink; }
+    }
+    layer typography {
+      text heading {
+        content: "OMEGA OFFSET PRINTERS";
+        at: 15mm 16mm;
+        size: 180mm 24mm;
+        font-family: "Noto Sans";
+        font-size: 24pt;
+        font-weight: 800;
+        fill: white;
+        overflow: error;
+      }
+    }
+  }
+}
+""",
+}
+
+
+def _parse_kv_vars(var_list: Optional[List[str]]) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for item in var_list or []:
+        if "=" in item:
+            k, v = item.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _load_gir(
+    source_path: Optional[str],
+    html_path: Optional[str] = None,
+    style_path: Optional[str] = None,
+    svg_path: Optional[str] = None,
+    strict: bool = False,
+    variables: Optional[Dict[str, str]] = None,
+):
+    if html_path:
+        hp = Path(html_path).resolve()
+        if not hp.exists():
+            raise GSLError([Diagnostic("GSL-IO-001", "error", f"HTML file not found: {html_path}")], ExitCode.RESOURCE_ERROR)
+        sp = Path(style_path).resolve() if style_path else None
+        if sp and not sp.exists():
+            raise GSLError([Diagnostic("GSL-IO-001", "error", f"Style file not found: {style_path}")], ExitCode.RESOURCE_ERROR)
+        style_src = sp.read_text(encoding="utf-8") if sp else ""
+        return compile_html_with_gsl(hp.read_text(encoding="utf-8"), style_src, base_dir=hp.parent, html_filename=str(hp), style_filename=str(sp) if sp else "<none>", strict=strict)
+
+    if svg_path:
+        svp = Path(svg_path).resolve()
+        if not svp.exists():
+            raise GSLError([Diagnostic("GSL-IO-001", "error", f"SVG file not found: {svg_path}")], ExitCode.RESOURCE_ERROR)
+        return import_svg_to_gir(svp.read_text(encoding="utf-8"), base_dir=svp.parent, filename=str(svp))
+
+    if not source_path:
+        raise GSLError([Diagnostic("GSL-CLI-001", "error", "No input .gsl, --html, or --svg file provided")], ExitCode.SYNTAX_OR_TYPE_ERROR)
+
+    p = Path(source_path).resolve()
+    if p.suffix.lower() == ".gir":
+        return GIRDocument.from_json(p.read_text(encoding="utf-8")), []
+
+    mod = parse_file(p)
+    comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables)
+    gir = comp.compile(mod, raw_source=p.read_text(encoding="utf-8"))
+    return gir, comp.diagnostics
+
+
+def _emit_diagnostics(diags: List[Diagnostic], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps([d.to_dict() for d in diags], indent=2, ensure_ascii=False))
+    else:
+        for d in diags:
+            print(d.format_human(), file=sys.stderr if d.severity == "error" else sys.stdout)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="gsl", description="GSL — Graphic Styling Language v0.4 CLI")
+    p.add_argument("--version", action="version", version=f"gsl {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser("init", help="Scaffold a starter GSL document")
+    p_init.add_argument("--template", choices=sorted(TEMPLATES.keys()), default="a4-poster")
+    p_init.add_argument("--out", default="poster.gsl")
+
+    p_chk = sub.add_parser("check", help="Parse and type-check a GSL file")
+    p_chk.add_argument("input")
+    p_chk.add_argument("--strict", action="store_true")
+    p_chk.add_argument("--json", action="store_true", dest="as_json")
+
+    p_fmt = sub.add_parser("fmt", help="Format a GSL file to canonical syntax")
+    p_fmt.add_argument("input")
+    p_fmt.add_argument("--write", action="store_true")
+
+    p_cmp = sub.add_parser("compile", help="Compile .gsl (or --html + --style, or --svg) to .gir")
+    p_cmp.add_argument("input", nargs="?")
+    p_cmp.add_argument("--html")
+    p_cmp.add_argument("--style")
+    p_cmp.add_argument("--svg")
+    p_cmp.add_argument("--var", action="append")
+    p_cmp.add_argument("--strict", action="store_true")
+    p_cmp.add_argument("--out", required=True)
+
+    p_ren = sub.add_parser("render", help="Render GSL/GIR to raster PNG, JPEG, or TIFF")
+    p_ren.add_argument("input")
+    p_ren.add_argument("--format", choices=["png", "jpeg", "jpg", "tiff", "tif"], default="png")
+    p_ren.add_argument("--ppi", type=float, default=None)
+    p_ren.add_argument("--bleed", action="store_true")
+    p_ren.add_argument("--page", type=int, default=0)
+    p_ren.add_argument("--var", action="append")
+    p_ren.add_argument("--out", required=True)
+
+    p_exp = sub.add_parser("export", help="Export GSL/GIR to vector SVG or print-native PDF")
+    p_exp.add_argument("input")
+    p_exp.add_argument("--format", choices=["svg", "pdf"], required=True)
+    p_exp.add_argument("--bleed", action="store_true")
+    p_exp.add_argument("--crop-marks", action="store_true", default=None)
+    p_exp.add_argument("--page", type=int, default=0)
+    p_exp.add_argument("--var", action="append")
+    p_exp.add_argument("--out", required=True)
+
+    p_pre = sub.add_parser("preflight", help="Run print preflight verification")
+    p_pre.add_argument("input")
+    p_pre.add_argument("--profile")
+    p_pre.add_argument("--json", action="store_true", dest="as_json")
+
+    p_pk = sub.add_parser("pack", help="Package a GSL project into .gpack")
+    p_pk.add_argument("input")
+    p_pk.add_argument("--out", required=True)
+
+    p_upk = sub.add_parser("unpack", help="Securely unpack a .gpack archive")
+    p_upk.add_argument("input")
+    p_upk.add_argument("--out", required=True)
+
+    p_pat = sub.add_parser("patch", help="Apply deterministic AI-first JSON AST patches")
+    p_pat.add_argument("input")
+    p_pat.add_argument("--ops", required=True)
+    p_pat.add_argument("--out")
+
+    p_bat = sub.add_parser("batch", help="Variable-Data Printing: template + CSV/JSON -> multi-page PDF")
+    p_bat.add_argument("input")
+    p_bat.add_argument("--data", required=True)
+    p_bat.add_argument("--bleed", action="store_true")
+    p_bat.add_argument("--crop-marks", action="store_true", default=None)
+    p_bat.add_argument("--out", required=True)
+
+    p_imp = sub.add_parser("impose", help="Impose GSL job onto press sheets (step-and-repeat, duplex, or saddle-stitch)")
+    p_imp.add_argument("input")
+    p_imp.add_argument("--mode", choices=["step-and-repeat", "saddle-stitch"], required=True)
+    p_imp.add_argument("--sheet", default="SRA3")
+    p_imp.add_argument("--gutter", type=float, default=6.0)
+    p_imp.add_argument("--margin", type=float, default=12.0)
+    p_imp.add_argument("--creep", type=float, default=0.0)
+    p_imp.add_argument("--duplex", action="store_true")
+    p_imp.add_argument("--back-offset-x", type=float, default=0.0)
+    p_imp.add_argument("--back-offset-y", type=float, default=0.0)
+    p_imp.add_argument("--page", type=int, default=0)
+    p_imp.add_argument("--json", action="store_true", dest="as_json")
+    p_imp.add_argument("--out", required=True)
+
+    p_sep = sub.add_parser("separate", help="Generate CMYK + Spot separation plates and TAC ink heatmap")
+    p_sep.add_argument("input")
+    p_sep.add_argument("--out-dir", required=True)
+    p_sep.add_argument("--ppi", type=float, default=150.0)
+    p_sep.add_argument("--tac-limit", type=float, default=300.0)
+    p_sep.add_argument("--page", type=int, default=0)
+    p_sep.add_argument("--json", action="store_true", dest="as_json")
+
+    p_prf = sub.add_parser("proof", help="Generate ICC / press-stock soft proof with out-of-gamut overlay")
+    p_prf.add_argument("input")
+    p_prf.add_argument("--intent", choices=["perceptual", "relative-colorimetric", "saturation", "absolute-colorimetric"], default="relative-colorimetric")
+    p_prf.add_argument("--stock", choices=["coated", "uncoated"], default="coated")
+    p_prf.add_argument("--icc", default=None)
+    p_prf.add_argument("--ppi", type=float, default=144.0)
+    p_prf.add_argument("--page", type=int, default=0)
+    p_prf.add_argument("--json", action="store_true", dest="as_json")
+    p_prf.add_argument("--out", required=True)
+
+    p_watch = sub.add_parser("watch", help="Watch a .gsl file and re-export SVG on changes")
+    sub.add_parser("lsp", help="Start GSL Language Server Protocol (JSON-RPC stdio)")
+    p_stu = sub.add_parser("studio", help="Start live local GSL Studio HTTP server")
+    p_stu.add_argument("--host", default="127.0.0.1")
+    p_stu.add_argument("--port", type=int, default=8765)
+    p_watch.add_argument("input")
+    p_watch.add_argument("--out", required=True)
+    p_watch.add_argument("--interval", type=float, default=0.5)
+
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "init":
+            out = Path(args.out)
+            if out.exists():
+                raise GSLError([Diagnostic("GSL-IO-002", "error", f"Refusing to overwrite existing file '{out}'")], ExitCode.IO_OR_SECURITY_ERROR)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(TEMPLATES[args.template], encoding="utf-8")
+            print(f"Created {out} from template '{args.template}'")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "check":
+            gir, diags = _load_gir(args.input, strict=args.strict)
+            if args.as_json:
+                print(json.dumps({"status": "ok", "document_id": gir.id, "diagnostics": [d.to_dict() for d in diags]}, indent=2, ensure_ascii=False))
+            else:
+                _emit_diagnostics(diags, as_json=False)
+                print(f"OK: {gir.id} ({len(gir.pages)} page(s), {len(diags)} warning(s))")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "fmt":
+            p = Path(args.input)
+            if not p.exists():
+                raise GSLError([Diagnostic("GSL-IO-001", "error", f"File not found: {p}")], ExitCode.RESOURCE_ERROR)
+            formatted = format_source(p.read_text(encoding="utf-8"), filename=str(p))
+            if args.write:
+                p.write_text(formatted, encoding="utf-8")
+            else:
+                sys.stdout.write(formatted)
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "compile":
+            gir, diags = _load_gir(args.input, html_path=args.html, style_path=args.style, svg_path=args.svg, strict=args.strict, variables=_parse_kv_vars(args.var))
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(gir.to_json(indent=2), encoding="utf-8")
+            _emit_diagnostics(diags, as_json=False)
+            print(f"Compiled GIR v{gir.gir_version} -> {out}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "render":
+            gir, _ = _load_gir(args.input, variables=_parse_kv_vars(args.var))
+            out, (pw, ph) = render_raster(gir, args.out, fmt=args.format, ppi=args.ppi, page_index=args.page, include_bleed=args.bleed)
+            print(f"Rendered {args.format.upper()} ({pw}x{ph} px) -> {out}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "export":
+            gir, _ = _load_gir(args.input, variables=_parse_kv_vars(args.var))
+            if args.format == "svg":
+                out = export_svg(gir, args.out, page_index=args.page, include_bleed=args.bleed)
+            elif args.format == "pdf":
+                out = export_pdf(gir, args.out, include_bleed=args.bleed or True, crop_marks=args.crop_marks)
+            else:
+                raise GSLError([Diagnostic("GSL-EXP-001", "error", f"Unsupported format '{args.format}'")], ExitCode.UNSUPPORTED_OUTPUT)
+            print(f"Exported {args.format.upper()} -> {out}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "preflight":
+            gir, _ = _load_gir(args.input)
+            kwargs = {}
+            if args.profile:
+                prof_data = json.loads(Path(args.profile).read_text(encoding="utf-8"))
+                kwargs["min_effective_ppi"] = prof_data.get("minimum_effective_ppi")
+                kwargs["max_total_ink_coverage"] = prof_data.get("max_total_ink_coverage", 300.0)
+                kwargs["require_cmyk"] = prof_data.get("require_cmyk", False)
+                kwargs["profile_name"] = prof_data.get("name", Path(args.profile).stem)
+            report = run_preflight(gir, **kwargs)
+            if args.as_json:
+                print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                status = "PASS" if report.passed else "FAIL"
+                print(f"Preflight {status}: {report.document_id} ({report.checks_run} checks, {len(report.errors)} errors, {len(report.warnings)} warnings)")
+                for d in report.errors + report.warnings:
+                    print("  " + d.format_human())
+            return int(ExitCode.SUCCESS if report.passed else ExitCode.PREFLIGHT_FAILURE)
+
+        if args.command == "pack":
+            gir, _ = _load_gir(args.input)
+            out = pack_gpack(args.input, gir, args.out)
+            print(f"Packed .gpack -> {out}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "unpack":
+            manifest = unpack_gpack(args.input, args.out)
+            print(f"Unpacked {manifest.get('entry_point')} -> {args.out}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "patch":
+            src_p = Path(args.input)
+            ops = json.loads(Path(args.ops).read_text(encoding="utf-8"))
+            patched = apply_patches(src_p.read_text(encoding="utf-8"), ops, filename=str(src_p))
+            if args.out:
+                Path(args.out).write_text(patched, encoding="utf-8")
+                print(f"Patched -> {args.out}")
+            else:
+                sys.stdout.write(patched)
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "batch":
+            out, count = run_vdp_batch_pdf(args.input, args.data, args.out, include_bleed=args.bleed or True, crop_marks=args.crop_marks)
+            print(f"Batch VDP exported {count} page(s) -> {out}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "impose":
+            gir, _ = _load_gir(args.input)
+            if args.mode == "step-and-repeat":
+                summary = impose_step_and_repeat(
+                    gir,
+                    args.out,
+                    sheet=args.sheet,
+                    gutter_mm=args.gutter,
+                    margin_mm=args.margin,
+                    page_index=args.page,
+                    duplex=args.duplex,
+                    back_offset_x_mm=args.back_offset_x,
+                    back_offset_y_mm=args.back_offset_y,
+                )
+            else:
+                summary = impose_saddle_stitch(gir, args.out, sheet=args.sheet, creep_per_sheet_mm=args.creep)
+            if args.as_json:
+                print(json.dumps(summary.to_dict(), indent=2))
+            else:
+                print(f"Imposed ({summary.mode}): {summary.sheets_generated} sheet(s), {summary.items_per_sheet}-up -> {summary.output_path}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "separate":
+            gir, _ = _load_gir(args.input)
+            rep = generate_separations(gir, args.out_dir, page_index=args.page, ppi=args.ppi, tac_limit=args.tac_limit)
+            if args.as_json:
+                print(json.dumps(rep.to_dict(), indent=2))
+            else:
+                print(f"Separations for {rep.document_id}: {len(rep.plates)} plates, max TAC {rep.max_tac_percent:.1f}% -> {args.out_dir}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "proof":
+            gir, _ = _load_gir(args.input)
+            rep = generate_soft_proof(gir, args.out, intent=args.intent, stock=args.stock, icc_profile=args.icc, ppi=args.ppi, page_index=args.page)
+            if args.as_json:
+                print(json.dumps(rep.to_dict(), indent=2))
+            else:
+                print(f"Proof ({rep.stock}, {rep.intent}, LCMS {rep.lcms_version}): {rep.out_of_gamut_percent:.2f}% OOG -> {rep.output_path}")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "lsp":
+            from .lsp import run_stdio_server
+            return run_stdio_server()
+
+        if args.command == "studio":
+            from .studio_server import run_studio_server
+            run_studio_server(host=args.host, port=args.port)
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "watch":
+            src_p = Path(args.input).resolve()
+            last_mtime = 0.0
+            print(f"Watching {src_p} -> {args.out} (Ctrl+C to stop)")
+            while True:
+                if src_p.exists():
+                    mt = src_p.stat().st_mtime
+                    if mt != last_mtime:
+                        last_mtime = mt
+                        try:
+                            gir, _ = _load_gir(str(src_p))
+                            export_svg(gir, args.out)
+                            print(f"[rebuilt] {args.out}")
+                        except GSLError as exc:
+                            _emit_diagnostics(exc.diagnostics, as_json=False)
+                time.sleep(args.interval)
+
+        return int(ExitCode.UNSUPPORTED_OUTPUT)
+    except GSLError as exc:
+        as_json = getattr(args, "as_json", False)
+        _emit_diagnostics(exc.diagnostics, as_json=as_json)
+        return int(exc.exit_code)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

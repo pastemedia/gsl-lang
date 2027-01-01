@@ -1,0 +1,82 @@
+@version 0.1;
+
+@palette brand {
+  ink: cmyk(100%, 76%, 0%, 18%);
+  accent: cmyk(0%, 90%, 85%, 0%);
+  paper: cmyk(0%, 0%, 0%, 0%);
+  muted: cmyk(0%, 0%, 0%, 65%);
+}
+
+document poster {
+  size: 210mm 297mm;
+  bleed: 3mm;
+  safe-inset: 5mm;
+  preview-ppi: 144ppi;
+
+  page front {
+    layer background {
+      rect paper {
+        at: -3mm -3mm;
+        size: 216mm 303mm;
+        fill: brand.paper;
+      }
+      rect top_band {
+        at: -3mm -3mm;
+        size: 216mm 54mm;
+        fill: brand.ink;
+      }
+      rect accent_stripe {
+        at: 15mm 54mm;
+        size: 180mm 2.5mm;
+        fill: brand.accent;
+      }
+    }
+    layer artwork {
+      image photo {
+        src: asset("assets/press.jpg");
+        at: 15mm 65mm;
+        size: 180mm 120mm;
+        fit: cover;
+        crop-anchor: center;
+      }
+    }
+    layer typography {
+      text heading {
+        content: "OMEGA OFFSET PRINTERS";
+        at: 15mm 18mm;
+        size: 180mm 26mm;
+        font-family: "Noto Sans";
+        font-size: 24pt;
+        font-weight: 800;
+        fill: white;
+        overflow: error;
+      }
+      text caption {
+        content: "Professional Printing Solutions — Books, Packaging & Industrial Print";
+        at: 15mm 196mm;
+        size: 180mm 18mm;
+        font-family: "Noto Sans";
+        font-size: 13pt;
+        font-weight: 700;
+        fill: brand.ink;
+        overflow: error;
+      }
+      text footer_note {
+        content: "Compiled natively with GSL v0.1 | Exact 210 x 297 mm Trim + 3 mm Bleed | CMYK Press Ready";
+        at: 15mm 272mm;
+        size: 180mm 12mm;
+        font-family: "Noto Sans";
+        font-size: 9.5pt;
+        fill: brand.muted;
+      }
+    }
+  }
+
+  output press {
+    format: pdf;
+    conformance: PDF/X-4;
+    minimum-effective-ppi: 250ppi;
+    crop-marks: true;
+    font-policy: embed-required;
+  }
+}

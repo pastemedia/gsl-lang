@@ -1,0 +1,46 @@
+{
+  "name": "gsl-language-support",
+  "displayName": "GSL \u2014 Graphic Styling Language",
+  "description": "Syntax highlighting, bracket matching, and snippets for GSL (.gsl) print-native graphic composition files.",
+  "version": "0.5.0",
+  "publisher": "omega-graphics",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "gsl",
+        "aliases": [
+          "GSL",
+          "Graphic Styling Language",
+          "gsl"
+        ],
+        "extensions": [
+          ".gsl"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "gsl",
+        "scopeName": "source.gsl",
+        "path": "./syntaxes/gsl.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "gsl.startLanguageServer",
+        "title": "GSL: Start Language Server (gsl lsp)"
+      }
+    ]
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:gsl"
+  ]
+}

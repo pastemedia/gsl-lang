@@ -1,0 +1,20 @@
+@version 0.1;
+
+#poster {
+  size: 210mm 297mm;
+  bleed: 3mm;
+}
+
+.heading {
+  at: 15mm 20mm;
+  size: 180mm 40mm;
+  font-family: "Noto Sans";
+  font-size: 24pt;
+  font-weight: 800;
+}
+
+#press {
+  at: 15mm 65mm;
+  size: 180mm 120mm;
+  fit: cover;
+}

@@ -1,0 +1,12 @@
+[package]
+name = "gsl-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+gsl-units = { path = "../gsl-units" }
+gsl-syntax = { path = "../gsl-syntax" }
+gsl-gir = { path = "../gsl-gir" }

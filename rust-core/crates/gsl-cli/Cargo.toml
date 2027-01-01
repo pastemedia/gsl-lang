@@ -1,0 +1,9 @@
+[package]
+name = "gsl-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gsl-units = { path = "../gsl-units" }
+gsl-syntax = { path = "../gsl-syntax" }

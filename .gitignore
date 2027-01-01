@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+.venv/
+venv/
+rust-core/target/
+*.tmp.pdf
+*.proof_src.png
+.DS_Store
+Thumbs.db

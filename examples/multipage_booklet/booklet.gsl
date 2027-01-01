@@ -1,0 +1,129 @@
+@version 0.2;
+
+@palette editorial {
+  ink: cmyk(100%, 76%, 0%, 24%);
+  coral: cmyk(0%, 78%, 70%, 0%);
+  paper: cmyk(0%, 0%, 0%, 0%);
+  tint: cmyk(6%, 4%, 0%, 2%);
+}
+
+@master running_chrome {
+  layer master_bg {
+    rect page_paper {
+      at: -3mm -3mm;
+      size: 154mm 216mm;
+      fill: editorial.paper;
+    }
+    rect header_rule {
+      at: 12mm 14mm;
+      size: 124mm 0.8mm;
+      fill: editorial.ink;
+    }
+    text folio {
+      content: "Omega Publishing • Page {{page_number}}";
+      at: 12mm 196mm;
+      size: 124mm 8mm;
+      font-family: "Noto Sans";
+      font-size: 8.5pt;
+      text-align: right;
+      fill: editorial.ink;
+    }
+  }
+}
+
+@template spec_card {
+  rect box {
+    at: 0mm 0mm;
+    size: 58mm 32mm;
+    radius: 3mm;
+    fill: editorial.tint;
+    stroke: editorial.ink;
+    stroke-width: 0.4mm;
+  }
+  text card_title {
+    content: "{{title}}";
+    at: 4mm 5mm;
+    size: 50mm 10mm;
+    font-family: "Noto Sans";
+    font-size: 11pt;
+    font-weight: 800;
+    fill: editorial.ink;
+  }
+  text card_metric {
+    content: "{{metric}}";
+    at: 4mm 17mm;
+    size: 50mm 10mm;
+    font-family: "Noto Sans";
+    font-size: 13pt;
+    font-weight: 700;
+    fill: editorial.coral;
+  }
+}
+
+document a5_booklet {
+  size: 148mm 210mm;
+  bleed: 3mm;
+  safe-inset: 10mm;
+  preview-ppi: 144ppi;
+
+  page cover {
+    master: running_chrome;
+    layer body {
+      text h1 {
+        content: "GSL v0.2 Print Engine";
+        at: 12mm 24mm;
+        size: 124mm 16mm;
+        font-family: "Noto Sans";
+        font-size: 20pt;
+        font-weight: 800;
+        fill: editorial.ink;
+      }
+      group feature_grid {
+        at: 12mm 52mm;
+        size: 124mm 80mm;
+        flow: grid;
+        columns: 2;
+        gap: 8mm;
+
+        use spec_card {
+          title: "Trim Precision";
+          metric: "Exact Rational mm";
+        }
+        use spec_card {
+          title: "Colour Pipeline";
+          metric: "Native CMYK + Spot";
+        }
+      }
+    }
+  }
+
+  page specs {
+    master: running_chrome;
+    layer body {
+      text h2 {
+        content: "Production Specifications";
+        at: 12mm 24mm;
+        size: 124mm 14mm;
+        font-family: "Noto Sans";
+        font-size: 18pt;
+        font-weight: 800;
+        fill: editorial.ink;
+      }
+      group stack {
+        at: 12mm 48mm;
+        size: 124mm 90mm;
+        flow: vertical;
+        gap: 6mm;
+
+        rect row1 {
+          size: 124mm 18mm;
+          fill: editorial.tint;
+        }
+        rect row2 {
+          size: 124mm 18mm;
+          fill: editorial.tint;
+        }
+      }
+    }
+  }
+}

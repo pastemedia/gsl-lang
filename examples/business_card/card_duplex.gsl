@@ -1,0 +1,103 @@
+@version 0.4;
+
+@palette brand {
+  navy: cmyk(100%, 76%, 0%, 28%);
+  gold: cmyk(0%, 35%, 95%, 5%);
+  cream: cmyk(2%, 2%, 5%, 0%);
+  slate: cmyk(0%, 0%, 0%, 75%);
+}
+
+@plate die-cut {
+  type: cutting;
+  ink-name: "DieCut";
+  overprint: true;
+}
+
+document business_card_duplex {
+  size: 90mm 55mm;
+  bleed: 3mm;
+  safe-inset: 4mm;
+  preview-ppi: 300ppi;
+
+  page front {
+    layer background {
+      rect base { at: -3mm -3mm; size: 96mm 61mm; fill: brand.cream; }
+      rect header { at: -3mm -3mm; size: 96mm 17mm; fill: brand.navy; }
+      rect rule { at: 0mm 14mm; size: 90mm 1.2mm; fill: brand.gold; }
+    }
+    layer typography {
+      text org {
+        content: "OMEGA OFFSET PRINTERS";
+        at: 6mm 4mm;
+        size: 78mm 8mm;
+        font-family: "Noto Sans";
+        font-size: 10pt;
+        font-weight: 800;
+        fill: white;
+      }
+      text services {
+        content: "Books, Packaging, Labels & Variable-Data Print";
+        at: 6mm 22mm;
+        size: 78mm 12mm;
+        font-family: "Noto Sans";
+        font-size: 8.5pt;
+        font-weight: 700;
+        fill: brand.navy;
+      }
+      text city {
+        content: "Imphal, Manipur, India";
+        at: 6mm 41mm;
+        size: 78mm 8mm;
+        font-family: "Noto Sans";
+        font-size: 8pt;
+        fill: brand.slate;
+      }
+    }
+    layer technical {
+      rect cutline {
+        at: 0mm 0mm;
+        size: 90mm 55mm;
+        fill: none;
+        stroke: spot("DieCut", 100%, #e11d48);
+        stroke-width: 0.15mm;
+        plate: die-cut;
+      }
+    }
+  }
+
+  page back {
+    layer background {
+      rect full_navy { at: -3mm -3mm; size: 96mm 61mm; fill: brand.navy; }
+      rect bottom_gold { at: -3mm 49mm; size: 96mm 9mm; fill: brand.gold; }
+    }
+    layer typography {
+      text back_brand {
+        content: "OMEGA OFFSET PRINTERS";
+        at: 6mm 18mm;
+        size: 78mm 10mm;
+        font-family: "Noto Sans";
+        font-size: 11pt;
+        font-weight: 800;
+        text-align: center;
+        fill: white;
+      }
+      text back_sub {
+        content: "Precision Print • Native CMYK • Imphal";
+        at: 6mm 30mm;
+        size: 78mm 8mm;
+        font-family: "Noto Sans";
+        font-size: 7.5pt;
+        text-align: center;
+        fill: brand.gold;
+      }
+    }
+  }
+
+  output press {
+    format: pdf;
+    conformance: PDF/X-4;
+    minimum-effective-ppi: 300ppi;
+    crop-marks: true;
+    font-policy: embed-required;
+  }
+}

@@ -1,0 +1,81 @@
+"""High-level GSL Python SDK facade for embedding in Omega Graphics SDK & desktop/server apps."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from .exporters.pdf_exporter import export_pdf
+from .exporters.raster_exporter import render_raster
+from .exporters.svg_exporter import export_svg
+from .gir import GIRDocument
+from .gpack import pack_gpack
+from .imposition import ImpositionSummary, impose_saddle_stitch, impose_step_and_repeat
+from .parser import parse_file, parse_source
+from .patch import apply_patches
+from .preflight import PreflightReport, run_preflight
+from .proofing import ProofReport, generate_soft_proof
+from .semantics import SemanticCompiler
+from .separations import SeparationReport, generate_separations
+
+
+class GSLProject:
+    """Ergonomic programmatic interface for compiling, patching, proofing, imposing, and exporting GSL."""
+
+    def __init__(self, source: str, base_dir: str | Path = ".", source_path: Optional[Path] = None, variables: Optional[Dict[str, str]] = None):
+        self.source = source
+        self.base_dir = Path(base_dir).resolve()
+        self.source_path = source_path
+        self.variables = dict(variables or {})
+        self._gir: Optional[GIRDocument] = None
+
+    @classmethod
+    def open(cls, path: str | Path, variables: Optional[Dict[str, str]] = None) -> "GSLProject":
+        p = Path(path).resolve()
+        return cls(source=p.read_text(encoding="utf-8"), base_dir=p.parent, source_path=p, variables=variables)
+
+    def compile(self, strict: bool = False) -> GIRDocument:
+        mod = parse_file(self.source_path) if self.source_path else parse_source(self.source)
+        comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables)
+        self._gir = comp.compile(mod, raw_source=self.source)
+        return self._gir
+
+    @property
+    def gir(self) -> GIRDocument:
+        if self._gir is None:
+            return self.compile()
+        return self._gir
+
+    def patch(self, ops: List[Dict[str, Any]]) -> "GSLProject":
+        self.source = apply_patches(self.source, ops)
+        self.source_path = None
+        self._gir = None
+        return self
+
+    def preflight(self, **kwargs) -> PreflightReport:
+        return run_preflight(self.gir, **kwargs)
+
+    def export_svg(self, out_path: str | Path, include_bleed: bool = False, page_index: int = 0) -> Path:
+        return export_svg(self.gir, out_path, page_index=page_index, include_bleed=include_bleed)
+
+    def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None) -> Path:
+        return export_pdf(self.gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks)
+
+    def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False, page_index: int = 0):
+        return render_raster(self.gir, out_path, fmt="png", ppi=ppi, page_index=page_index, include_bleed=include_bleed)
+
+    def proof(self, out_path: str | Path, **kwargs) -> ProofReport:
+        return generate_soft_proof(self.gir, out_path, **kwargs)
+
+    def separate(self, out_dir: str | Path, **kwargs) -> SeparationReport:
+        return generate_separations(self.gir, out_dir, **kwargs)
+
+    def impose(self, out_path: str | Path, mode: str = "step-and-repeat", **kwargs) -> ImpositionSummary:
+        if mode == "saddle-stitch":
+            return impose_saddle_stitch(self.gir, out_path, **kwargs)
+        return impose_step_and_repeat(self.gir, out_path, **kwargs)
+
+    def pack(self, out_gpack: str | Path) -> Path:
+        if self.source_path is None:
+            raise ValueError("pack() requires a file-backed GSLProject created with GSLProject.open()")
+        return pack_gpack(self.source_path, self.gir, out_gpack)

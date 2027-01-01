@@ -1,0 +1,772 @@
+"""Semantic checker, cascade, variables/VDP, master pages, templates, flow/grid layout, and AST -> GIR compiler (v0.2)."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import math
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from PIL import Image, ImageFont
+
+from .ast_nodes import (
+    ColorHexValue,
+    Declaration,
+    Directive,
+    FunctionValue,
+    IdentValue,
+    Module,
+    Node,
+    NumberValue,
+    ReferenceValue,
+    Rule,
+    StringValue,
+    ValueExpr,
+)
+from .color import GSLColor
+from .diagnostics import Diagnostic, ExitCode, GSLError, SourceSpan
+from .fonts import resolve_font
+from .gir import (
+    GIRBox,
+    GIRDocument,
+    GIRLayer,
+    GIRNode,
+    GIROutputProfile,
+    GIRPage,
+    GIRPlate,
+)
+from .registry import load_property_registry
+from .units import Length
+
+INHERITED_PROPS = frozenset({"font-family", "font-size", "font-weight", "fill", "line-height", "text-align"})
+_VAR_INTERP_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}")
+
+
+class SemanticCompiler:
+    def __init__(
+        self,
+        base_dir: str | Path = ".",
+        strict: bool = False,
+        variables: Optional[Dict[str, str]] = None,
+    ):
+        self.base_dir = Path(base_dir).resolve()
+        self.strict = strict
+        self.registry = load_property_registry()["properties"]
+        self.diagnostics: List[Diagnostic] = []
+        self.palettes: Dict[str, Dict[str, GSLColor]] = {}
+        self.plates: Dict[str, GIRPlate] = {}
+        self.masters: Dict[str, Directive] = {}
+        self.templates: Dict[str, Directive] = {}
+        self.variables: Dict[str, str] = dict(variables or {})
+        self.rules: List[Rule] = []
+        self.gsl_version: str = "0.2"
+
+    def _error(self, code: str, message: str, span: Optional[SourceSpan] = None, node_id: Optional[str] = None) -> None:
+        self.diagnostics.append(Diagnostic(code, "error", message, span=span, node_id=node_id))
+
+    def _warn(self, code: str, message: str, span: Optional[SourceSpan] = None, node_id: Optional[str] = None) -> None:
+        sev = "error" if self.strict else "warning"
+        self.diagnostics.append(Diagnostic(code, sev, message, span=span, node_id=node_id))
+
+    def _interpolate(self, text: str, local_vars: Optional[Dict[str, str]] = None) -> str:
+        env = dict(self.variables)
+        if local_vars:
+            env.update(local_vars)
+
+        def repl(m: re.Match) -> str:
+            key = m.group(1)
+            return env.get(key, m.group(0))
+
+        return _VAR_INTERP_RE.sub(repl, text)
+
+    # --- Value evaluators ---
+
+    def eval_length_mm(self, expr: ValueExpr, node_id: Optional[str] = None) -> float:
+        if not isinstance(expr, NumberValue):
+            self._error("GSL-TYPE-001", f"Expected length value, got {type(expr).__name__}", expr.span, node_id)
+            return 0.0
+        try:
+            return Length.from_value(expr.raw, expr.unit).mm
+        except ValueError as exc:
+            self._error("GSL-TYPE-002", str(exc), expr.span, node_id)
+            return 0.0
+
+    def eval_length_pt(self, expr: ValueExpr, node_id: Optional[str] = None) -> float:
+        if not isinstance(expr, NumberValue):
+            self._error("GSL-TYPE-001", f"Expected length value, got {type(expr).__name__}", expr.span, node_id)
+            return 12.0
+        try:
+            return Length.from_value(expr.raw, expr.unit).pt
+        except ValueError as exc:
+            self._error("GSL-TYPE-002", str(exc), expr.span, node_id)
+            return 12.0
+
+    def eval_length_pair_mm(self, values: List[ValueExpr], span: SourceSpan, node_id: Optional[str] = None) -> Tuple[float, float]:
+        if len(values) != 2:
+            self._error("GSL-TYPE-003", f"Expected 2 length values, got {len(values)}", span, node_id)
+            return (0.0, 0.0)
+        return (self.eval_length_mm(values[0], node_id), self.eval_length_mm(values[1], node_id))
+
+    def eval_density_ppi(self, expr: ValueExpr, node_id: Optional[str] = None) -> float:
+        if not isinstance(expr, NumberValue) or expr.unit != "ppi":
+            self._error("GSL-TYPE-004", "Expected raster density with 'ppi' unit (e.g. 300ppi)", expr.span, node_id)
+            return 144.0
+        if expr.value <= 0 or math.isnan(expr.value) or math.isinf(expr.value):
+            self._error("GSL-TYPE-005", f"Invalid ppi density: {expr.raw}", expr.span, node_id)
+            return 144.0
+        return float(expr.value)
+
+    def eval_number(self, expr: ValueExpr, min_val: Optional[float] = None, max_val: Optional[float] = None, node_id: Optional[str] = None) -> float:
+        if not isinstance(expr, NumberValue) or expr.unit not in (None, "%"):
+            self._error("GSL-TYPE-006", f"Expected numeric value, got {type(expr).__name__}", expr.span, node_id)
+            return 0.0
+        val = float(expr.value) / 100.0 if expr.unit == "%" else float(expr.value)
+        if math.isnan(val) or math.isinf(val):
+            self._error("GSL-TYPE-007", f"Non-finite number: {expr.raw}", expr.span, node_id)
+            return 0.0
+        if min_val is not None and val < min_val:
+            self._error("GSL-TYPE-008", f"Value {val} below minimum {min_val}", expr.span, node_id)
+        if max_val is not None and val > max_val:
+            self._error("GSL-TYPE-008", f"Value {val} above maximum {max_val}", expr.span, node_id)
+        return val
+
+    def eval_bool(self, expr: ValueExpr, node_id: Optional[str] = None) -> bool:
+        if isinstance(expr, IdentValue) and expr.name in ("true", "false"):
+            return expr.name == "true"
+        self._error("GSL-TYPE-009", "Expected boolean 'true' or 'false'", expr.span, node_id)
+        return False
+
+    def eval_asset(self, expr: ValueExpr, node_id: Optional[str] = None, local_vars: Optional[Dict[str, str]] = None) -> Optional[str]:
+        if isinstance(expr, FunctionValue) and expr.name == "asset":
+            if len(expr.args) != 1 or not isinstance(expr.args[0], StringValue):
+                self._error("GSL-TYPE-010", "asset() requires a single relative string path", expr.span, node_id)
+                return None
+            rel = self._interpolate(expr.args[0].value, local_vars)
+            if rel.startswith(("http://", "https://", "file://")):
+                self._error("GSL-SEC-001", f"Remote asset fetch forbidden by default: '{rel}'", expr.span, node_id)
+                return None
+            if Path(rel).is_absolute() or ".." in Path(rel).parts:
+                self._error("GSL-SEC-002", f"Asset path must stay within project directory: '{rel}'", expr.span, node_id)
+                return None
+            return rel
+        self._error("GSL-TYPE-011", 'Expected asset("relative/path") reference', expr.span, node_id)
+        return None
+
+    def eval_color(self, expr: ValueExpr, node_id: Optional[str] = None) -> GSLColor:
+        try:
+            if isinstance(expr, ColorHexValue):
+                return GSLColor.from_hex(expr.raw)
+            if isinstance(expr, IdentValue):
+                return GSLColor.from_named(expr.name)
+            if isinstance(expr, ReferenceValue):
+                pal = self.palettes.get(expr.namespace)
+                if pal is None:
+                    self._error("GSL-REF-001", f"Undefined palette '{expr.namespace}'", expr.span, node_id)
+                    return GSLColor.from_named("black")
+                if expr.member not in pal:
+                    self._error("GSL-REF-002", f"Undefined token '{expr.namespace}.{expr.member}'", expr.span, node_id)
+                    return GSLColor.from_named("black")
+                return pal[expr.member]
+            if isinstance(expr, FunctionValue):
+                fn = expr.name.lower()
+                if fn == "cmyk":
+                    if len(expr.args) != 4:
+                        raise ValueError("cmyk() requires 4 percentage channels")
+                    ch = [float(a.value) for a in expr.args if isinstance(a, NumberValue)]
+                    if len(ch) != 4:
+                        raise ValueError("cmyk() arguments must be numbers/percentages")
+                    return GSLColor.cmyk(*ch)
+                if fn in ("rgb", "rgba"):
+                    expected = 3 if fn == "rgb" else 4
+                    if len(expr.args) != expected:
+                        raise ValueError(f"{fn}() requires {expected} channels")
+                    nums = [float(a.value) for a in expr.args if isinstance(a, NumberValue)]
+                    if len(nums) != expected:
+                        raise ValueError(f"{fn}() arguments must be numeric")
+                    return GSLColor.rgb(nums[0], nums[1], nums[2], nums[3] if fn == "rgba" else 1.0)
+                if fn == "lab":
+                    if len(expr.args) != 3:
+                        raise ValueError("lab() requires 3 channels (L, a, b)")
+                    nums = [float(a.value) for a in expr.args if isinstance(a, NumberValue)]
+                    if len(nums) != 3:
+                        raise ValueError("lab() arguments must be numeric")
+                    return GSLColor.lab(*nums)
+                if fn == "spot":
+                    if not (1 <= len(expr.args) <= 3) or not isinstance(expr.args[0], StringValue):
+                        raise ValueError('spot() requires ("InkName", [tint%], [fallbackColor])')
+                    ink = expr.args[0].value
+                    tint = 100.0
+                    fb = None
+                    if len(expr.args) >= 2:
+                        if isinstance(expr.args[1], NumberValue):
+                            tint = float(expr.args[1].value)
+                        else:
+                            fb = self.eval_color(expr.args[1], node_id)
+                    if len(expr.args) == 3:
+                        fb = self.eval_color(expr.args[2], node_id)
+                    return GSLColor.spot(ink, tint, fb)
+                raise ValueError(f"Unsupported colour function '{expr.name}()'")
+        except ValueError as exc:
+            self._error("GSL-COLOR-001", str(exc), expr.span, node_id)
+            return GSLColor.from_named("black")
+
+        self._error("GSL-COLOR-002", f"Invalid colour expression: {type(expr).__name__}", expr.span, node_id)
+        return GSLColor.from_named("black")
+
+    # --- Cascade resolution ---
+
+    def _collect_declarations(
+        self,
+        node: Node,
+        inherited: Dict[str, Declaration],
+        skip_unknown_check: bool = False,
+    ) -> Dict[str, Declaration]:
+        resolved: Dict[str, Declaration] = dict(inherited)
+        explicit_decls: Dict[str, Declaration] = {}
+        for item in node.body:
+            if isinstance(item, Declaration):
+                explicit_decls[item.name] = item
+
+        classes: List[str] = []
+        if "class" in explicit_decls:
+            for v in explicit_decls["class"].values:
+                if isinstance(v, StringValue):
+                    classes.extend(v.value.split())
+                elif isinstance(v, IdentValue):
+                    classes.append(v.name)
+
+        matched: List[Tuple[int, int, Rule]] = []
+        for idx, r in enumerate(self.rules):
+            if r.selector_kind == "type" and r.selector == node.kind:
+                matched.append((1, idx, r))
+            elif r.selector_kind == "class" and r.selector[1:] in classes:
+                matched.append((10, idx, r))
+            elif r.selector_kind == "id" and r.selector[1:] == node.name:
+                matched.append((100, idx, r))
+
+        matched.sort(key=lambda t: (t[0], t[1]))
+        for _, _, r in matched:
+            for decl in r.body:
+                resolved[decl.name] = decl
+
+        for name, decl in explicit_decls.items():
+            resolved[name] = decl
+
+        if not skip_unknown_check:
+            for name, decl in explicit_decls.items():
+                if name not in self.registry:
+                    self._warn("GSL-PROP-001", f"Unknown property '{name}'", decl.span, node.name)
+                else:
+                    applies = self.registry[name].get("applies_to", [])
+                    if applies and node.kind not in applies:
+                        self._warn("GSL-PROP-002", f"Property '{name}' does not apply to '{node.kind}'", decl.span, node.name)
+
+        return resolved
+
+    def _extract_inherited(self, decls: Dict[str, Declaration]) -> Dict[str, Declaration]:
+        return {k: v for k, v in decls.items() if k in INHERITED_PROPS}
+
+    # --- Layout helpers ---
+
+    def _layout_text_node(self, node: GIRNode) -> None:
+        resolved = resolve_font(node.font_family, node.font_weight)
+        node.resolved_font_path = resolved.path
+        node.font_is_fallback = resolved.is_fallback
+
+        px_per_mm = 96.0 / 25.4
+        font_px = max(6, int(round(node.font_size_pt * (96.0 / 72.0))))
+        max_w_px = node.w_mm * px_per_mm if node.w_mm > 0 else 1e9
+        max_h_px = node.h_mm * px_per_mm if node.h_mm > 0 else 1e9
+
+        pil_font = None
+        if resolved.path:
+            try:
+                pil_font = ImageFont.truetype(resolved.path, font_px)
+            except Exception:
+                pil_font = None
+
+        def measure_width(txt: str) -> float:
+            if pil_font is not None:
+                return float(pil_font.getlength(txt))
+            return len(txt) * font_px * 0.56
+
+        wrapped: List[str] = []
+        for para in node.content.split("\n"):
+            words = para.split(" ")
+            cur = ""
+            for w in words:
+                cand = f"{cur} {w}".strip() if cur else w
+                if measure_width(cand) <= max_w_px or not cur:
+                    cur = cand
+                else:
+                    wrapped.append(cur)
+                    cur = w
+            wrapped.append(cur)
+
+        node.wrapped_lines = wrapped
+        line_h_px = font_px * node.line_height
+        total_h_px = len(wrapped) * line_h_px
+        max_line_w_px = max((measure_width(ln) for ln in wrapped), default=0.0)
+
+        overflowed = (node.h_mm > 0 and total_h_px > max_h_px + 1.5) or (
+            node.w_mm > 0 and max_line_w_px > max_w_px + 1.5
+        )
+        node.overflowed = overflowed
+        if overflowed and node.overflow == "error":
+            self._error(
+                "GSL-LAYOUT-001",
+                f"Text overflow in node '{node.id}' (required {total_h_px/px_per_mm:.1f}mm height, box is {node.h_mm:.1f}mm)",
+                node.source_span,
+                node.id,
+            )
+
+    def _inspect_image_node(self, node: GIRNode) -> None:
+        if not node.src:
+            return
+        img_path = (self.base_dir / node.src).resolve()
+        if not img_path.exists():
+            return
+        try:
+            with Image.open(img_path) as im:
+                px_w, px_h = im.size
+            node.source_px_size = (px_w, px_h)
+            if node.w_mm > 0 and node.h_mm > 0:
+                w_in = node.w_mm / 25.4
+                h_in = node.h_mm / 25.4
+                if node.fit == "cover":
+                    scale = max((w_in / px_w), (h_in / px_h))
+                    node.effective_ppi = 1.0 / scale if scale > 0 else 0.0
+                elif node.fit == "contain":
+                    scale = min((w_in / px_w), (h_in / px_h))
+                    node.effective_ppi = 1.0 / scale if scale > 0 else 0.0
+                else:
+                    node.effective_ppi = min(px_w / w_in, px_h / h_in)
+        except Exception as exc:
+            self._error("GSL-ASSET-002", f"Failed to decode raster asset '{node.src}': {exc}", node.source_span, node.id)
+
+    def _apply_group_flow(self, gn: GIRNode, decls: Dict[str, Declaration]) -> None:
+        """Compute deterministic child coordinates for flow: vertical | horizontal | grid."""
+        flow = "none"
+        if "flow" in decls and isinstance(decls["flow"].values[0], IdentValue):
+            flow = decls["flow"].values[0].name
+        if flow == "none" or not gn.children:
+            return
+
+        gap = self.eval_length_mm(decls["gap"].values[0], gn.id) if "gap" in decls else 0.0
+        pad = self.eval_length_mm(decls["padding"].values[0], gn.id) if "padding" in decls else 0.0
+
+        if flow == "vertical":
+            cur_y = pad
+            for ch in gn.children:
+                ch.x_mm = pad
+                ch.y_mm = cur_y
+                cur_y += ch.h_mm + gap
+        elif flow == "horizontal":
+            cur_x = pad
+            for ch in gn.children:
+                ch.x_mm = cur_x
+                ch.y_mm = pad
+                cur_x += ch.w_mm + gap
+        elif flow == "grid":
+            cols = max(1, int(self.eval_number(decls["columns"].values[0], 1, 24, gn.id))) if "columns" in decls else 2
+            cell_w = (gn.w_mm - 2 * pad - gap * (cols - 1)) / cols if gn.w_mm > 0 else None
+            row_y = pad
+            row_max_h = 0.0
+            for idx, ch in enumerate(gn.children):
+                col_idx = idx % cols
+                if col_idx == 0 and idx > 0:
+                    row_y += row_max_h + gap
+                    row_max_h = 0.0
+                if cell_w is not None and ch.w_mm == 0:
+                    ch.w_mm = cell_w
+                stride_w = cell_w if cell_w is not None else ch.w_mm
+                ch.x_mm = pad + col_idx * (stride_w + gap)
+                ch.y_mm = row_y
+                row_max_h = max(row_max_h, ch.h_mm)
+
+    # --- Node builders ---
+
+    def _compile_graphic_node(
+        self,
+        ast_node: Node,
+        inherited: Dict[str, Declaration],
+        local_vars: Optional[Dict[str, str]] = None,
+    ) -> GIRNode:
+        # Handle `use <template_name> { at: ...; param: "val"; }`
+        if ast_node.kind == "use":
+            tpl = self.templates.get(ast_node.name)
+            if tpl is None or tpl.body is None:
+                self._error("GSL-TPL-001", f"Undefined @template '{ast_node.name}'", ast_node.span, ast_node.name)
+                return GIRNode(id=ast_node.name, kind="group", source_span=ast_node.span)
+            decls = self._collect_declarations(ast_node, inherited, skip_unknown_check=True)
+            child_vars = dict(local_vars or {})
+            for item in ast_node.body:
+                if isinstance(item, Declaration) and item.name not in ("at", "size", "opacity", "visible"):
+                    v0 = item.values[0]
+                    if isinstance(v0, StringValue):
+                        child_vars[item.name] = self._interpolate(v0.value, local_vars)
+                    elif isinstance(v0, NumberValue):
+                        child_vars[item.name] = f"{v0.raw}{v0.unit or ''}"
+                    elif isinstance(v0, IdentValue):
+                        child_vars[item.name] = v0.name
+            gn = GIRNode(id=f"use_{ast_node.name}", kind="group", source_span=ast_node.span)
+            if "at" in decls:
+                gn.x_mm, gn.y_mm = self.eval_length_pair_mm(decls["at"].values, decls["at"].span, ast_node.name)
+            if "opacity" in decls:
+                gn.opacity = self.eval_number(decls["opacity"].values[0], 0.0, 1.0, ast_node.name)
+            if "visible" in decls:
+                gn.visible = self.eval_bool(decls["visible"].values[0], ast_node.name)
+            for sub in tpl.body:
+                if isinstance(sub, Node):
+                    gn.children.append(self._compile_graphic_node(sub, inherited, child_vars))
+            return gn
+
+        decls = self._collect_declarations(ast_node, inherited)
+        child_inherited = self._extract_inherited(decls)
+
+        gn = GIRNode(id=ast_node.name, kind=ast_node.kind, source_span=ast_node.span)
+
+        if "at" in decls:
+            gn.x_mm, gn.y_mm = self.eval_length_pair_mm(decls["at"].values, decls["at"].span, ast_node.name)
+        if "size" in decls:
+            gn.w_mm, gn.h_mm = self.eval_length_pair_mm(decls["size"].values, decls["size"].span, ast_node.name)
+        if "to" in decls:
+            gn.to_x_mm, gn.to_y_mm = self.eval_length_pair_mm(decls["to"].values, decls["to"].span, ast_node.name)
+        if "radius" in decls:
+            gn.radius_mm = self.eval_length_mm(decls["radius"].values[0], ast_node.name)
+        if "opacity" in decls:
+            gn.opacity = self.eval_number(decls["opacity"].values[0], 0.0, 1.0, ast_node.name)
+        if "blend" in decls and isinstance(decls["blend"].values[0], IdentValue):
+            gn.blend = decls["blend"].values[0].name
+        if "visible" in decls:
+            gn.visible = self.eval_bool(decls["visible"].values[0], ast_node.name)
+        if "overprint" in decls:
+            gn.overprint = self.eval_bool(decls["overprint"].values[0], ast_node.name)
+        if "plate" in decls and isinstance(decls["plate"].values[0], IdentValue):
+            plate_id = decls["plate"].values[0].name
+            if plate_id not in self.plates:
+                self._error("GSL-PLATE-001", f"Undefined technical plate '{plate_id}'", decls["plate"].span, ast_node.name)
+            else:
+                gn.plate = plate_id
+                gn.overprint = gn.overprint or self.plates[plate_id].overprint
+
+        if "fill" in decls:
+            gn.fill = self.eval_color(decls["fill"].values[0], ast_node.name)
+        elif ast_node.kind in ("rect", "circle", "ellipse", "path", "text"):
+            gn.fill = GSLColor.from_named("black")
+
+        if "stroke" in decls:
+            gn.stroke = self.eval_color(decls["stroke"].values[0], ast_node.name)
+        if "stroke-width" in decls:
+            gn.stroke_width_mm = self.eval_length_mm(decls["stroke-width"].values[0], ast_node.name)
+
+        if ast_node.kind == "path" and "d" in decls:
+            v = decls["d"].values[0]
+            if isinstance(v, StringValue):
+                gn.path_d = v.value
+            else:
+                self._error("GSL-TYPE-012", "path 'd' property must be a string", v.span, ast_node.name)
+
+        if ast_node.kind == "text":
+            if "content" in decls and isinstance(decls["content"].values[0], StringValue):
+                gn.content = self._interpolate(decls["content"].values[0].value, local_vars)
+            if "font-family" in decls and isinstance(decls["font-family"].values[0], StringValue):
+                gn.font_family = decls["font-family"].values[0].value
+            if "font-size" in decls:
+                gn.font_size_pt = self.eval_length_pt(decls["font-size"].values[0], ast_node.name)
+            if "font-weight" in decls:
+                fw = decls["font-weight"].values[0]
+                if isinstance(fw, NumberValue):
+                    gn.font_weight = int(fw.value)
+                elif isinstance(fw, IdentValue):
+                    gn.font_weight = 700 if fw.name == "bold" else 400
+            if "line-height" in decls:
+                gn.line_height = self.eval_number(decls["line-height"].values[0], 0.5, 5.0, ast_node.name)
+            if "text-align" in decls and isinstance(decls["text-align"].values[0], IdentValue):
+                gn.text_align = decls["text-align"].values[0].name
+            if "overflow" in decls and isinstance(decls["overflow"].values[0], IdentValue):
+                gn.overflow = decls["overflow"].values[0].name
+            self._layout_text_node(gn)
+
+        if ast_node.kind == "image":
+            if "src" in decls:
+                gn.src = self.eval_asset(decls["src"].values[0], ast_node.name, local_vars)
+            if "fit" in decls and isinstance(decls["fit"].values[0], IdentValue):
+                gn.fit = decls["fit"].values[0].name
+            if "crop-anchor" in decls and isinstance(decls["crop-anchor"].values[0], IdentValue):
+                gn.crop_anchor = decls["crop-anchor"].values[0].name
+            if "brightness" in decls:
+                gn.brightness = self.eval_number(decls["brightness"].values[0], 0.0, 3.0, ast_node.name)
+            if "contrast" in decls:
+                gn.contrast = self.eval_number(decls["contrast"].values[0], 0.0, 3.0, ast_node.name)
+            if "grayscale" in decls:
+                gn.grayscale = self.eval_bool(decls["grayscale"].values[0], ast_node.name)
+            if "blur" in decls:
+                gn.blur_mm = self.eval_length_mm(decls["blur"].values[0], ast_node.name)
+            if "clip-radius" in decls:
+                gn.clip_radius_mm = self.eval_length_mm(decls["clip-radius"].values[0], ast_node.name)
+            self._inspect_image_node(gn)
+
+        for item in ast_node.body:
+            if isinstance(item, Node):
+                gn.children.append(self._compile_graphic_node(item, child_inherited, local_vars))
+
+        if ast_node.kind == "group":
+            self._apply_group_flow(gn, decls)
+
+        return gn
+
+    def _compile_layer(self, ast_layer: Node, inherited: Dict[str, Declaration], local_vars: Optional[Dict[str, str]] = None) -> GIRLayer:
+        decls = self._collect_declarations(ast_layer, inherited)
+        child_inherited = self._extract_inherited(decls)
+        layer = GIRLayer(id=ast_layer.name, source_span=ast_layer.span)
+        if "visible" in decls:
+            layer.visible = self.eval_bool(decls["visible"].values[0], ast_layer.name)
+        if "locked" in decls:
+            layer.locked = self.eval_bool(decls["locked"].values[0], ast_layer.name)
+        if "opacity" in decls:
+            layer.opacity = self.eval_number(decls["opacity"].values[0], 0.0, 1.0, ast_layer.name)
+        if "blend" in decls and isinstance(decls["blend"].values[0], IdentValue):
+            layer.blend = decls["blend"].values[0].name
+        if "isolation" in decls and isinstance(decls["isolation"].values[0], IdentValue):
+            layer.isolation = decls["isolation"].values[0].name
+
+        for item in ast_layer.body:
+            if isinstance(item, Node):
+                layer.nodes.append(self._compile_graphic_node(item, child_inherited, local_vars))
+        return layer
+
+    def _compile_page(
+        self,
+        ast_page: Node,
+        doc_size_mm: Tuple[float, float],
+        doc_bleed_mm: float,
+        doc_safe_mm: float,
+        inherited: Dict[str, Declaration],
+        page_number: int,
+    ) -> GIRPage:
+        decls = self._collect_declarations(ast_page, inherited)
+        child_inherited = self._extract_inherited(decls)
+        page_vars = {"page_number": str(page_number), "page_id": ast_page.name}
+
+        w_mm, h_mm = doc_size_mm
+        if "size" in decls:
+            w_mm, h_mm = self.eval_length_pair_mm(decls["size"].values, decls["size"].span, ast_page.name)
+        bleed_mm = self.eval_length_mm(decls["bleed"].values[0], ast_page.name) if "bleed" in decls else doc_bleed_mm
+        safe_mm = self.eval_length_mm(decls["safe-inset"].values[0], ast_page.name) if "safe-inset" in decls else doc_safe_mm
+
+        trim_box = GIRBox(0.0, 0.0, w_mm, h_mm)
+        bleed_box = GIRBox(-bleed_mm, -bleed_mm, w_mm + 2 * bleed_mm, h_mm + 2 * bleed_mm)
+        safe_box = GIRBox(safe_mm, safe_mm, max(0.0, w_mm - 2 * safe_mm), max(0.0, h_mm - 2 * safe_mm))
+
+        layers: List[GIRLayer] = []
+        master_name: Optional[str] = None
+
+        # Prepend @master layers if declared
+        if "master" in decls and isinstance(decls["master"].values[0], IdentValue):
+            master_name = decls["master"].values[0].name
+            m_dir = self.masters.get(master_name)
+            if m_dir is None or m_dir.body is None:
+                self._error("GSL-MASTER-001", f"Undefined @master '{master_name}'", decls["master"].span, ast_page.name)
+            else:
+                m_implicit: List[GIRNode] = []
+                for m_item in m_dir.body:
+                    if isinstance(m_item, Node):
+                        if m_item.kind == "layer":
+                            layers.append(self._compile_layer(m_item, child_inherited, page_vars))
+                        else:
+                            m_implicit.append(self._compile_graphic_node(m_item, child_inherited, page_vars))
+                if m_implicit:
+                    layers.append(GIRLayer(id=f"master_{master_name}", nodes=m_implicit))
+
+        implicit_nodes: List[GIRNode] = []
+        for item in ast_page.body:
+            if isinstance(item, Node):
+                if item.kind == "layer":
+                    layers.append(self._compile_layer(item, child_inherited, page_vars))
+                else:
+                    implicit_nodes.append(self._compile_graphic_node(item, child_inherited, page_vars))
+
+        if implicit_nodes:
+            layers.append(GIRLayer(id="default", nodes=implicit_nodes))
+
+        return GIRPage(
+            id=ast_page.name,
+            trim_box=trim_box,
+            bleed_box=bleed_box,
+            safe_box=safe_box,
+            bleed_mm=bleed_mm,
+            safe_inset_mm=safe_mm,
+            master=master_name,
+            layers=layers,
+            source_span=ast_page.span,
+        )
+
+    def _compile_output(self, ast_out: Node) -> GIROutputProfile:
+        decls = self._collect_declarations(ast_out, {})
+        prof = GIROutputProfile(id=ast_out.name)
+        if "format" in decls and isinstance(decls["format"].values[0], IdentValue):
+            prof.format = decls["format"].values[0].name
+        if "conformance" in decls:
+            v = decls["conformance"].values[0]
+            prof.conformance = v.value if isinstance(v, StringValue) else (v.name if isinstance(v, IdentValue) else None)
+        if "output-intent" in decls:
+            prof.output_intent = self.eval_asset(decls["output-intent"].values[0], ast_out.name)
+        if "minimum-effective-ppi" in decls:
+            prof.minimum_effective_ppi = self.eval_density_ppi(decls["minimum-effective-ppi"].values[0], ast_out.name)
+        if "crop-marks" in decls:
+            prof.crop_marks = self.eval_bool(decls["crop-marks"].values[0], ast_out.name)
+        if "font-policy" in decls and isinstance(decls["font-policy"].values[0], IdentValue):
+            prof.font_policy = decls["font-policy"].values[0].name
+        return prof
+
+    # --- Top-level compile ---
+
+    def compile(self, module: Module, raw_source: Optional[str] = None) -> GIRDocument:
+        doc_node: Optional[Node] = None
+
+        for item in module.items:
+            if isinstance(item, Directive):
+                if item.name == "version" and item.args:
+                    v = item.args[0]
+                    self.gsl_version = v.raw if isinstance(v, NumberValue) else str(v)
+                elif item.name == "var":
+                    # @var name "value"; or @vars { name: "value"; }
+                    if len(item.args) >= 2 and isinstance(item.args[0], IdentValue):
+                        k = item.args[0].name
+                        if k not in self.variables:
+                            v0 = item.args[1]
+                            self.variables[k] = v0.value if isinstance(v0, StringValue) else (v0.raw if isinstance(v0, NumberValue) else str(v0))
+                    elif item.body is not None:
+                        for sub in item.body:
+                            if isinstance(sub, Declaration) and sub.name not in self.variables:
+                                v0 = sub.values[0]
+                                self.variables[sub.name] = v0.value if isinstance(v0, StringValue) else (v0.raw if isinstance(v0, NumberValue) else str(v0))
+                elif item.name == "palette":
+                    if not item.args or not isinstance(item.args[0], IdentValue) or item.body is None:
+                        self._error("GSL-DIR-001", "@palette requires a name and block", item.span)
+                        continue
+                    pname = item.args[0].name
+                    pmap: Dict[str, GSLColor] = {}
+                    for sub in item.body:
+                        if isinstance(sub, Declaration):
+                            pmap[sub.name] = self.eval_color(sub.values[0], pname)
+                    self.palettes[pname] = pmap
+                elif item.name == "plate":
+                    if not item.args or not isinstance(item.args[0], IdentValue) or item.body is None:
+                        self._error("GSL-DIR-002", "@plate requires a name and block", item.span)
+                        continue
+                    pid = item.args[0].name
+                    p_type = "spot"
+                    ink_name = pid
+                    overprint = True
+                    choke_mm = 0.0
+                    for sub in item.body:
+                        if isinstance(sub, Declaration):
+                            if sub.name == "type" and isinstance(sub.values[0], IdentValue):
+                                p_type = sub.values[0].name
+                            elif sub.name == "ink-name" and isinstance(sub.values[0], StringValue):
+                                ink_name = sub.values[0].value
+                            elif sub.name == "overprint":
+                                overprint = self.eval_bool(sub.values[0], pid)
+                            elif sub.name == "choke":
+                                choke_mm = self.eval_length_mm(sub.values[0], pid)
+                    self.plates[pid] = GIRPlate(id=pid, plate_type=p_type, ink_name=ink_name, overprint=overprint, choke_mm=choke_mm)
+                elif item.name == "master":
+                    if not item.args or not isinstance(item.args[0], IdentValue) or item.body is None:
+                        self._error("GSL-DIR-003", "@master requires a name and block", item.span)
+                        continue
+                    self.masters[item.args[0].name] = item
+                elif item.name == "template":
+                    if not item.args or not isinstance(item.args[0], IdentValue) or item.body is None:
+                        self._error("GSL-DIR-004", "@template requires a name and block", item.span)
+                        continue
+                    self.templates[item.args[0].name] = item
+            elif isinstance(item, Rule):
+                self.rules.append(item)
+            elif isinstance(item, Node) and item.kind == "document":
+                if doc_node is not None:
+                    self._error("GSL-DOC-001", "Multiple document nodes in one module are not supported", item.span)
+                doc_node = item
+
+        if doc_node is None:
+            self._error("GSL-DOC-002", "No 'document <id> { ... }' node found in module")
+            raise GSLError(self.diagnostics, ExitCode.SYNTAX_OR_TYPE_ERROR)
+
+        for item in doc_node.body:
+            if isinstance(item, Rule):
+                self.rules.append(item)
+
+        doc_decls = self._collect_declarations(doc_node, {})
+        doc_inherited = self._extract_inherited(doc_decls)
+
+        size_mm = (210.0, 297.0)
+        if "size" in doc_decls:
+            size_mm = self.eval_length_pair_mm(doc_decls["size"].values, doc_decls["size"].span, doc_node.name)
+        else:
+            self._warn("GSL-DOC-003", "Document omits 'size'; defaulting to A4 (210mm 297mm)", doc_node.span, doc_node.name)
+
+        bleed_mm = self.eval_length_mm(doc_decls["bleed"].values[0], doc_node.name) if "bleed" in doc_decls else 0.0
+        safe_mm = self.eval_length_mm(doc_decls["safe-inset"].values[0], doc_node.name) if "safe-inset" in doc_decls else 0.0
+        preview_ppi = self.eval_density_ppi(doc_decls["preview-ppi"].values[0], doc_node.name) if "preview-ppi" in doc_decls else 144.0
+        working_profile = self.eval_asset(doc_decls["working-profile"].values[0], doc_node.name) if "working-profile" in doc_decls else None
+
+        pages: List[GIRPage] = []
+        outputs: Dict[str, GIROutputProfile] = {}
+
+        page_counter = 0
+        for item in doc_node.body:
+            if isinstance(item, Node):
+                if item.kind == "page":
+                    page_counter += 1
+                    pages.append(self._compile_page(item, size_mm, bleed_mm, safe_mm, doc_inherited, page_counter))
+                elif item.kind == "output":
+                    op = self._compile_output(item)
+                    outputs[op.id] = op
+
+        if not pages:
+            direct_nodes = [
+                self._compile_graphic_node(item, doc_inherited)
+                for item in doc_node.body
+                if isinstance(item, Node) and item.kind not in ("page", "output")
+            ]
+            trim_box = GIRBox(0.0, 0.0, size_mm[0], size_mm[1])
+            bleed_box = GIRBox(-bleed_mm, -bleed_mm, size_mm[0] + 2 * bleed_mm, size_mm[1] + 2 * bleed_mm)
+            safe_box = GIRBox(safe_mm, safe_mm, max(0.0, size_mm[0] - 2 * safe_mm), max(0.0, size_mm[1] - 2 * safe_mm))
+            pages.append(
+                GIRPage(
+                    id="page-1",
+                    trim_box=trim_box,
+                    bleed_box=bleed_box,
+                    safe_box=safe_box,
+                    bleed_mm=bleed_mm,
+                    safe_inset_mm=safe_mm,
+                    layers=[GIRLayer(id="default", nodes=direct_nodes)],
+                )
+            )
+
+        errors = [d for d in self.diagnostics if d.severity == "error"]
+        if errors:
+            raise GSLError(self.diagnostics, ExitCode.SYNTAX_OR_TYPE_ERROR)
+
+        src_bytes = (raw_source or module.file).encode("utf-8")
+        source_hash = hashlib.sha256(src_bytes).hexdigest()
+
+        return GIRDocument(
+            gir_version="0.2",
+            gsl_version=self.gsl_version,
+            source_hash=source_hash,
+            base_dir=str(self.base_dir),
+            id=doc_node.name,
+            size_mm=size_mm,
+            bleed_mm=bleed_mm,
+            safe_inset_mm=safe_mm,
+            preview_ppi=preview_ppi,
+            working_profile=working_profile,
+            palettes=self.palettes,
+            plates=self.plates,
+            pages=pages,
+            outputs=outputs,
+        )

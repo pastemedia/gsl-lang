@@ -1,0 +1,41 @@
+(* GSL — Graphic Styling Language v0.1 Formal Grammar (ISO EBNF) *)
+
+module      = { directive | declaration | node | rule } ;
+
+directive   = "@" IDENT { value } ( ";" | block ) ;
+
+node        = node_kind IDENT block ;
+node_kind   = "document" | "page" | "layer" | "group"
+            | "rect" | "circle" | "ellipse" | "line" | "path"
+            | "text" | "image" | "mask" | "output" ;
+
+rule        = selector block ;
+selector    = "#" IDENT
+            | "." IDENT
+            | IDENT ;
+
+block       = "{" { declaration | node | rule } "}" ;
+
+declaration = IDENT ":" value_list ";" ;
+
+value_list  = value { [ "," ] value } ;
+
+value       = NUMBER [ UNIT ]
+            | STRING
+            | COLOR_HEX
+            | reference
+            | function
+            | IDENT ;
+
+function    = IDENT "(" [ value_list ] ")" ;
+
+reference   = IDENT "." IDENT ;
+
+(* Lexical tokens *)
+IDENT       = ( LETTER | "_" ) { LETTER | DIGIT | "_" | "-" } ;
+NUMBER      = [ "-" | "+" ] DIGIT { DIGIT } [ "." DIGIT { DIGIT } ] ;
+UNIT        = "mm" | "cm" | "in" | "pt" | "px" | "ppi" | "deg" | "rad" | "%" ;
+COLOR_HEX   = "#" HEX_DIGIT HEX_DIGIT HEX_DIGIT
+              [ HEX_DIGIT [ HEX_DIGIT HEX_DIGIT [ HEX_DIGIT HEX_DIGIT ] ] ] ;
+STRING      = '"' { CHAR_NOT_QUOTE | ESCAPE_SEQ } '"' ;
+COMMENT     = "/*" { ANY_CHAR } "*/" | "//" { CHAR_NOT_NEWLINE } ;

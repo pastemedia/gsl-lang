@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GSL Studio v0.2 — Interactive Graphic Styling Language IDE</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-2: #111827;
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--border);
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 0.02em;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--accent);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  select, button {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--accent); }
+  button.primary {
+    background: #0284c7;
+    border-color: #0ea5e9;
+    font-weight: 600;
+  }
+  label.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    min-height: 0;
+  }
+  .pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--border);
+  }
+  .pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  textarea#editor {
+    flex: 1;
+    width: 100%;
+    background: #0b1120;
+    color: #e2e8f0;
+    border: none;
+    outline: none;
+    resize: none;
+    padding: 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    tab-size: 2;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+  }
+  .tab {
+    padding: 4px 10px;
+    border-radius: 5px;
+    font-size: 12px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+  }
+  .tab.active {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: var(--text);
+  }
+  .preview-wrap {
+    flex: 1;
+    overflow: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+  }
+  .canvas-frame {
+    background: #fff;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    max-width: 100%;
+    max-height: 100%;
+    display: flex;
+  }
+  .canvas-frame svg {
+    display: block;
+    max-width: 100%;
+    max-height: 72vh;
+    height: auto;
+  }
+  pre#girOut, div#preflightOut {
+    flex: 1;
+    margin: 0;
+    padding: 14px;
+    overflow: auto;
+    background: #0b1120;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    display: none;
+  }
+  .status-bar {
+    padding: 6px 14px;
+    background: var(--panel-2);
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .diag-item {
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 6px;
+    border-left: 3px solid var(--ok);
+    background: var(--panel);
+    font-family: inherit;
+  }
+  .diag-item.error { border-left-color: var(--err); }
+  .diag-item.warning { border-left-color: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>GSL Studio</span>
+    <span class="badge">v0.2 • Offline Print IDE</span>
+  </div>
+  <div class="toolbar">
+    <select id="templateSelect" title="Load GSL template">
+      <option value="poster">A4 Print Poster (210×297mm)</option>
+      <option value="card">Business Card (90×55mm + DieCut)</option>
+      <option value="cert">VDP Certificate (297×210mm)</option>
+    </select>
+    <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Trim/Bleed/Safe Guides</label>
+    <button id="btnDownloadSvg" class="primary">Export SVG</button>
+    <button id="btnDownloadGsl">Download .gsl</button>
+  </div>
+</header>
+
+<main>
+  <section class="pane">
+    <div class="pane-header">
+      <span>SOURCE (.gsl)</span>
+      <span id="metaMetrics">210 × 297 mm • 300 ppi = 2480 × 3508 px</span>
+    </div>
+    <textarea id="editor" spellcheck="false"></textarea>
+  </section>
+
+  <section class="pane" style="border-right:none;">
+    <div class="pane-header">
+      <div class="tabs">
+        <button class="tab active" data-view="preview">Live Canvas</button>
+        <button class="tab" data-view="gir">GIR v0.2 JSON</button>
+        <button class="tab" data-view="preflight">Preflight</button>
+      </div>
+      <span id="preflightBadge" style="color:var(--ok);font-weight:600;">PREFLIGHT PASS</span>
+    </div>
+    <div id="previewWrap" class="preview-wrap">
+      <div id="canvasFrame" class="canvas-frame"></div>
+    </div>
+    <pre id="girOut"></pre>
+    <div id="preflightOut"></div>
+  </section>
+</main>
+
+<footer class="status-bar">
+  <span id="statusText">Ready • Standalone GSL Browser Runtime (No External Dependencies)</span>
+  <span>ADR-001 • 1 in = 25.4 mm = 72 pt = 96 px</span>
+</footer>
+
+<script>
+const TEMPLATES = {
+  poster: `@version 0.2;
+
+@palette brand {
+  ink: cmyk(100%, 76%, 0%, 18%);
+  accent: cmyk(0%, 90%, 85%, 0%);
+  paper: cmyk(0%, 0%, 0%, 0%);
+  muted: cmyk(0%, 0%, 0%, 60%);
+}
+
+document poster {
+  size: 210mm 297mm;
+  bleed: 3mm;
+  safe-inset: 8mm;
+
+  page front {
+    layer background {
+      rect paper {
+        at: -3mm -3mm;
+        size: 216mm 303mm;
+        fill: brand.paper;
+      }
+      rect header_band {
+        at: -3mm -3mm;
+        size: 216mm 56mm;
+        fill: brand.ink;
+      }
+      rect accent_rule {
+        at: 15mm 56mm;
+        size: 180mm 3mm;
+        fill: brand.accent;
+      }
+    }
+    layer artwork {
+      rect hero_frame {
+        at: 15mm 70mm;
+        size: 180mm 110mm;
+        radius: 3mm;
+        fill: #0f172a;
+      }
+      rect c_bar { at: 28mm 84mm; size: 154mm 14mm; radius: 7mm; fill: cmyk(100%, 0%, 0%, 0%); }
+      rect m_bar { at: 28mm 106mm; size: 154mm 14mm; radius: 7mm; fill: cmyk(0%, 100%, 0%, 0%); }
+      rect y_bar { at: 28mm 128mm; size: 154mm 14mm; radius: 7mm; fill: cmyk(0%, 0%, 100%, 0%); }
+      rect k_bar { at: 28mm 150mm; size: 154mm 14mm; radius: 7mm; fill: cmyk(0%, 0%, 0%, 90%); }
+    }
+    layer typography {
+      text heading {
+        content: "OMEGA OFFSET PRINTERS";
+        at: 15mm 20mm;
+        size: 180mm 24mm;
+        font-size: 24pt;
+        font-weight: 800;
+        fill: white;
+      }
+      text caption {
+        content: "Standalone Print-Native Composition with GSL v0.2";
+        at: 15mm 194mm;
+        size: 180mm 16mm;
+        font-size: 13pt;
+        font-weight: 700;
+        fill: brand.ink;
+      }
+      text note {
+        content: "210 x 297 mm Trim • 3 mm Bleed • Native CMYK & Spot Separations";
+        at: 15mm 274mm;
+        size: 180mm 10mm;
+        font-size: 9pt;
+        fill: brand.muted;
+      }
+    }
+  }
+}`,
+  card: `@version 0.2;
+
+@palette brand {
+  navy: cmyk(100%, 76%, 0%, 28%);
+  gold: cmyk(0%, 35%, 95%, 5%);
+  cream: cmyk(2%, 2%, 5%, 0%);
+  slate: cmyk(0%, 0%, 0%, 70%);
+}
+
+document business_card {
+  size: 90mm 55mm;
+  bleed: 3mm;
+  safe-inset: 4mm;
+
+  page front {
+    layer background {
+      rect base { at: -3mm -3mm; size: 96mm 61mm; fill: brand.cream; }
+      rect band { at: -3mm -3mm; size: 96mm 17mm; fill: brand.navy; }
+      rect gold_rule { at: 0mm 14mm; size: 90mm 1.2mm; fill: brand.gold; }
+    }
+    layer typography {
+      text org {
+        content: "OMEGA OFFSET PRINTERS";
+        at: 6mm 4.5mm;
+        size: 78mm 8mm;
+        font-size: 9.5pt;
+        font-weight: 800;
+        fill: white;
+      }
+      text tagline {
+        content: "Books, Packaging, Labels & Variable-Data Print";
+        at: 6mm 22mm;
+        size: 78mm 10mm;
+        font-size: 8pt;
+        font-weight: 700;
+        fill: brand.navy;
+      }
+      text city {
+        content: "Imphal, Manipur, India";
+        at: 6mm 41mm;
+        size: 78mm 8mm;
+        font-size: 7.5pt;
+        fill: brand.slate;
+      }
+    }
+  }
+}`,
+  cert: `@version 0.2;
+
+@var recipient "Th. Tomba Singh";
+@var course "Prepress & CMYK Colour Management";
+@var date "1 January 2027";
+
+@palette cert {
+  navy: cmyk(100%, 76%, 0%, 28%);
+  gold: cmyk(0%, 35%, 95%, 5%);
+  ivory: cmyk(2%, 2%, 6%, 0%);
+}
+
+document certificate {
+  size: 297mm 210mm;
+  bleed: 3mm;
+  safe-inset: 12mm;
+
+  page front {
+    layer frame {
+      rect bg { at: -3mm -3mm; size: 303mm 216mm; fill: cert.ivory; }
+      rect outer { at: 10mm 10mm; size: 277mm 190mm; fill: none; stroke: cert.navy; stroke-width: 1.6mm; }
+      rect inner { at: 14mm 14mm; size: 269mm 182mm; fill: none; stroke: cert.gold; stroke-width: 0.6mm; }
+    }
+    layer content {
+      text title {
+        content: "CERTIFICATE OF ACHIEVEMENT";
+        at: 20mm 40mm;
+        size: 257mm 20mm;
+        font-size: 26pt;
+        font-weight: 800;
+        text-align: center;
+        fill: cert.navy;
+      }
+      text name {
+        content: "{{recipient}}";
+        at: 20mm 86mm;
+        size: 257mm 24mm;
+        font-size: 30pt;
+        font-weight: 800;
+        text-align: center;
+        fill: cert.gold;
+      }
+      text details {
+        content: "For successfully completing {{course}} on {{date}}";
+        at: 20mm 124mm;
+        size: 257mm 16mm;
+        font-size: 13pt;
+        text-align: center;
+        fill: cert.navy;
+      }
+    }
+  }
+}`
+};
+
+// Lightweight browser GSL v0.2 compiler -> GIR -> SVG
+const UNIT_MM = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, px: 25.4 / 96 };
+const NAMED = { black: "#000000", white: "#ffffff", none: "none", transparent: "none", red: "#dc2626", blue: "#2563eb", gold: "#d97706" };
+
+function toMm(tok) {
+  const m = /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|px)?$/.exec(tok.trim());
+  if (!m) throw new Error(`Invalid length '${tok}'`);
+  const val = parseFloat(m[1]);
+  if (!m[2] && val !== 0) throw new Error(`Unqualified numeric length '${tok}'`);
+  return val * (UNIT_MM[m[2] || "mm"]);
+}
+function toPt(tok) {
+  return toMm(tok) * (72 / 25.4);
+}
+function cmykToHex(c, m, y, k) {
+  const r = Math.round(255 * (1 - c / 100) * (1 - k / 100));
+  const g = Math.round(255 * (1 - m / 100) * (1 - k / 100));
+  const b = Math.round(255 * (1 - y / 100) * (1 - k / 100));
+  return "#" + [r, g, b].map(x => Math.max(0, Math.min(255, x)).toString(16).padStart(2, "0")).join("");
+}
+function resolveColor(raw, palettes) {
+  const s = raw.trim();
+  if (NAMED[s.toLowerCase()]) return { space: s === "none" ? "none" : "rgb", css: NAMED[s.toLowerCase()], tac: 0 };
+  if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return { space: "rgb", css: s, tac: 0 };
+  const cm = /^cmyk\(([^)]+)\)$/i.exec(s);
+  if (cm) {
+    const ch = cm[1].split(",").map(x => parseFloat(x));
+    return { space: "cmyk", channels: ch, css: cmykToHex(...ch), tac: ch.reduce((a, b) => a + b, 0) };
+  }
+  const sp = /^spot\(\s*"([^"]+)"(?:\s*,\s*([^,]+))?(?:\s*,\s*([^)]+))?\s*\)$/i.exec(s);
+  if (sp) {
+    const fb = sp[3] ? resolveColor(sp[3], palettes).css : "#e11d48";
+    return { space: "spot", ink_name: sp[1], css: fb, tac: 0 };
+  }
+  if (s.includes(".")) {
+    const [p, k] = s.split(".");
+    if (palettes[p] && palettes[p][k]) return palettes[p][k];
+    throw new Error(`Undefined palette token '${s}'`);
+  }
+  return { space: "rgb", css: s, tac: 0 };
+}
+
+function parseGSLBrowser(src) {
+  const clean = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  const vars = {};
+  const palettes = {};
+  const diags = [];
+
+  // Extract @var
+  for (const m of clean.matchAll(/@var\s+([A-Za-z_][\w-]*)\s+"([^"]*)"\s*;/g)) {
+    vars[m[1]] = m[2];
+  }
+  // Extract @palette
+  for (const m of clean.matchAll(/@palette\s+([A-Za-z_][\w-]*)\s*\{([^}]*)\}/g)) {
+    const pmap = {};
+    for (const d of m[2].matchAll(/([a-zA-Z_-]+)\s*:\s*([^;]+);/g)) {
+      pmap[d[1]] = resolveColor(d[2], palettes);
+    }
+    palettes[m[1]] = pmap;
+  }
+
+  // Recursive block parser for document
+  const docStart = clean.search(/\bdocument\s+[A-Za-z_][\w-]*\s*\{/);
+  if (docStart < 0) throw new Error("No 'document <id> { ... }' block found");
+
+  let pos = docStart;
+  function skipWs() { while (pos < clean.length && /\s/.test(clean[pos])) pos++; }
+  function parseBlock() {
+    skipWs();
+    if (clean[pos] !== "{") throw new Error("Expected '{'");
+    pos++;
+    const props = {};
+    const children = [];
+    while (pos < clean.length) {
+      skipWs();
+      if (clean[pos] === "}") { pos++; break; }
+      const rest = clean.slice(pos);
+      const nodeM = /^(document|page|layer|group|rect|circle|ellipse|line|path|text|image|output)\s+([A-Za-z_][\w-]*)\s*(?=\{)/.exec(rest);
+      if (nodeM) {
+        pos += nodeM[0].length;
+        const inner = parseBlock();
+        children.push({ kind: nodeM[1], id: nodeM[2], props: inner.props, children: inner.children });
+        continue;
+      }
+      const propM = /^([a-zA-Z_-]+)\s*:\s*([^;]+);/.exec(rest);
+      if (propM) {
+        props[propM[1]] = propM[2].trim();
+        pos += propM[0].length;
+        continue;
+      }
+      throw new Error(`Syntax error near: ${rest.slice(0, 30)}`);
+    }
+    return { props, children };
+  }
+
+  const headM = /^document\s+([A-Za-z_][\w-]*)\s*/.exec(clean.slice(pos));
+  pos += headM[0].length;
+  const docBody = parseBlock();
+  const [wMm, hMm] = (docBody.props.size || "210mm 297mm").split(/\s+/).map(toMm);
+  const bleedMm = docBody.props.bleed ? toMm(docBody.props.bleed) : 0;
+  const safeMm = docBody.props["safe-inset"] ? toMm(docBody.props["safe-inset"]) : 0;
+
+  function interp(str) {
+    return str.replace(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g, (_, k) => (k in vars ? vars[k] : `{{${k}}}`));
+  }
+
+  function convertNode(n) {
+    const p = n.props;
+    const [x, y] = p.at ? p.at.split(/\s+/).map(toMm) : [0, 0];
+    const [w, h] = p.size ? p.size.split(/\s+/).map(toMm) : [0, 0];
+    const fill = p.fill ? resolveColor(p.fill, palettes) : (n.kind === "line" ? { space: "none", css: "none", tac: 0 } : { space: "rgb", css: "#000000", tac: 0 });
+    const stroke = p.stroke ? resolveColor(p.stroke, palettes) : { space: "none", css: "none", tac: 0 };
+    if (fill.tac > 300) diags.push({ severity: "error", code: "GSL-PRE-030", message: `Node '${n.id}' fill TAC ${fill.tac}% exceeds 300% limit` });
+    return {
+      id: n.id,
+      kind: n.kind,
+      x_mm: x, y_mm: y, w_mm: w, h_mm: h,
+      radius_mm: p.radius ? toMm(p.radius) : 0,
+      opacity: p.opacity ? parseFloat(p.opacity) : 1,
+      fill, stroke,
+      stroke_width_mm: p["stroke-width"] ? toMm(p["stroke-width"]) : 0.25,
+      content: p.content ? interp(p.content.replace(/^"|"$/g, "")) : "",
+      font_size_pt: p["font-size"] ? toPt(p["font-size"]) : 12,
+      font_weight: p["font-weight"] || 400,
+      text_align: p["text-align"] || "left",
+      children: n.children.map(convertNode)
+    };
+  }
+
+  const pages = docBody.children.filter(c => c.kind === "page").map(pg => ({
+    id: pg.id,
+    layers: pg.children.filter(c => c.kind === "layer").map(ly => ({
+      id: ly.id,
+      opacity: ly.props.opacity ? parseFloat(ly.props.opacity) : 1,
+      nodes: ly.children.map(convertNode)
+    }))
+  }));
+
+  return {
+    gir: { gir_version: "0.2", id: headM[1], size_mm: [wMm, hMm], bleed_mm: bleedMm, safe_inset_mm: safeMm, palettes, pages },
+    diags
+  };
+}
+
+function renderGirToSvg(gir, showGuides) {
+  const [w, h] = gir.size_mm;
+  const b = gir.bleed_mm;
+  const s = gir.safe_inset_mm;
+  const vx = -b, vy = -b, vw = w + 2 * b, vh = h + 2 * b;
+  const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  let body = "";
+  const page = gir.pages[0];
+  if (page) {
+    for (const ly of page.layers) {
+      body += `<g id="layer-${esc(ly.id)}" opacity="${ly.opacity}">`;
+      for (const n of ly.nodes) {
+        const st = n.stroke.css !== "none" ? ` stroke="${n.stroke.css}" stroke-width="${n.stroke_width_mm}"` : "";
+        if (n.kind === "rect") {
+          body += `<rect x="${n.x_mm}" y="${n.y_mm}" width="${n.w_mm}" height="${n.h_mm}" rx="${n.radius_mm}" fill="${n.fill.css}"${st} opacity="${n.opacity}" />`;
+        } else if (n.kind === "circle") {
+          body += `<circle cx="${n.x_mm}" cy="${n.y_mm}" r="${n.radius_mm}" fill="${n.fill.css}"${st} opacity="${n.opacity}" />`;
+        } else if (n.kind === "text") {
+          const fMm = n.font_size_pt * (25.4 / 72);
+          const anchor = n.text_align === "center" ? "middle" : (n.text_align === "right" ? "end" : "start");
+          const tx = n.x_mm + (n.text_align === "center" ? n.w_mm / 2 : (n.text_align === "right" ? n.w_mm : 0));
+          body += `<text x="${tx}" y="${n.y_mm + fMm * 0.85}" font-family="Inter, Noto Sans, sans-serif" font-size="${fMm}" font-weight="${n.font_weight}" text-anchor="${anchor}" fill="${n.fill.css}" opacity="${n.opacity}">${esc(n.content)}</text>`;
+        }
+      }
+      body += `</g>`;
+    }
+  }
+
+  if (showGuides) {
+    body += `<g id="gsl-guides" fill="none">`;
+    if (b > 0) body += `<rect x="${-b}" y="${-b}" width="${w + 2 * b}" height="${h + 2 * b}" stroke="#ef4444" stroke-width="0.35" stroke-dasharray="2,1.5" />`;
+    body += `<rect x="0" y="0" width="${w}" height="${h}" stroke="#0ea5e9" stroke-width="0.4" />`;
+    if (s > 0) body += `<rect x="${s}" y="${s}" width="${w - 2 * s}" height="${h - 2 * s}" stroke="#22c55e" stroke-width="0.3" stroke-dasharray="1.5,1.5" />`;
+    body += `</g>`;
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${vw}mm" height="${vh}mm" viewBox="${vx} ${vy} ${vw} ${vh}">${body}</svg>`;
+}
+
+const editor = document.getElementById("editor");
+const canvasFrame = document.getElementById("canvasFrame");
+const girOut = document.getElementById("girOut");
+const preflightOut = document.getElementById("preflightOut");
+const statusText = document.getElementById("statusText");
+const metaMetrics = document.getElementById("metaMetrics");
+const preflightBadge = document.getElementById("preflightBadge");
+const chkGuides = document.getElementById("chkGuides");
+let lastSvg = "";
+
+function compileAndRender() {
+  try {
+    const { gir, diags } = parseGSLBrowser(editor.value);
+    lastSvg = renderGirToSvg(gir, chkGuides.checked);
+    canvasFrame.innerHTML = lastSvg;
+    girOut.textContent = JSON.stringify(gir, null, 2);
+
+    const [w, h] = gir.size_mm;
+    const pxW = Math.round((w / 25.4) * 300);
+    const pxH = Math.round((h / 25.4) * 300);
+    metaMetrics.textContent = `${w} × ${h} mm (Bleed ${gir.bleed_mm}mm) • 300 ppi = ${pxW} × ${pxH} px`;
+
+    const hasErr = diags.some(d => d.severity === "error");
+    preflightBadge.textContent = hasErr ? `PREFLIGHT FAIL (${diags.length})` : "PREFLIGHT PASS";
+    preflightBadge.style.color = hasErr ? "var(--err)" : "var(--ok)";
+    preflightOut.innerHTML = diags.length
+      ? diags.map(d => `<div class="diag-item ${d.severity}"><strong>${d.code}</strong>: ${d.message}</div>`).join("")
+      : `<div class="diag-item"><strong>PASS</strong>: Trim ${w}×${h} mm, Bleed ${gir.bleed_mm} mm, Safe inset ${gir.safe_inset_mm} mm. Zero ink-limit or syntax violations.</div>`;
+    statusText.textContent = `Compiled '${gir.id}' cleanly • ${gir.pages.length} page(s)`;
+  } catch (err) {
+    preflightBadge.textContent = "SYNTAX ERROR";
+    preflightBadge.style.color = "var(--err)";
+    statusText.textContent = `Error: ${err.message}`;
+    preflightOut.innerHTML = `<div class="diag-item error"><strong>GSL-PARSE</strong>: ${err.message}</div>`;
+  }
+}
+
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const v = btn.dataset.view;
+    document.getElementById("previewWrap").style.display = v === "preview" ? "flex" : "none";
+    girOut.style.display = v === "gir" ? "block" : "none";
+    preflightOut.style.display = v === "preflight" ? "block" : "none";
+  });
+});
+
+document.getElementById("templateSelect").addEventListener("change", e => {
+  editor.value = TEMPLATES[e.target.value];
+  compileAndRender();
+});
+editor.addEventListener("input", compileAndRender);
+chkGuides.addEventListener("change", compileAndRender);
+
+document.getElementById("btnDownloadSvg").addEventListener("click", () => {
+  const blob = new Blob([lastSvg], { type: "image/svg+xml" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "gsl_export.svg";
+  a.click();
+});
+document.getElementById("btnDownloadGsl").addEventListener("click", () => {
+  const blob = new Blob([editor.value], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "document.gsl";
+  a.click();
+});
+
+editor.value = TEMPLATES.poster;
+compileAndRender();
+</script>
+</body>
+</html>

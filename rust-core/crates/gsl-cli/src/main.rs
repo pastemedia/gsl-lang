@@ -1,0 +1,43 @@
+use std::env;
+use std::fs;
+use std::process;
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 {
+        eprintln!("gsl-cli (Rust native core v0.3.0)\nUsage: gsl-cli lex <file.gsl> | geom <w_mm> <h_mm> <ppi>");
+        process::exit(2);
+    }
+    match args[1].as_str() {
+        "lex" if args.len() >= 3 => {
+            let src = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
+                eprintln!("I/O error: {}", e);
+                process::exit(3);
+            });
+            match gsl_syntax::tokenize(&src) {
+                Ok(toks) => println!("Tokenized {} tokens cleanly.", toks.len()),
+                Err(e) => {
+                    eprintln!("Lex error: {}", e);
+                    process::exit(2);
+                }
+            }
+        }
+        "geom" if args.len() >= 5 => {
+            let w: i128 = args[2].parse().unwrap_or(210);
+            let h: i128 = args[3].parse().unwrap_or(297);
+            let ppi: i128 = args[4].parse().unwrap_or(300);
+            println!(
+                "{}x{}mm @ {}ppi = {}x{} px",
+                w,
+                h,
+                ppi,
+                gsl_units::Length::from_mm(w).to_pixels(ppi),
+                gsl_units::Length::from_mm(h).to_pixels(ppi)
+            );
+        }
+        _ => {
+            eprintln!("Unknown subcommand.");
+            process::exit(4);
+        }
+    }
+}

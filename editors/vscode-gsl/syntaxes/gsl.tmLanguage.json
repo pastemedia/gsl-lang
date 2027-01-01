@@ -1,0 +1,72 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "GSL",
+  "scopeName": "source.gsl",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#directives" },
+    { "include": "#nodes" },
+    { "include": "#selectors" },
+    { "include": "#strings" },
+    { "include": "#functions" },
+    { "include": "#colors" },
+    { "include": "#numbers" },
+    { "include": "#properties" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.gsl", "match": "//.*$" },
+        { "name": "comment.block.gsl", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "directives": {
+      "patterns": [
+        { "name": "keyword.control.directive.gsl", "match": "@(version|palette|plate|master|template|var|import)\\b" }
+      ]
+    },
+    "nodes": {
+      "patterns": [
+        {
+          "name": "keyword.declaration.node.gsl",
+          "match": "\\b(document|page|layer|group|rect|circle|ellipse|line|path|text|image|mask|output|use)\\b"
+        }
+      ]
+    },
+    "selectors": {
+      "patterns": [
+        { "name": "entity.other.attribute-name.id.gsl", "match": "#[A-Za-z_][A-Za-z0-9_-]*(?=\\s*\\{)" },
+        { "name": "entity.other.attribute-name.class.gsl", "match": "\\.[A-Za-z_][A-Za-z0-9_-]*(?=\\s*\\{)" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.gsl",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.gsl", "match": "\\\\." },
+        { "name": "variable.other.interpolation.gsl", "match": "\\{\\{\\s*[A-Za-z_][A-Za-z0-9_-]*\\s*\\}\\}" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        { "name": "support.function.gsl", "match": "\\b(cmyk|rgb|rgba|lab|spot|asset)(?=\\()" }
+      ]
+    },
+    "colors": {
+      "patterns": [
+        { "name": "constant.other.color.hex.gsl", "match": "#[0-9a-fA-F]{3,8}\\b" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.gsl", "match": "-?\\d+(?:\\.\\d+)?(?:mm|cm|in|pt|px|ppi|deg|rad|%)?" }
+      ]
+    },
+    "properties": {
+      "patterns": [
+        { "name": "support.type.property-name.gsl", "match": "\\b[a-z][a-z0-9-]*(?=\\s*:)" }
+      ]
+    }
+  }
+}

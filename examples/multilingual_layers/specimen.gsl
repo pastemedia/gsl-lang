@@ -1,0 +1,62 @@
+@version 0.1;
+
+@palette specimen {
+  deep: cmyk(95%, 65%, 0%, 25%);
+  warm: lab(62, 48, 36);
+  metallic: spot("Pantone 871 C", 85%, #b48c46);
+}
+
+document multilingual_specimen {
+  size: 148mm 210mm;
+  bleed: 3mm;
+  safe-inset: 6mm;
+  preview-ppi: 150ppi;
+
+  page front {
+    layer base {
+      rect bg {
+        at: -3mm -3mm;
+        size: 154mm 216mm;
+        fill: #faf8f3;
+      }
+      path ribbon {
+        at: 10mm 12mm;
+        d: "M 0 0 L 128 0 L 120 18 L 0 18 Z";
+        fill: specimen.deep;
+      }
+    }
+    layer translucent_shapes {
+      opacity: 0.72;
+      isolation: isolate;
+      circle c1 {
+        at: 44mm 120mm;
+        radius: 26mm;
+        fill: specimen.warm;
+      }
+      circle c2 {
+        at: 74mm 120mm;
+        radius: 26mm;
+        fill: specimen.metallic;
+      }
+    }
+    layer scripts {
+      text latin_title {
+        content: "GSL Multilingual & Layer Specimen";
+        at: 14mm 16mm;
+        size: 112mm 14mm;
+        font-family: "Noto Sans";
+        font-size: 14pt;
+        font-weight: 700;
+        fill: white;
+      }
+      text bengali_sample {
+        content: "মণিপুর • ওমেগা অফসেট প্রিন্টার্স";
+        at: 14mm 46mm;
+        size: 120mm 20mm;
+        font-family: "Noto Sans Bengali";
+        font-size: 16pt;
+        fill: specimen.deep;
+      }
+    }
+  }
+}

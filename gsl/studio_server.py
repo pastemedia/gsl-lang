@@ -1,0 +1,105 @@
+"""Live local HTTP server for GSL Studio (`gsl studio`).
+
+Serves studio/index.html and exposes JSON endpoints backed by the real GSL compiler:
+  - POST /api/compile   -> compiles .gsl source to GIR JSON + SVG preview
+  - POST /api/format    -> formats .gsl source canonically
+  - POST /api/preflight -> runs press preflight checks
+"""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+from typing import Any, Dict, Tuple
+
+from .diagnostics import GSLError
+from .exporters.svg_exporter import export_svg_string
+from .formatter import format_source
+from .parser import parse_source
+from .preflight import run_preflight
+from .semantics import SemanticCompiler
+
+STUDIO_HTML = Path(__file__).resolve().parent.parent / "studio" / "index.html"
+
+
+def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | None = None) -> Tuple[int, Dict[str, Any]]:
+    """Pure request handler for /api/compile, /api/format, /api/preflight (unit-testable)."""
+    source = str(payload.get("source", ""))
+    work_dir = base_dir or Path.cwd()
+
+    if path == "/api/format":
+        try:
+            return 200, {"ok": True, "formatted": format_source(source)}
+        except GSLError as err:
+            return 400, {"ok": False, "diagnostics": [d.to_dict() for d in err.diagnostics]}
+
+    if path in ("/api/compile", "/api/preflight"):
+        try:
+            mod = parse_source(source, filename="studio.gsl")
+            compiler = SemanticCompiler(base_dir=work_dir)
+            gir = compiler.compile(mod, raw_source=source)
+            if path == "/api/preflight":
+                report = run_preflight(gir)
+                return 200, {"ok": True, "preflight": report.to_dict()}
+            svg = export_svg_string(gir, page_index=0)
+            return 200, {
+                "ok": True,
+                "document_id": gir.id,
+                "pages": len(gir.pages),
+                "gir": gir.to_dict(),
+                "svg": svg,
+                "warnings": [w.to_dict() for w in [d for d in compiler.diagnostics if d.severity == "warning"]],
+            }
+        except GSLError as err:
+            return 400, {"ok": False, "diagnostics": [d.to_dict() for d in err.diagnostics]}
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+
+    return 404, {"ok": False, "error": f"Unknown endpoint: {path}"}
+
+
+def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path | None = None) -> None:
+    work_dir = base_dir or Path.cwd()
+
+    class StudioHandler(BaseHTTPRequestHandler):
+        def _send_json(self, code: int, obj: Dict[str, Any]) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.path in ("/", "/index.html"):
+                if STUDIO_HTML.exists():
+                    raw = STUDIO_HTML.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+            self.send_error(404, "Not Found")
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except Exception:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            code, resp = process_api_request(self.path, payload, base_dir=work_dir)
+            self._send_json(code, resp)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = HTTPServer((host, port), StudioHandler)
+    print(f"GSL Studio live server running at http://{host}:{port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()

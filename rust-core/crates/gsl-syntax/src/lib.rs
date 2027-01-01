@@ -1,0 +1,358 @@
+//! Zero-dependency GSL lexer and recursive-descent AST parser in Rust.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenKind {
+    AtIdent,
+    Ident,
+    String,
+    Number,
+    ColorHex,
+    LBrace,
+    RBrace,
+    LParen,
+    RParen,
+    Colon,
+    Semicolon,
+    Comma,
+    Slash,
+    Eof,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub lexeme: String,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prop {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeAst {
+    pub kind: String,
+    pub id: String,
+    pub props: Vec<Prop>,
+    pub children: Vec<NodeAst>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerAst {
+    pub id: String,
+    pub is_plate: bool,
+    pub props: Vec<Prop>,
+    pub nodes: Vec<NodeAst>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageAst {
+    pub id: String,
+    pub props: Vec<Prop>,
+    pub layers: Vec<LayerAst>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentAst {
+    pub id: String,
+    pub props: Vec<Prop>,
+    pub pages: Vec<PageAst>,
+}
+
+pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    let mut line = 1usize;
+    let mut col = 1usize;
+    let mut out = Vec::new();
+
+    while i < bytes.len() {
+        let ch = bytes[i] as char;
+        if ch == ' ' || ch == '\t' || ch == '\r' {
+            i += 1;
+            col += 1;
+            continue;
+        }
+        if ch == '\n' {
+            i += 1;
+            line += 1;
+            col = 1;
+            continue;
+        }
+        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] as char == '/' {
+            while i < bytes.len() && bytes[i] as char != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let start_col = col;
+        match ch {
+            '{' => { out.push(Token { kind: TokenKind::LBrace, lexeme: "{".into(), line, col }); i += 1; col += 1; }
+            '}' => { out.push(Token { kind: TokenKind::RBrace, lexeme: "}".into(), line, col }); i += 1; col += 1; }
+            '(' => { out.push(Token { kind: TokenKind::LParen, lexeme: "(".into(), line, col }); i += 1; col += 1; }
+            ')' => { out.push(Token { kind: TokenKind::RParen, lexeme: ")".into(), line, col }); i += 1; col += 1; }
+            ':' => { out.push(Token { kind: TokenKind::Colon, lexeme: ":".into(), line, col }); i += 1; col += 1; }
+            ';' => { out.push(Token { kind: TokenKind::Semicolon, lexeme: ";".into(), line, col }); i += 1; col += 1; }
+            ',' => { out.push(Token { kind: TokenKind::Comma, lexeme: ",".into(), line, col }); i += 1; col += 1; }
+            '/' => { out.push(Token { kind: TokenKind::Slash, lexeme: "/".into(), line, col }); i += 1; col += 1; }
+            '"' => {
+                i += 1;
+                col += 1;
+                let mut s = String::new();
+                while i < bytes.len() && bytes[i] as char != '"' {
+                    s.push(bytes[i] as char);
+                    i += 1;
+                    col += 1;
+                }
+                if i >= bytes.len() {
+                    return Err(format!("Unterminated string at {}:{}", line, start_col));
+                }
+                i += 1;
+                col += 1;
+                out.push(Token { kind: TokenKind::String, lexeme: s, line, col: start_col });
+            }
+            '#' => {
+                let start = i;
+                i += 1;
+                col += 1;
+                while i < bytes.len() && (bytes[i] as char).is_ascii_hexdigit() {
+                    i += 1;
+                    col += 1;
+                }
+                out.push(Token { kind: TokenKind::ColorHex, lexeme: src[start..i].into(), line, col: start_col });
+            }
+            '@' => {
+                let start = i;
+                i += 1;
+                col += 1;
+                while i < bytes.len() && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '-' || bytes[i] as char == '_') {
+                    i += 1;
+                    col += 1;
+                }
+                out.push(Token { kind: TokenKind::AtIdent, lexeme: src[start..i].into(), line, col: start_col });
+            }
+            c if c.is_ascii_digit() || (c == '-' && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit()) => {
+                let start = i;
+                i += 1;
+                col += 1;
+                while i < bytes.len() && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '.' || bytes[i] as char == '%') {
+                    i += 1;
+                    col += 1;
+                }
+                out.push(Token { kind: TokenKind::Number, lexeme: src[start..i].into(), line, col: start_col });
+            }
+            c if c.is_ascii_alphabetic() || c == '_' => {
+                let start = i;
+                while i < bytes.len() && ((bytes[i] as char).is_ascii_alphanumeric() || matches!(bytes[i] as char, '-' | '_' | '.')) {
+                    i += 1;
+                    col += 1;
+                }
+                out.push(Token { kind: TokenKind::Ident, lexeme: src[start..i].into(), line, col: start_col });
+            }
+            other => return Err(format!("Unexpected character '{}' at {}:{}", other, line, col)),
+        }
+    }
+
+    out.push(Token { kind: TokenKind::Eof, lexeme: String::new(), line, col });
+    Ok(out)
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> &Token {
+        &self.tokens[self.pos.min(self.tokens.len() - 1)]
+    }
+
+    fn advance(&mut self) -> Token {
+        let tok = self.peek().clone();
+        if self.pos < self.tokens.len() - 1 {
+            self.pos += 1;
+        }
+        tok
+    }
+
+    fn expect(&mut self, kind: TokenKind) -> Result<Token, String> {
+        let tok = self.peek().clone();
+        if tok.kind == kind {
+            Ok(self.advance())
+        } else {
+            Err(format!("Expected {:?}, got {:?} ('{}') at {}:{}", kind, tok.kind, tok.lexeme, tok.line, tok.col))
+        }
+    }
+
+    fn parse_prop_value(&mut self) -> String {
+        let mut parts = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::Semicolon | TokenKind::RBrace | TokenKind::Eof) {
+            let t = self.advance();
+            if t.kind == TokenKind::String {
+                parts.push(format!("\"{}\"", t.lexeme));
+            } else {
+                parts.push(t.lexeme);
+            }
+        }
+        if self.peek().kind == TokenKind::Semicolon {
+            self.advance();
+        }
+        parts.join(" ")
+    }
+
+    fn parse_node(&mut self) -> Result<NodeAst, String> {
+        let kind = self.advance().lexeme;
+        let id = if matches!(self.peek().kind, TokenKind::Ident | TokenKind::String) {
+            self.advance().lexeme
+        } else {
+            String::new()
+        };
+        self.expect(TokenKind::LBrace)?;
+        let mut props = Vec::new();
+        let mut children = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+            let is_prop = self.pos + 1 < self.tokens.len() && self.tokens[self.pos + 1].kind == TokenKind::Colon;
+            if is_prop {
+                let key = self.advance().lexeme;
+                self.expect(TokenKind::Colon)?;
+                let value = self.parse_prop_value();
+                props.push(Prop { key, value });
+            } else {
+                children.push(self.parse_node()?);
+            }
+        }
+        self.expect(TokenKind::RBrace)?;
+        Ok(NodeAst { kind, id, props, children })
+    }
+
+    fn parse_layer(&mut self, is_plate: bool) -> Result<LayerAst, String> {
+        let id = if matches!(self.peek().kind, TokenKind::Ident | TokenKind::String) {
+            self.advance().lexeme
+        } else {
+            "layer".into()
+        };
+        self.expect(TokenKind::LBrace)?;
+        let mut props = Vec::new();
+        let mut nodes = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+            let is_prop = self.pos + 1 < self.tokens.len() && self.tokens[self.pos + 1].kind == TokenKind::Colon;
+            if is_prop {
+                let key = self.advance().lexeme;
+                self.expect(TokenKind::Colon)?;
+                let value = self.parse_prop_value();
+                props.push(Prop { key, value });
+            } else {
+                nodes.push(self.parse_node()?);
+            }
+        }
+        self.expect(TokenKind::RBrace)?;
+        Ok(LayerAst { id, is_plate, props, nodes })
+    }
+
+    fn parse_page(&mut self) -> Result<PageAst, String> {
+        let id = if matches!(self.peek().kind, TokenKind::Ident | TokenKind::String) {
+            self.advance().lexeme
+        } else {
+            "page1".into()
+        };
+        self.expect(TokenKind::LBrace)?;
+        let mut props = Vec::new();
+        let mut layers = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+            if matches!(self.peek().lexeme.as_str(), "@layer" | "layer" | "@plate" | "plate") {
+                let tag = self.advance().lexeme;
+                let is_pl = tag == "@plate" || tag == "plate";
+                layers.push(self.parse_layer(is_pl)?);
+            } else if self.pos + 1 < self.tokens.len() && self.tokens[self.pos + 1].kind == TokenKind::Colon {
+                let key = self.advance().lexeme;
+                self.expect(TokenKind::Colon)?;
+                let value = self.parse_prop_value();
+                props.push(Prop { key, value });
+            } else {
+                let node = self.parse_node()?;
+                layers.push(LayerAst { id: "default".into(), is_plate: false, props: vec![], nodes: vec![node] });
+            }
+        }
+        self.expect(TokenKind::RBrace)?;
+        Ok(PageAst { id, props, layers })
+    }
+
+    fn skip_block(&mut self) {
+        while !matches!(self.peek().kind, TokenKind::LBrace | TokenKind::Semicolon | TokenKind::Eof) {
+            self.advance();
+        }
+        if self.peek().kind == TokenKind::Semicolon {
+            self.advance();
+            return;
+        }
+        if self.peek().kind == TokenKind::LBrace {
+            let mut depth = 0usize;
+            while self.peek().kind != TokenKind::Eof {
+                let t = self.advance();
+                if t.kind == TokenKind::LBrace { depth += 1; }
+                if t.kind == TokenKind::RBrace {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 { break; }
+                }
+            }
+        }
+    }
+}
+
+pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
+    let tokens = tokenize(src)?;
+    let mut p = Parser { tokens, pos: 0 };
+    while p.peek().kind != TokenKind::Eof {
+        if (p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@doc") || (p.peek().kind == TokenKind::Ident && p.peek().lexeme == "document") {
+            p.advance();
+            let id = if matches!(p.peek().kind, TokenKind::Ident | TokenKind::String) {
+                p.advance().lexeme
+            } else {
+                "document".into()
+            };
+            p.expect(TokenKind::LBrace)?;
+            let mut props = Vec::new();
+            let mut pages = Vec::new();
+            while !matches!(p.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                if (p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@page") || (p.peek().kind == TokenKind::Ident && p.peek().lexeme == "page") {
+                    let _ = p.advance();
+                    if true {
+                        pages.push(p.parse_page()?);
+                    } else {
+                        p.skip_block();
+                    }
+                } else if p.pos + 1 < p.tokens.len() && p.tokens[p.pos + 1].kind == TokenKind::Colon {
+                    let key = p.advance().lexeme;
+                    p.expect(TokenKind::Colon)?;
+                    let value = p.parse_prop_value();
+                    props.push(Prop { key, value });
+                } else {
+                    p.advance();
+                }
+            }
+            p.expect(TokenKind::RBrace)?;
+            return Ok(DocumentAst { id, props, pages });
+        } else {
+            p.skip_block();
+        }
+    }
+    Err("No @doc block found in GSL source".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_basic_doc_and_page() {
+        let src = r#"@doc poster { @page p1 { size: 210mm 297mm; @layer bg { rect card { at: 0mm 0mm; size: 90mm 55mm; } } } }"#;
+        let doc = parse_document(src).expect("should parse");
+        assert_eq!(doc.id, "poster");
+        assert_eq!(doc.pages.len(), 1);
+        assert_eq!(doc.pages[0].layers.len(), 1);
+        assert_eq!(doc.pages[0].layers[0].nodes[0].id, "card");
+    }
+}

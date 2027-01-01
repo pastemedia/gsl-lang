@@ -1,0 +1,8 @@
+[package]
+name = "gsl-gir"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gsl-syntax = { path = "../gsl-syntax" }
+gsl-units = { path = "../gsl-units" }
