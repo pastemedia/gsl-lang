@@ -7,7 +7,8 @@ import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from .color import GSLColor
-from .diagnostics import SourceSpan
+from .barcodes import validate_payload
+from .diagnostics import Diagnostic, GSLError, SourceSpan
 from .units import mm_to_pt
 
 
@@ -239,6 +240,14 @@ class GIRNode:
         img = d.get("image", {})
         adj = img.get("adjustments", {})
         code = d.get("code", {})
+        if d["kind"] in ("barcode", "qrcode"):
+            expected = "qr" if d["kind"] == "qrcode" else "code128"
+            try:
+                if not isinstance(code, dict) or code.get("type") != expected:
+                    raise ValueError(f"Expected {expected} code data")
+                validate_payload(d["kind"], code.get("value"))
+            except ValueError as exc:
+                raise GSLError([Diagnostic("GSL-CODE-001", "error", str(exc), node_id=d["id"])]) from exc
         to_mm = d.get("to_mm", [0.0, 0.0])
         return cls(
             id=d["id"],

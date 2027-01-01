@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 _HAS_RAQM = bool(pil_features.check("raqm"))
 
-from ..barcodes import encode_code128, encode_qr
+from ..barcodes import symbol_rects
 from ..gir import GIRDocument, GIRGradient, GIRNode, GIRPage
 from ..units import Length, mm_to_px_float, page_pixel_dimensions
 
@@ -394,35 +394,17 @@ def _draw_node(
             draw.polygon(pts_px, fill=fill_rgba)
         if len(pts_px) >= 2 and stroke_rgba:
             draw.line(pts_px, fill=stroke_rgba, width=stroke_w)
-    elif node.kind == "qrcode":
-        matrix = encode_qr(node.code_value, border=2)
-        n = len(matrix)
+    elif node.kind in ("qrcode", "barcode"):
         x0, y0 = tx(node.x_mm), ty(node.y_mm)
         w_px, h_px = mm_to_px_float(node.w_mm, ppi), mm_to_px_float(node.h_mm, ppi)
         draw.rectangle([x0, y0, x0 + w_px, y0 + h_px], fill=(255, 255, 255, int(255 * eff_op)))
-        cw, ch = w_px / n, h_px / n
         fg = fill_rgba or (0, 0, 0, int(255 * eff_op))
-        for r, row in enumerate(matrix):
-            for c, dark in enumerate(row):
-                if dark:
-                    draw.rectangle([x0 + c * cw, y0 + r * ch, x0 + (c + 1) * cw, y0 + (r + 1) * ch], fill=fg)
-    elif node.kind == "barcode":
-        mods = encode_code128(node.code_value)
-        n = len(mods)
-        x0, y0 = tx(node.x_mm), ty(node.y_mm)
-        w_px, h_px = mm_to_px_float(node.w_mm, ppi), mm_to_px_float(node.h_mm, ppi)
-        draw.rectangle([x0, y0, x0 + w_px, y0 + h_px], fill=(255, 255, 255, int(255 * eff_op)))
-        mw = w_px / n
-        fg = fill_rgba or (0, 0, 0, int(255 * eff_op))
-        i = 0
-        while i < n:
-            if mods[i]:
-                start = i
-                while i < n and mods[i]:
-                    i += 1
-                draw.rectangle([x0 + start * mw, y0, x0 + i * mw, y0 + h_px], fill=fg)
-            else:
-                i += 1
+        for x, y, w, h in symbol_rects(node.kind, node.code_value, w_px, h_px):
+            left, top = round(x0 + x), round(y0 + y)
+            right, bottom = round(x0 + x + w), round(y0 + y + h)
+            # Pillow includes the final pixel of a rectangle.
+            if right > left and bottom > top:
+                draw.rectangle([left, top, right - 1, bottom - 1], fill=fg)
     elif node.kind == "image" and node.src:
         img_path = (Path(base_dir) / node.src).resolve()
         if img_path.exists():

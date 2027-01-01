@@ -95,3 +95,18 @@ fn plate_references_must_resolve_once() {
     ))
     .is_err());
 }
+
+#[test]
+fn reject_lossy_symbol_data() {
+    for (kind, value) in [
+        ("barcode", "café"),
+        ("qrcode", ""),
+        ("qrcode", &"é".repeat(1477)),
+    ] {
+        let src = format!(
+            r#"document d {{ page p {{ {kind} code {{ size: 40mm 40mm; data: "{value}"; }} }} }}"#
+        );
+        assert!(compile_to_gir_json(&src).is_err());
+        assert!(compile_to_svg(&src).is_err());
+    }
+}

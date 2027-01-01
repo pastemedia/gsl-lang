@@ -38,7 +38,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as rl_canvas
 
-from ..barcodes import encode_code128, encode_qr
+from ..barcodes import symbol_rects
 from ..color import GSLColor
 from ..diagnostics import Diagnostic, ExitCode, GSLError
 from ..gir import GIRDocument, GIRNode, GIRPage, GIRPlate
@@ -475,36 +475,13 @@ def _draw_node_pdf(
             else:
                 i += 1
         c.drawPath(p, stroke=int(has_stroke), fill=int(has_fill))
-    elif node.kind == "qrcode":
-        matrix = encode_qr(node.code_value, border=2)
-        n = len(matrix)
+    elif node.kind in ("qrcode", "barcode"):
         c.setFillColor(CMYKColor(0, 0, 0, 0, alpha=eff_op))
         c.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt, stroke=0, fill=1)
-        cw = w_pt / n if n else 1.0
-        ch = h_pt / n if n else 1.0
-        fg_col = _to_rl_color(node.fill, eff_op) if (node.fill and not node.fill.is_none) else CMYKColor(0, 0, 0, 1, alpha=eff_op)
-        c.setFillColor(fg_col)
-        for r, row in enumerate(matrix):
-            for col_i, dark in enumerate(row):
-                if dark:
-                    c.rect(x_pt + col_i * cw, y_top_pt - (r + 1) * ch, cw, ch, stroke=0, fill=1)
-    elif node.kind == "barcode":
-        mods = encode_code128(node.code_value)
-        n = len(mods)
-        c.setFillColor(CMYKColor(0, 0, 0, 0, alpha=eff_op))
-        c.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt, stroke=0, fill=1)
-        mw = w_pt / n if n else 1.0
-        fg_col = _to_rl_color(node.fill, eff_op) if (node.fill and not node.fill.is_none) else CMYKColor(0, 0, 0, 1, alpha=eff_op)
-        c.setFillColor(fg_col)
-        i = 0
-        while i < n:
-            if mods[i]:
-                start = i
-                while i < n and mods[i]:
-                    i += 1
-                c.rect(x_pt + start * mw, y_top_pt - h_pt, (i - start) * mw, h_pt, stroke=0, fill=1)
-            else:
-                i += 1
+        fg = _to_rl_color(node.fill, eff_op) if (node.fill and not node.fill.is_none) else CMYKColor(0, 0, 0, 1, alpha=eff_op)
+        c.setFillColor(fg)
+        for x, y, w, h in symbol_rects(node.kind, node.code_value, w_pt, h_pt):
+            c.rect(x_pt + x, y_top_pt - y - h, w, h, stroke=0, fill=1)
     elif node.kind == "image" and node.src:
         base_resolved = Path(base_dir).resolve()
         img_path = (base_resolved / node.src).resolve()

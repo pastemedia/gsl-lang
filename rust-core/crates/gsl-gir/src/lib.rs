@@ -34,12 +34,20 @@ pub fn compile_to_gir_json(src: &str) -> Result<String, String> {
     compile_to_gir_at(src, ".")
 }
 
+fn validate_node(n: &NodeAst) -> Result<(), String> {
+    effects::validate(n)?;
+    if matches!(n.kind.as_str(), "qrcode" | "barcode") {
+        codes::validate(n)?;
+    }
+    n.children.iter().try_for_each(validate_node)
+}
+
 pub fn compile_to_gir_at(src: &str, base_dir: &str) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let ast = parse_document(src)?;
     for page in &ast.pages {
         for layer in &page.layers {
-            layer.nodes.iter().try_for_each(effects::validate)?;
+            layer.nodes.iter().try_for_each(validate_node)?;
         }
     }
     Ok(interchange::encode(&ast, &format!("{:x}", Sha256::digest(src.as_bytes())), base_dir))

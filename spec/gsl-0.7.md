@@ -8,6 +8,8 @@ The native compiler uses Cosmic Text, Rustybuzz and ttf-parser to shape multilin
 
 - Rust to Python. Native GIR 0.2 includes source hashes, page boxes, geometry, basic paints, text, layer settings, linked images and press settings. The native CLI records the source directory for linked assets. String-based library calls use the current directory. Python resolves fonts, wrapping and image resolution on import.
 - Python to Rust. The native SVG command accepts a GIR 0.2 file with groups, text, rectangles, circles, ellipses, lines and paths. Linear and radial gradients preserve stop offsets and alpha. Shadows and dashed strokes are supported. Native SVG renders QR and printable ASCII Code 128B symbols as vector paths with quiet zones inside the frame. Leave a light background behind each symbol. Other unsupported node types are rejected on GIR import. It uses colour previews and installed fonts.
+
+Code nodes require nonempty string data. QR codes accept up to 2953 UTF-8 bytes (version 40, level L). Code 128B accepts up to 6500 printable ASCII characters. Invalid data fails compilation. Python reports `GSL-CODE-001`. QR symbols are square and centered within their frame with a four-module quiet zone. Code 128B reserves ten modules on each side. These limits describe encoding capacity. Choose physical dimensions and output resolution that keep individual modules distinguishable.
 - The adapters cover common artwork. They do not preserve every style, effect, technical plate, or print configuration. Keep the source for editing. For production preflight, compile the original GSL with the Python reference compiler.
 
 ## Source, layout and identity

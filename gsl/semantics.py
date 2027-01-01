@@ -26,6 +26,7 @@ from .ast_nodes import (
     ValueExpr,
 )
 from .color import GSLColor
+from .barcodes import validate_payload
 from .diagnostics import Diagnostic, ExitCode, GSLError, SourceSpan
 from .fonts import resolve_font
 from .gir import (
@@ -598,6 +599,11 @@ class SemanticCompiler:
                 gn.code_value = self._interpolate(decls["data"].values[0].value, local_vars)
             elif "content" in decls and isinstance(decls["content"].values[0], StringValue):
                 gn.code_value = self._interpolate(decls["content"].values[0].value, local_vars)
+
+            try:
+                validate_payload(gn.kind, gn.code_value)
+            except ValueError as exc:
+                self._error("GSL-CODE-001", str(exc), ast_node.span, gn.id)
 
         if ast_node.kind == "table":
             rows_raw = ""

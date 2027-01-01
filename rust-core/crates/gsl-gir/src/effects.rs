@@ -160,7 +160,7 @@ pub(super) fn validate(n: &NodeAst) -> Result<(), String> {
     if prop_val(n, "shadow").is_some() && shadow(n).is_none() {
         return Err(format!("Invalid shadow on {}", n.id));
     }
-    n.children.iter().try_for_each(validate)
+    Ok(())
 }
 
 pub(super) fn collect(n: &NodeAst, defs: &mut Vec<String>) -> Result<(), String> {

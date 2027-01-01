@@ -224,3 +224,21 @@ class Stabilization(unittest.TestCase):
                         self.assertTrue(190 < outside < 240, outside)
                     else:
                         self.assertEqual(outside, 255)
+
+    def test_code_payload_integrity(self):
+        from gsl.barcodes import encode_qr, symbol_rects
+
+        for kind, text in (("barcode", "café"), ("barcode", ""), ("qrcode", ""),
+                           ("qrcode", "é" * 1477), ("barcode", "A" * 6501)):
+            with self.subTest(kind=kind, length=len(text)), self.assertRaises(GSLError) as err:
+                self.compile(document(f'{kind} code {{ size: 30mm 30mm; data: "{text}"; }}'))
+            self.assertEqual(err.exception.diagnostics[0].code, "GSL-CODE-001")
+        doc = self.compile(document('barcode code { size: 30mm 10mm; data: "ABC"; }'))
+        doc.pages[0].layers[0].nodes[0].code_value = "café"
+        with self.assertRaises(GSLError):
+            GIRDocument.from_json(doc.to_json())
+
+        self.assertNotEqual(encode_qr("a" * 78 + "b"), encode_qr("a" * 78 + "c"))
+        self.assertEqual(len(encode_qr("é" * 1476 + "a")), 177 + 8)
+        self.assertEqual(next(symbol_rects("qrcode", "A", 49, 29)), (14, 4, 7, 1))
+        self.assertEqual(next(symbol_rects("barcode", "A", 66, 20)), (10, 0, 2, 20))

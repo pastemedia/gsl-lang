@@ -11,7 +11,7 @@ import mimetypes
 from pathlib import Path
 from typing import List
 
-from ..barcodes import encode_code128, encode_qr
+from ..barcodes import symbol_rects
 from ..gir import GIRDocument, GIRNode, GIRPage
 from ..units import Length
 
@@ -132,39 +132,12 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         lines.append(
             f'{indent}<path id="{escape(node.id)}" d="{escape(node.path_d)}"{tx}{fill_attr}{stroke_attr}{common} />'
         )
-    elif node.kind == "qrcode":
-        matrix = encode_qr(node.code_value, border=2)
-        n = len(matrix)
-        cell_w = node.w_mm / n if n else 1.0
-        cell_h = node.h_mm / n if n else 1.0
+    elif node.kind in ("qrcode", "barcode"):
         fg = node.fill.to_svg_color() if node.fill else "#000000"
         lines.append(f'{indent}<g id="{escape(node.id)}"{common}>')
         lines.append(f'{indent}  <rect x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" fill="#ffffff" />')
-        for r, row in enumerate(matrix):
-            for c, dark in enumerate(row):
-                if dark:
-                    rx = node.x_mm + c * cell_w
-                    ry = node.y_mm + r * cell_h
-                    lines.append(f'{indent}  <rect x="{rx:.4f}" y="{ry:.4f}" width="{cell_w:.4f}" height="{cell_h:.4f}" fill="{fg}" />')
-        lines.append(f"{indent}</g>")
-    elif node.kind == "barcode":
-        mods = encode_code128(node.code_value)
-        n = len(mods)
-        mw = node.w_mm / n if n else 0.3
-        fg = node.fill.to_svg_color() if node.fill else "#000000"
-        lines.append(f'{indent}<g id="{escape(node.id)}"{common}>')
-        lines.append(f'{indent}  <rect x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" fill="#ffffff" />')
-        i = 0
-        while i < n:
-            if mods[i]:
-                start = i
-                while i < n and mods[i]:
-                    i += 1
-                bx = node.x_mm + start * mw
-                bw = (i - start) * mw
-                lines.append(f'{indent}  <rect x="{bx:.4f}" y="{node.y_mm:.4f}" width="{bw:.4f}" height="{node.h_mm:.4f}" fill="{fg}" />')
-            else:
-                i += 1
+        for x, y, w, h in symbol_rects(node.kind, node.code_value, node.w_mm, node.h_mm):
+            lines.append(f'{indent}  <rect x="{node.x_mm+x:.6f}" y="{node.y_mm+y:.6f}" width="{w:.6f}" height="{h:.6f}" fill="{fg}" />')
         lines.append(f"{indent}</g>")
     elif node.kind == "image" and node.src:
         href = _embed_image_data_uri(base_dir, node.src)
