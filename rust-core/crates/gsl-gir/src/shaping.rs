@@ -68,9 +68,9 @@ pub(super) fn outline(
     let direction = prop_val(n, "direction").unwrap_or("auto");
     let features = prop_val(n, "font-features").unwrap_or("").trim_matches('"');
     let names = families(n);
-    if size <= 0.
-        || (text.is_ascii() && features.is_empty() && direction == "auto" && !names.contains(','))
-    {
+    let simple =
+        text.is_ascii() && features.is_empty() && direction == "auto" && !names.contains(',');
+    if size <= 0. || (simple && prop_val(n, "size").is_none() && !text.contains('\n')) {
         return None;
     }
     let system = fonts.get_or_insert_with(FontSystem::new);
@@ -117,6 +117,9 @@ pub(super) fn outline(
         .join("\n");
     buffer.set_text(system, &marked, &attrs, Shaping::Advanced);
     buffer.shape_until_scroll(system, false);
+    if simple && buffer.layout_runs().nth(1).is_none() {
+        return None;
+    }
     let mut d = String::new();
     for (i, run) in buffer.layout_runs().enumerate() {
         let start = run

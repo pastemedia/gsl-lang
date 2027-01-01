@@ -167,7 +167,7 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
             result["image"] = json!({"src":asset(get("src")),"fit":get("fit").unwrap_or("contain"),"crop_anchor":get("crop-anchor").unwrap_or("center")})
         }
         "qrcode" | "barcode" => {
-            result["code"] = json!({"value":get("data").or_else(||get("content")).unwrap_or("").trim_matches('"'),"type":if n.kind=="qrcode"{"qr"}else{"code128"}})
+            result["code"] = json!({"value":super::codes::payload(n),"type":if n.kind=="qrcode"{"qr"}else{"code128"}})
         }
         _ => (),
     }

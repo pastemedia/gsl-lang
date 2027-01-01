@@ -137,3 +137,24 @@ class NativeInterop(unittest.TestCase):
                 shadow = root.find(".//{*}feDropShadow")
                 self.assertEqual(float(shadow.get("flood-opacity")), 0.25)
                 self.assertNotIn("rgba", shadow.get("flood-color"))
+
+    def test_vector_codes_survive_gir(self):
+        source = ROOT / "examples/brand_poster_v06/poster.gsl"
+        with tempfile.TemporaryDirectory() as folder:
+            gir = Path(folder) / "poster.gir"
+            gir.write_text(GSLProject.open(source).gir.to_json())
+            paths = []
+            for file in (source, gir):
+                root = ET.fromstring(native("svg", file))
+                symbols = []
+                for name in ("repo_qr", "asset_id"):
+                    path = root.find(f".//{{*}}g[@id='{name}']/{{*}}path")
+                    self.assertIsNotNone(path)
+                    symbols.append(path.get("d"))
+                self.assertTrue(symbols[0].startswith("M4 4h7"))
+                self.assertTrue(symbols[1].startswith("M10 0h2"))
+                paths.append(symbols)
+                # The adjacent paragraph must wrap before reaching the QR code.
+                self.assertTrue(any(p.get("aria-label", "").startswith("Linear and radial")
+                                    for p in root.findall(".//{*}path")))
+            self.assertEqual(paths[0], paths[1])

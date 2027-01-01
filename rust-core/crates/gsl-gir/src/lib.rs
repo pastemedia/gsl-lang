@@ -5,6 +5,7 @@ use gsl_syntax::{parse_document, DocumentAst, NodeAst};
 
 mod interchange;
 mod effects;
+mod codes;
 mod read_gir;
 pub use read_gir::gir_to_svg_page;
 
@@ -98,7 +99,7 @@ fn resolve_svg_col(raw: &str) -> &str {
     }
 }
 
-fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<cosmic_text::FontSystem>) {
+fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<cosmic_text::FontSystem>) -> Result<(), String> {
     let (x, y) = parse_two_mm(prop_val(n, "at"), (0.0, 0.0));
     let (w, h) = parse_two_mm(prop_val(n, "size"), (0.0, 0.0));
     let raw_fill = prop_val(n, "fill").unwrap_or(if n.kind=="group" {"none"}else{"black"});
@@ -164,6 +165,14 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
     }
     let id = xml_escape(&n.id);
     match n.kind.as_str() {
+        "barcode" | "qrcode" => {
+            let (d, sx, sy) = codes::path(n, w, h)?;
+            let (tx, ty) = if n.kind == "qrcode" {
+                (x + (w - h).max(0.) / 2., y + (h - w).max(0.) / 2.)
+            } else { (x, y) };
+            out.push_str(&format!(r#"{indent}<g id="{id}" fill="{}"{extra}><path stroke="none" transform="translate({tx} {ty}) scale({sx} {sy})" d="{d}"/></g>
+"#, xml_escape(fill)));
+        }
         "rect" => {
             let r = parse_one_mm(prop_val(n, "radius"), 0.0);
             let rx = if r > 0.0 { format!(" rx=\"{}\" ry=\"{}\"", r, r) } else { String::new() };
@@ -306,7 +315,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
                 let direction = xml_escape(prop_val(n, "direction").unwrap_or("auto"));
                 out.push_str(&format!(r#"{indent}<path id="{id}" aria-label="{}" font-family="{}" data-direction="{direction}" fill="{}" d="{path}"{extra}/>
 "#,xml_escape(content),xml_escape(&families),xml_escape(fill)));
-                return;
+                return Ok(());
             }
             if prop_val(n, "direction") == Some("rtl") {
                 extra.push_str(" direction=\"rtl\" text-anchor=\"end\"");
@@ -320,12 +329,13 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             if !n.children.is_empty() {
                 out.push_str(&format!("{}<g id=\"{}\" transform=\"{}\"{}>\n", indent, id, group_transform, extra));
                 for ch in &n.children {
-                    node_to_svg(ch, out, &format!("{}  ", indent), fonts);
+                    node_to_svg(ch, out, &format!("{}  ", indent), fonts)?;
                 }
                 out.push_str(&format!("{}</g>\n", indent));
             }
         }
     }
+    Ok(())
 }
 
 pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> Result<String, String> {
@@ -381,7 +391,7 @@ pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> R
         }
         out.push_str(&format!("  <g id=\"layer-{}\"{}>\n", xml_escape(&layer.id), lattrs));
         for n in &layer.nodes {
-            node_to_svg(n, &mut out, "    ", &mut fonts);
+            node_to_svg(n, &mut out, "    ", &mut fonts)?;
         }
         out.push_str("  </g>\n");
     }

@@ -207,3 +207,20 @@ class Stabilization(unittest.TestCase):
                             for x in (10, 50, 90):
                                 green = image.getpixel((start + x, 100))[1]
                                 self.assertAlmostEqual(green, x * 2.55, delta=5)
+
+    def test_pdf_shadow_blur_and_opacity(self):
+        for blur in (0, 4):
+            with self.subTest(blur=blur):
+                doc = self.compile(document(f"""rect card {{ at: 5mm 5mm; size: 20mm 20mm;
+                    fill: white; shadow: 25mm 0mm {blur}mm rgba(0,0,0,0.5); }}"""))
+                pdf = export_pdf(doc, self.root / "card.pdf", include_bleed=False)
+                self.assertTrue(pdf.read_bytes().startswith(b"%PDF-1.4"))
+                subprocess.run(["pdftoppm", "-singlefile", "-png", "-r", "254", str(pdf),
+                                str(self.root / "card")], check=True)
+                with Image.open(self.root / "card.png") as image:
+                    self.assertAlmostEqual(image.getpixel((400, 150))[0], 128, delta=3)
+                    outside = image.getpixel((290, 150))[0]
+                    if blur:
+                        self.assertTrue(190 < outside < 240, outside)
+                    else:
+                        self.assertEqual(outside, 255)

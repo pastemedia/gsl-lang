@@ -20,7 +20,7 @@ import re
 import tempfile
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
@@ -131,6 +131,35 @@ _PDF_BLEND_MODES = {
     "darken": "Darken",
     "lighten": "Lighten",
 }
+
+
+def _blurred_shadow(c, node, color, opacity, x, top, width, height):
+    """Blur only the shadow at up to 300 ppi, keeping the foreground vector."""
+    import math
+
+    radius = mm_to_pt(node.radius_mm)
+    if node.kind == "circle":
+        x, top = x - radius, top + radius
+        width = height = 2 * radius
+    if width <= 0 or height <= 0:
+        return
+    sigma = mm_to_pt(node.shadow.blur_mm) / 2
+    pad = 4 * sigma
+    outer_w, outer_h = width + 2 * pad, height + 2 * pad
+    scale = min(300 / 72, 4096 / max(outer_w, outer_h))
+    size = (math.ceil(outer_w * scale), math.ceil(outer_h * scale))
+    mask = Image.new("L", size)
+    draw = ImageDraw.Draw(mask)
+    bounds = (pad * scale, pad * scale, (pad + width) * scale, (pad + height) * scale)
+    alpha = round(255 * min(1, max(0, color.alpha * opacity)))
+    if node.kind == "rect":
+        draw.rounded_rectangle(bounds, radius=radius * scale, fill=alpha)
+    else:
+        draw.ellipse(bounds, fill=alpha)
+    shadow = Image.new("RGB", size, color.to_rgb_tuple())
+    shadow.putalpha(mask.filter(ImageFilter.GaussianBlur(sigma * scale)))
+    c.setFillAlpha(1)
+    c.drawImage(ImageReader(shadow), x - pad, top - height - pad, outer_w, outer_h, mask="auto")
 
 
 def _draw_node_pdf(
@@ -281,9 +310,11 @@ def _draw_node_pdf(
         sh = node.shadow
         sc = sh.color if sh.color else GSLColor.rgb(0, 0, 0, 0.25)
         c.saveState()
-        c.setFillColor(_to_rl_color(sc, eff_op * 0.55))
+        c.setFillColor(_to_rl_color(sc, eff_op))
         dx_pt, dy_pt = mm_to_pt(sh.dx_mm), -mm_to_pt(sh.dy_mm)
-        if node.kind == "rect":
+        if sh.blur_mm > 0:
+            _blurred_shadow(c, node, sc, eff_op, x_pt + dx_pt, y_top_pt + dy_pt, w_pt, h_pt)
+        elif node.kind == "rect":
             if node.radius_mm > 0:
                 c.roundRect(x_pt + dx_pt, y_top_pt - h_pt + dy_pt, w_pt, h_pt, mm_to_pt(node.radius_mm), stroke=0, fill=1)
             else:
@@ -767,7 +798,7 @@ def export_pdf(
         font_policy = press_prof.font_policy if press_prof else "allow-fallback"
 
         margin_mm = 8.0 if use_crop_marks else 0.0
-        c = rl_canvas.Canvas(str(tmp_out))
+        c = rl_canvas.Canvas(str(tmp_out), pdfVersion=(1, 4))
         c.setTitle(gir.id)
         c.setAuthor("GSL Compiler v0.5")
 
@@ -836,6 +867,7 @@ def export_pdf(
         # Stamp TrimBox, BleedBox, PDF/X-4 OutputIntent, /Separation spot plates, and /BM blend modes via pypdf
         reader = PdfReader(str(tmp_out))
         writer = PdfWriter()
+        writer.pdf_header = reader.pdf_header
         for p, (trim_rect, bleed_rect), (s_reg, s_ops, b_reg, alpha_shadings) in zip(reader.pages, page_box_specs, page_spot_data):
             p[NameObject("/TrimBox")] = ArrayObject([FloatObject(v) for v in trim_rect])
             p[NameObject("/BleedBox")] = ArrayObject([FloatObject(v) for v in bleed_rect])

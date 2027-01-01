@@ -80,12 +80,22 @@ fn node(v: &Value) -> Result<NodeAst, String> {
     let kind = v["kind"].as_str().ok_or("Missing node kind")?;
     if !matches!(
         kind,
-        "group" | "text" | "rect" | "ellipse" | "circle" | "path" | "line"
+        "group" | "text" | "rect" | "ellipse" | "circle" | "path" | "line" | "qrcode" | "barcode"
     ) {
         return Err(format!("Unsupported GIR node or effect on {}", id(v)?));
     }
     let g = &v["geometry"];
     let mut props = styles(v);
+    if matches!(kind, "qrcode" | "barcode") {
+        let expected = if kind == "qrcode" { "qr" } else { "code128" };
+        if v["code"]["type"] != expected {
+            return Err(format!("Expected {expected} on {}", id(v)?));
+        }
+        props.push(field(
+            "@payload",
+            v["code"]["value"].as_str().ok_or("Missing code data")?,
+        ));
+    }
     props.push(geometry(g)?);
     props.push(field(
         "at",
