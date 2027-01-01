@@ -16,7 +16,7 @@
 ## Quick Start
 
 ```bash
-# Run all 43 conformance tests (v0.1 – v0.6)
+# Run all 44 conformance tests (v0.1 – v0.6)
 python3 -m unittest discover -s tests -v
 
 # Generate a complete graphic design from a prompt

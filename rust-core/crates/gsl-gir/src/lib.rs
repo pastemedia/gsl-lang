@@ -89,7 +89,7 @@ pub fn document_to_gir_json(doc: &DocumentAst) -> String {
     let safe_inset_mm = parse_scalar_prop(doc, "safe-inset", "mm", 0.0);
     let preview_ppi = parse_scalar_prop(doc, "preview-ppi", "ppi", 144.0);
     format!(
-        "{{\"gir_version\":\"0.2\",\"gsl_version\":\"0.5.0\",\"source_hash\":\"\",\"base_dir\":\".\",\"palettes\":{{}},\"plates\":{{}},\"document\":{{\"id\":\"{}\",\"size_mm\":[{},{}],\"bleed_mm\":{},\"safe_inset_mm\":{},\"preview_ppi\":{},\"working_profile\":null,\"pages\":[{}],\"outputs\":{{}}}}}}",
+        "{{\"gir_version\":\"0.2\",\"gsl_version\":\"0.6.0\",\"source_hash\":\"\",\"base_dir\":\".\",\"palettes\":{{}},\"plates\":{{}},\"document\":{{\"id\":\"{}\",\"size_mm\":[{},{}],\"bleed_mm\":{},\"safe_inset_mm\":{},\"preview_ppi\":{},\"working_profile\":null,\"pages\":[{}],\"outputs\":{{}}}}}}",
         escape_json(&doc.id),
         w_mm,
         h_mm,
@@ -150,6 +150,34 @@ fn resolve_svg_col(raw: &str) -> &str {
     }
 }
 
+fn parse_shadow(raw: &str) -> Option<(f64, f64, f64, String, f64)> {
+    let toks: Vec<&str> = raw.split_whitespace().collect();
+    if toks.len() < 3 {
+        return None;
+    }
+    let dx = toks[0].trim_end_matches("mm").parse::<f64>().ok()?;
+    let dy = toks[1].trim_end_matches("mm").parse::<f64>().ok()?;
+    let blur = toks[2].trim_end_matches("mm").parse::<f64>().ok()?;
+    if toks.len() == 3 {
+        return Some((dx, dy, blur, "#000000".to_string(), 0.35));
+    }
+    let col_raw = toks[3..].join(" ");
+    let ct = col_raw.trim();
+    if let (Some(lp), Some(rp)) = (ct.find('('), ct.rfind(')')) {
+        if ct.starts_with("rgba") {
+            let parts: Vec<&str> = ct[lp + 1..rp].split(',').map(|s| s.trim()).collect();
+            if parts.len() == 4 {
+                let r = parts[0].parse::<u8>().unwrap_or(0);
+                let g = parts[1].parse::<u8>().unwrap_or(0);
+                let b = parts[2].parse::<u8>().unwrap_or(0);
+                let a = parts[3].parse::<f64>().unwrap_or(0.35).clamp(0.0, 1.0);
+                return Some((dx, dy, blur, format!("#{:02x}{:02x}{:02x}", r, g, b), a));
+            }
+        }
+    }
+    Some((dx, dy, blur, resolve_svg_col(ct).to_string(), 0.35))
+}
+
 fn collect_svg_defs(n: &NodeAst, defs: &mut Vec<String>) {
     if let Some(raw_fill) = prop_val(n, "fill") {
         let rf = raw_fill.trim();
@@ -199,6 +227,16 @@ fn collect_svg_defs(n: &NodeAst, defs: &mut Vec<String>) {
             }
         }
     }
+    if let Some(raw_sh) = prop_val(n, "shadow") {
+        if let Some((dx, dy, blur, col, alpha)) = parse_shadow(raw_sh) {
+            let fid = format!("shd_{}", xml_escape(&n.id));
+            let std_dev = blur / 2.0;
+            defs.push(format!(
+                "    <filter id=\"{}\" x=\"-30%\" y=\"-30%\" width=\"160%\" height=\"160%\"><feDropShadow dx=\"{:.3}\" dy=\"{:.3}\" stdDeviation=\"{:.3}\" flood-color=\"{}\" flood-opacity=\"{:.3}\" /></filter>\n",
+                fid, dx, dy, std_dev, xml_escape(&col), alpha
+            ));
+        }
+    }
     for ch in &n.children {
         collect_svg_defs(ch, defs);
     }
@@ -216,18 +254,25 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
         resolve_svg_col(raw_fill)
     };
     let mut extra = String::new();
-    if let Some(st_raw) = prop_val(n, "stroke") {
-        if st_raw != "none" {
-            let st_col = if st_raw.starts_with("cmyk") || st_raw.starts_with("spot") || st_raw.contains('.') {
-                "#e11d48"
-            } else {
-                st_raw
-            };
-            let sw = parse_one_mm(prop_val(n, "stroke-width"), 0.3);
-            extra.push_str(&format!(" stroke=\"{}\" stroke-width=\"{}\"", xml_escape(st_col), sw));
-            if let Some(dash) = prop_val(n, "stroke-dasharray") {
-                let d_clean = dash.replace("mm", "");
-                extra.push_str(&format!(" stroke-dasharray=\"{}\"", xml_escape(d_clean.trim())));
+    if let Some(raw_sh) = prop_val(n, "shadow") {
+        if parse_shadow(raw_sh).is_some() {
+            extra.push_str(&format!(" filter=\"url(#shd_{})\"", xml_escape(&n.id)));
+        }
+    }
+    if n.kind != "table" {
+        if let Some(st_raw) = prop_val(n, "stroke") {
+            if st_raw != "none" {
+                let st_col = if st_raw.starts_with("cmyk") || st_raw.starts_with("spot") || st_raw.contains('.') {
+                    "#e11d48"
+                } else {
+                    st_raw
+                };
+                let sw = parse_one_mm(prop_val(n, "stroke-width"), 0.3);
+                extra.push_str(&format!(" stroke=\"{}\" stroke-width=\"{}\"", xml_escape(st_col), sw));
+                if let Some(dash) = prop_val(n, "stroke-dasharray") {
+                    let d_clean = dash.replace("mm", "");
+                    extra.push_str(&format!(" stroke-dasharray=\"{}\"", xml_escape(d_clean.trim())));
+                }
             }
         }
     }
@@ -336,6 +381,64 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str) {
                 indent, id, d_parts.join(" "), xml_escape(fill), extra
             ));
         }
+        "table" => {
+            let rows_raw = prop_val(n, "rows").unwrap_or("").trim_matches('"');
+            let rows: Vec<Vec<&str>> = rows_raw
+                .split("\\n")
+                .flat_map(|chunk| chunk.split('\n'))
+                .map(|r| r.split('|').map(|c| c.trim()).collect::<Vec<&str>>())
+                .filter(|r| !r.is_empty() && r.iter().any(|c| !c.is_empty()))
+                .collect();
+            if !rows.is_empty() && w > 0.0 && h > 0.0 {
+                let n_rows = rows.len();
+                let n_cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
+                let row_h = h / n_rows as f64;
+                let col_w = w / n_cols as f64;
+                let pad = parse_one_mm(prop_val(n, "padding"), 2.0);
+                let fs_pt = prop_val(n, "font-size")
+                    .and_then(|s| s.trim().trim_end_matches("pt").trim_end_matches("mm").parse::<f64>().ok())
+                    .unwrap_or(9.0);
+                let fs_mm = fs_pt * (25.4 / 72.0);
+                let hdr_fill = prop_val(n, "header-fill").map(resolve_svg_col).unwrap_or("#1e293b");
+                let hdr_col = prop_val(n, "header-color").map(resolve_svg_col).unwrap_or("#ffffff");
+                let stripe_fill = prop_val(n, "stripe-fill").map(resolve_svg_col).unwrap_or("#f1f5f9");
+                let body_col = prop_val(n, "fill").map(resolve_svg_col).unwrap_or("#1e293b");
+                let st_col = prop_val(n, "stroke").map(resolve_svg_col).unwrap_or("#cbd5e1");
+                let sw = parse_one_mm(prop_val(n, "stroke-width"), 0.2);
+                out.push_str(&format!("{}<g id=\"{}\"{}>\n", indent, id, extra));
+                for (ri, row) in rows.iter().enumerate() {
+                    let ry = y + ri as f64 * row_h;
+                    let cell_fill = if ri == 0 {
+                        hdr_fill
+                    } else if ri % 2 == 0 {
+                        stripe_fill
+                    } else {
+                        "#ffffff"
+                    };
+                    let txt_fill = if ri == 0 { hdr_col } else { body_col };
+                    let fw = if ri == 0 { " font-weight=\"700\"" } else { "" };
+                    for ci in 0..n_cols {
+                        let cx = x + ci as f64 * col_w;
+                        let cell_txt = row.get(ci).copied().unwrap_or("");
+                        out.push_str(&format!(
+                            "{}  <rect x=\"{:.3}\" y=\"{:.3}\" width=\"{:.3}\" height=\"{:.3}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\" />\n",
+                            indent, cx, ry, col_w, row_h, xml_escape(cell_fill), xml_escape(st_col), sw
+                        ));
+                        out.push_str(&format!(
+                            "{}  <text x=\"{:.3}\" y=\"{:.3}\" font-family=\"Noto Sans, sans-serif\" font-size=\"{:.3}\"{} fill=\"{}\">{}</text>\n",
+                            indent,
+                            cx + pad,
+                            ry + (row_h + fs_mm * 0.7) / 2.0,
+                            fs_mm,
+                            fw,
+                            xml_escape(txt_fill),
+                            xml_escape(cell_txt)
+                        ));
+                    }
+                }
+                out.push_str(&format!("{}</g>\n", indent));
+            }
+        }
         "text" => {
             let content = prop_val(n, "content").unwrap_or("").trim_matches('"');
             let fs_pt = prop_val(n, "font-size")
@@ -408,7 +511,7 @@ mod tests {
         let src = r#"document poster { size: 210mm 297mm; bleed: 3mm; safe-inset: 5mm; page p1 { layer bg { rect r1 { at: 0mm 0mm; size: 210mm 297mm; } } } }"#;
         let json = compile_to_gir_json(src).expect("should compile");
         assert!(json.contains("\"gir_version\":\"0.2\""));
-        assert!(json.contains("\"gsl_version\":\"0.5.0\""));
+        assert!(json.contains("\"gsl_version\":\"0.6.0\""));
         assert!(json.contains("\"document\":{"));
         assert!(json.contains("\"id\":\"poster\""));
         assert!(json.contains("\"size_mm\":[210,297]"));
@@ -455,5 +558,17 @@ mod tests {
         assert!(svg.contains("<radialGradient id=\"grad_glow\""));
         assert!(svg.contains("fill=\"url(#grad_hero)\""));
         assert!(svg.contains("fill=\"url(#grad_glow)\""));
+    }
+
+    #[test]
+    fn renders_shadow_and_table_svg() {
+        let src = r#"document inv { size: 210mm 297mm; page p { layer l { rect card { at: 10mm 10mm; size: 190mm 40mm; fill: #ffffff; shadow: 1.5mm 2mm 4mm rgba(0, 0, 0, 0.25); } table items { at: 10mm 60mm; size: 190mm 30mm; header-fill: #0f172a; header-color: #ffffff; rows: "Item | Qty | Total\nPoster | 10 | 120.00"; } } } }"#;
+        let svg = compile_to_svg(src).expect("should render shadow and table");
+        assert!(svg.contains("<filter id=\"shd_card\""));
+        assert!(svg.contains("<feDropShadow dx=\"1.500\" dy=\"2.000\" stdDeviation=\"2.000\" flood-color=\"#000000\" flood-opacity=\"0.250\""));
+        assert!(svg.contains("filter=\"url(#shd_card)\""));
+        assert!(svg.contains("<g id=\"items\">"));
+        assert!(svg.contains(">Item</text>"));
+        assert!(svg.contains(">120.00</text>"));
     }
 }

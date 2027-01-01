@@ -3,7 +3,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
-static VERSION_CSTR: &[u8] = b"0.5.0\0";
+static VERSION_CSTR: &[u8] = b"0.6.0\0";
 
 #[no_mangle]
 pub extern "C" fn gsl_version() -> *const c_char {
