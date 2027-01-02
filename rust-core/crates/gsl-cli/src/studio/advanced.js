@@ -22,6 +22,7 @@ const advanced = (() => {
     <button id="pan" type="button" aria-pressed="false">Pan</button>
     <select id="layerPick" aria-label="Source layer"></select>
     <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
+    <button type="button" id="editRange" disabled>Edit text</button>
     <button type="button" id="properties">More options</button>
     <button type="button" id="readingOrder">Reading order</button>
     <select id="spanEdit" aria-label="Edit styled span" hidden></select>
@@ -133,6 +134,7 @@ const advanced = (() => {
     byId("picked").textContent = "";
     const b = index.get(id);
     const isLocked = locked(b);
+    byId("editRange").disabled = b?.kind !== "text" || isLocked;
     byId("properties").disabled = !b || isLocked;
     if (isLocked) {
       objectPanel
@@ -572,7 +574,135 @@ const advanced = (() => {
     });
   }
   byId("properties").onclick = () => run(() => properties(index.get(objectList.value)));
-  function direct(id, el) {
+  // Work in logical UTF-16 offsets, like the outline. Rendered fragments can
+  // include generated markers, reordered glyphs and discretionary hyphens.
+  function rangeEditor(frame, hit) {
+    requireThat(frame?.kind === "text" && !locked(frame), "Select an unlocked text frame.");
+    const snapshot = source;
+    const spans = children(frame).filter(s => s.kind === "span");
+    const plain = !spans.length;
+    const parts = plain ? [frame] : spans;
+    requireThat(parts.every(literalText), "Choose literal text without substitutions.");
+    let story = "";
+    const runs = parts.map(b => {
+      const start = story.length;
+      const text = raw(b, "content").slice(1, -1);
+      story += text;
+      return { b, start, end: story.length, text };
+    });
+    requireThat(!story.includes("\r"), "Use LF line endings for range editing.");
+    requireThat(typeof Intl.Segmenter === "function", "This browser needs Unicode segmentation support.");
+    const boundaries = new Set([story.length]);
+    for (const item of new Intl.Segmenter().segment(story)) boundaries.add(item.index);
+
+    let start, end;
+    const fields = [
+      ["storyRange", "Select text", "textarea", story],
+      ["replacement", "Replace selection (one span, blank keeps text)", "textarea", ""],
+      ["weight", "Weight", ["", "400", "500", "600", "700", "800", "900"], ""],
+      ["ink", "Colour (#RRGGBB)", "text", ""],
+      ["points", "Size (pt)", "text", ""],
+      ["locale", "Language", "text", ""],
+    ];
+    options("Edit text · " + frame.id, fields, v => {
+      requireThat(snapshot === source, "Preview changed. Reopen the story.");
+      requireThat(end > start, "Select some text first.");
+      requireThat(boundaries.has(start) && boundaries.has(end), "Select complete characters, including combining marks.");
+      const touched = runs.filter(r => r.start < end && r.end > start && r.text.length);
+      requireThat(touched.every(r => !locked(r.b)), "Unlock the selected spans before editing.");
+      const style = {};
+      if (v.weight) style["font-weight"] = v.weight;
+      if (v.ink) {
+        requireThat(/^#[\da-f]{6}$/i.test(v.ink), "Use a six-digit hex colour.");
+        style.fill = v.ink;
+      }
+      if (v.points) {
+        requireThat(/^\d+(\.\d+)?$/.test(v.points) && Number(v.points) > 0, "Enter a positive point size.");
+        style["font-size"] = v.points + "pt";
+      }
+      if (v.locale) style.language = languageValue(v.locale);
+      const styling = Object.keys(style).length > 0;
+      requireThat(styling || v.replacement, "Enter replacement text or choose a style.");
+      requireThat(!v.replacement || touched.length === 1, "Replace text in one span at a time.");
+      requireThat(!v.replacement.includes("{{"), "Use literal replacement text.");
+      const used = names();
+      const edits = [];
+      for (const { b, text, start: base } of touched) {
+        const before = text.slice(0, Math.max(0, start - base));
+        const after = text.slice(end - base);
+        const middle = v.replacement || text.slice(before.length, text.length - after.length);
+        if (!styling) {
+          edits.push(prop(b, "content", quote(before + middle + after)));
+          continue;
+        }
+        if (plain && !before && !after) {
+          for (const [key, val] of Object.entries(style)) edits.push(prop(b, key, val));
+          if (v.replacement) edits.push(prop(b, "content", quote(middle)));
+          continue;
+        }
+        const pieces = [before, middle, after].map((value, i) => ({value, active: i === 1})).filter(p => p.value);
+        // A trailing space or hard break can become a separate span.
+        // Keep the note on the last piece that still contains a word.
+        const anchor = pieces.findLastIndex(p => p.value.trim());
+        if (b.props.footnote) {
+          requireThat(anchor >= 0, "Keep visible text for the footnote.");
+          if (plain) edits.push(prop(b, "footnote", null));
+        }
+        const result = pieces.map(({value, active}, i) => {
+          const attrs = active ? Object.entries(style) : [];
+          if (plain) {
+            if (i === anchor && b.props.footnote) attrs.push(["footnote", raw(b, "footnote")]);
+            const props = attrs.map(([k, val]) => k + ": " + val + "; ").join("");
+            return "span " + unique("run", used) + " { " + props + "content: " + quote(value) + "; }";
+          }
+          const changes = [prop(b, "content", quote(value)), ...attrs.map(([k, val]) => prop(b, k, val))];
+          if (i) changes.push([b.name, b.nameEnd, unique("run", used)]);
+          if (i !== anchor && b.props.footnote) changes.push(prop(b, "footnote", null));
+          return replace(nodeText(b), changes, b.start);
+        }).join("\n" + source.slice(source.lastIndexOf("\n", b.start) + 1, b.start).match(/^[ \t]*/)[0]);
+        const p = b.props.content;
+        edits.push(plain ? [p[0], p[3], result] : [b.start, b.end, result]);
+      }
+      return commit(edits, [frame.id]);
+    });
+    const area = dialog.querySelector('[name="storyRange"]');
+    area.readOnly = true;
+    area.dir = raw(frame, "direction") || "auto";
+    const sample = document.createElement("div");
+    sample.id = "rangeSample";
+    sample.dir = area.dir;
+    area.parentElement.after(sample);
+    const controls = dialog.querySelector("form").elements;
+    const preview = () => {
+      start = area.selectionStart;
+      end = area.selectionEnd;
+      sample.replaceChildren();
+      for (const r of runs) {
+        if (r.end <= start || r.start >= end) continue;
+        const piece = document.createElement("span");
+        piece.textContent = story.slice(Math.max(start, r.start), Math.min(end, r.end));
+        const attr = key => raw(r.b, key) || raw(frame, key);
+        piece.style.fontWeight = controls.weight.value || attr("font-weight");
+        piece.style.color = controls.ink.value || attr("fill");
+        piece.style.fontFamily = attr("font-family");
+        piece.style.fontSize = controls.points.value ? controls.points.value + "pt" : attr("font-size");
+        piece.lang = controls.locale.value || attr("language").slice(1, -1);
+        sample.append(piece);
+      }
+      if (!sample.childNodes.length) sample.textContent = "Select text above to preview formatting.";
+      else if (controls.replacement.value && sample.childNodes.length === 1)
+        sample.firstChild.textContent = controls.replacement.value;
+    };
+    const initial = runs.find(r => r.b.id === hit);
+    area.setSelectionRange(initial?.start ?? 0, initial?.end ?? story.length);
+    area.onselect = preview;
+    for (const [key] of fields) controls[key].oninput = preview;
+    preview();
+  }
+  byId("editRange").onclick = () => run(() => rangeEditor(index.get(objectList.value)));
+  function direct(id, el, hit) {
+    if (index.has(id) && children(index.get(id)).some(s => s.kind === "span"))
+      return run(() => rangeEditor(index.get(id), hit));
     const b = index.get(id);
     if (!b || b.kind !== "text" || locked(b) || !typeKeys[id]?.includes("content")) return;
     const box = el.getBoundingClientRect(),
@@ -750,9 +880,13 @@ const advanced = (() => {
       ) {
         e.stopPropagation();
         e.preventDefault();
-        direct(last.el.id, last.el);
+        direct(last.el.id, last.el, last.hit);
       } else if (el && index.get(el.id)?.kind === "text") {
-        lastText = { el, time: e.timeStamp, x: e.clientX, y: e.clientY };
+        const part = Array.from(el.querySelectorAll("[id]")).find(child => {
+          const rect = child.getBoundingClientRect();
+          return e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+        });
+        lastText = { el, hit: part?.id.replace(/__\d+$/, ""), time: e.timeStamp, x: e.clientX, y: e.clientY };
       }
     },
     true,

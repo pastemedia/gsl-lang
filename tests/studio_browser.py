@@ -30,6 +30,87 @@ document art {
 """
 
 
+def exercise_ranges(page):
+    editor = page.locator("#editor")
+    area = page.locator('[name="storyRange"]')
+    sample = page.locator("#rangeSample")
+
+    def select(start, end, text):
+        area.evaluate("(el, pair) => el.setSelectionRange(...pair)", [start, end])
+        expect(sample).to_have_text(text)
+
+    def apply():
+        page.click("#studioOptions .primary")
+        expect(page.locator("#studioOptions")).not_to_be_visible(timeout=5000)
+
+    original = editor.input_value()
+    page.select_option("#objectList", "story")
+    page.click("#editRange")
+    select(2, 6, "long")
+    page.select_option('[name="weight"]', "700")
+    page.fill('[name="ink"]', "#126075")
+    expect(sample.locator("span")).to_have_css("font-weight", "700")
+    apply()
+    assert 'content: "long";' in editor.input_value()
+    assert 'fill: #126075;' in editor.input_value()
+
+    styled = editor.input_value()
+    page.click("#btnUndo")
+    expect(editor).to_have_value(original)
+    page.click("#btnRedo")
+    expect(editor).to_have_value(styled)
+    page.locator("#canvasFrame #run_2__1").wait_for()
+    editor.fill(styled.replace('content: "long"', 'content: "lo\u0301ng"').replace("#126075", "#126076"))
+    page.locator('#canvasFrame [fill="#126076"]').first.wait_for(state="attached")
+    page.select_option("#objectList", "story")
+    page.click("#editRange")
+    select(2, 4, "lo")
+    page.fill('[name="points"]', "14")
+    page.click("#studioOptions .primary")
+    expect(page.locator("#studioOptions output")).to_contain_text("complete characters")
+    page.keyboard.press("Escape")
+
+    page.select_option("#templateSelect", "Context")
+    page.locator("#canvasFrame #middle__1").wait_for()
+    page.locator("#canvasFrame #welcome").dblclick()
+    expect(area).to_have_value("مرحبا")
+    select(1, 4, "رحب")
+    page.fill('[name="replacement"]', "test")
+    page.click("#studioOptions .primary")
+    expect(page.locator("#studioOptions output")).to_contain_text("one span")
+    page.fill('[name="replacement"]', "")
+    page.select_option('[name="weight"]', "600")
+    apply()
+    assert editor.input_value().count("font-weight: 600;") == 2
+    assert 'content: "م"' in editor.input_value()
+
+    page.select_option("#templateSelect", "Fieldnotes")
+    page.locator("#canvasFrame #ebb__2").wait_for()
+    page.select_option("#objectList", "story")
+    page.click("#editRange")
+    text = area.input_value()
+    assert "[1]" not in text
+    pos = text.index("tide")
+    select(pos, pos + 4, "tide")
+    page.fill('[name="replacement"]', "water")
+    page.fill('[name="locale"]', "en-GB")
+    apply()
+    source = editor.input_value()
+    assert source.count("Measured at the north pier.") == 1
+    assert 'content: "water"' in source and 'language: "en-GB"' in source
+    assert source.index(" at 06:14") < source.index("Measured at the north pier.")
+    page.click("#editRange")
+    pos = area.input_value().index("06:14")
+    select(pos, pos + 5, "06:14")
+    page.select_option('[name="weight"]', "700")
+    apply()
+    source = editor.input_value()
+    assert source.count("Measured at the north pier.") == 1
+    assert 'content: "06:14"; footnote: "Measured at the north pier."' in source
+    page.reload()
+    page.wait_for_selector("#objectPanel")
+
+
 def exercise(page):
     editor = page.locator("#editor")
 
@@ -330,6 +411,7 @@ def main():
             errors = []
             page.on("pageerror", errors.append)
             page.goto(url)
+            exercise_ranges(page)
             exercise(page)
             assert not errors, errors
             assert path.read_text() == ART

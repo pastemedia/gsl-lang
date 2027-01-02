@@ -198,6 +198,11 @@
   #tools #smart, #tools #rulers { width:auto; }
   #tools output, #studioOptions output { color:#fb923c; }
   #studioOptions { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; width:min(420px,90vw); }
+  #studioOptions:has(#rangeSample) { width:min(620px,90vw); }
+  #studioOptions label:has([name="storyRange"]) { display:block; }
+  #studioOptions [name="storyRange"] { min-height:7em; font:1.1rem/1.5 system-ui; margin-top:6px; }
+  #rangeSample { background:white; color:#172945; padding:12px; border-radius:6px; margin-bottom:14px;
+    overflow:auto; max-height:9em; white-space:pre-wrap; overflow-wrap:anywhere; }
   #studioOptions::backdrop { background:#02061799; }
   #canvasFrame .readingFocus { outline:3px solid #ec6900; outline-offset:3px; }
   #studioOptions:has(#readingList) { margin-right:1vw; width:min(360px,90vw); }
