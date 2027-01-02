@@ -12,7 +12,7 @@ Supports:
 
 from __future__ import annotations
 
-from .image_layout import alignment, placement
+from .image_render import image_path, render_image
 from ..typography import shaped, raster
 
 import math
@@ -22,7 +22,7 @@ from tempfile import TemporaryDirectory
 from typing import List, Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features as pil_features
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, features as pil_features
 
 _HAS_RAQM = bool(pil_features.check("raqm"))
 
@@ -32,57 +32,6 @@ from ..diagnostics import Diagnostic, ExitCode, GSLError
 from ..preflight import check_page_codes, validate_resolution
 from ..gir import GIRDocument, GIRGradient, GIRNode, GIRPage
 from ..units import Length, mm_to_px_float, page_pixel_dimensions
-
-
-def _crop_and_resize(im: Image.Image, target_w: int, target_h: int, fit: str, anchor: str) -> Image.Image:
-    if target_w <= 0 or target_h <= 0:
-        return im
-    left, top, w, h = placement(im.size, target_w, target_h, fit, anchor)
-    size = (target_w, target_h)
-    if fit == "cover":
-        # Sample only the visible source area, even for extreme aspect ratios.
-        sx, sy = im.width / w, im.height / h
-        box = (max(0, -left * sx), max(0, -top * sy),
-               min(im.width, (target_w - left) * sx), min(im.height, (target_h - top) * sy))
-        return im.resize(size, Image.Resampling.LANCZOS, box=box)
-    resized = im.resize((max(1, round(w)), max(1, round(h))), Image.Resampling.LANCZOS)
-    if resized.size == size:
-        return resized
-    canvas = Image.new("RGBA", size)
-    ax, ay = alignment(anchor)
-    canvas.paste(resized, (round((target_w - resized.width) * ax), round((target_h - resized.height) * ay)))
-    return canvas
-
-
-def _apply_image_adjustments(im: Image.Image, node: GIRNode, ppi: float) -> Image.Image:
-    """Non-destructive raster effect pipeline (grayscale, brightness, contrast, blur, rounded mask)."""
-    out = im.convert("RGBA")
-    alpha = out.getchannel("A")
-    rgb = out.convert("RGB")
-
-    if node.grayscale:
-        rgb = ImageOps.grayscale(rgb).convert("RGB")
-    if abs(node.brightness - 1.0) > 1e-4:
-        rgb = ImageEnhance.Brightness(rgb).enhance(node.brightness)
-    if abs(node.contrast - 1.0) > 1e-4:
-        rgb = ImageEnhance.Contrast(rgb).enhance(node.contrast)
-    if node.blur_mm > 0:
-        rad_px = max(0.5, mm_to_px_float(node.blur_mm, ppi))
-        rgb = rgb.filter(ImageFilter.GaussianBlur(radius=rad_px))
-
-    out = rgb.convert("RGBA")
-    out.putalpha(alpha)
-
-    if node.clip_radius_mm > 0:
-        r_px = mm_to_px_float(node.clip_radius_mm, ppi)
-        mask = Image.new("L", out.size, 0)
-        md = ImageDraw.Draw(mask)
-        md.rounded_rectangle([0, 0, out.size[0] - 1, out.size[1] - 1], radius=r_px, fill=255)
-        existing_a = out.getchannel("A")
-        combined = Image.composite(existing_a, Image.new("L", out.size, 0), mask)
-        out.putalpha(combined)
-
-    return out
 
 
 _PATH_TOKEN_RE = re.compile(r"[MLHVCQZmlhvcqz]|-?\d+(?:\.\d+)?")
@@ -397,17 +346,11 @@ def _draw_node(
             if right > left and bottom > top:
                 draw.rectangle([left, top, right - 1, bottom - 1], fill=fg)
     elif node.kind == "image" and node.src:
-        img_path = (Path(base_dir) / node.src).resolve()
-        if img_path.exists():
-            with Image.open(img_path) as im:
-                tw = max(1, int(round(mm_to_px_float(node.w_mm, ppi))))
-                th = max(1, int(round(mm_to_px_float(node.h_mm, ppi))))
-                fitted = _crop_and_resize(im.convert("RGBA"), tw, th, node.fit, node.crop_anchor)
-                fitted = _apply_image_adjustments(fitted, node, ppi)
-                if eff_op < 1.0:
-                    alpha = fitted.getchannel("A").point(lambda a: int(round(a * eff_op)))
-                    fitted.putalpha(alpha)
-                overlay.alpha_composite(fitted, (round(tx(node.x_mm)), round(ty(node.y_mm))))
+        fitted = render_image(image_path(base_dir, node), node, ppi)
+        if eff_op < 1.0:
+            alpha = fitted.getchannel("A").point(lambda a: int(round(a * eff_op)))
+            fitted.putalpha(alpha)
+        overlay.alpha_composite(fitted, (round(tx(node.x_mm)), round(ty(node.y_mm))))
     elif node.kind == "text" and shaped(node):
         raster(node, overlay, tx(node.x_mm), ty(node.y_mm), ppi, fill_rgba or (0, 0, 0, int(255 * eff_op)))
     elif node.kind == "text":

@@ -5,7 +5,10 @@ from __future__ import annotations
 from .image_layout import svg_aspect_ratio
 from ..typography import shaped, outlines
 
+from .image_render import has_image_filters, image_path, render_image
+
 import base64
+from io import BytesIO
 from html import escape
 import math
 import mimetypes
@@ -18,14 +21,18 @@ from ..gir import GIRDocument, GIRNode, GIRPage
 from ..units import Length
 
 
-def _embed_image_data_uri(base_dir: str, rel_src: str) -> str:
-    p = (Path(base_dir) / rel_src).resolve()
-    if not p.exists():
-        return rel_src
-    mime, _ = mimetypes.guess_type(str(p))
-    mime = mime or "image/jpeg"
-    b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{b64}"
+def _embedded_image(base_dir: str, node: GIRNode) -> tuple[str, str]:
+    path = image_path(base_dir, node)
+    if has_image_filters(node):
+        buf = BytesIO()
+        render_image(path, node).save(buf, format="PNG")
+        # The frame already includes cropping and transparent padding.
+        data, mime, aspect = buf.getvalue(), "image/png", "none"
+    else:
+        data = path.read_bytes()
+        mime = mimetypes.guess_type(str(path))[0] or "image/jpeg"
+        aspect = svg_aspect_ratio(node.fit, node.crop_anchor)
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}", aspect
 
 
 def _opaque_rgb(col):
@@ -140,8 +147,7 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
             lines.append(f'{indent}  <rect x="{node.x_mm+x:.6f}" y="{node.y_mm+y:.6f}" width="{w:.6f}" height="{h:.6f}" fill="{fg}" />')
         lines.append(f"{indent}</g>")
     elif node.kind == "image" and node.src:
-        href = _embed_image_data_uri(base_dir, node.src)
-        par = svg_aspect_ratio(node.fit, node.crop_anchor)
+        href, par = _embedded_image(base_dir, node)
         lines.append(
             f'{indent}<image id="{escape(node.id)}" x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" '
             f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" preserveAspectRatio="{par}" '

@@ -27,6 +27,19 @@ def native(command, source):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_image_adjustments_to_python(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "art.gsl"
+            Image.new("RGB", (100, 100), "red").save(path.with_name("logo.png"))
+            path.write_text('document d { size: 50mm 40mm; page p { image logo { '
+                            'src: asset("logo.png"); size: 20mm 20mm; brightness: 75%; '
+                            'contrast: 1.2; grayscale: true; blur: 0.5mm; clip-radius: 2mm; } } }')
+            reference = GSLProject.open(path).gir
+            imported = GIRDocument.from_json(native("gir", path))
+            def effects(doc):
+                return doc.pages[0].layers[0].nodes[0].to_dict()["image"]["adjustments"]
+            self.assertEqual(effects(imported), effects(reference))
+
     def test_native_gir_to_python(self):
         native_doc = GIRDocument.from_json(native("gir", LABEL))
         reference = GSLProject.open(LABEL).gir

@@ -1,4 +1,6 @@
 """Image fitting across the Python output backends."""
+import base64
+from io import BytesIO
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image
 
+from gsl.diagnostics import GSLError
 from gsl.sdk import GSLProject
 
 
@@ -48,3 +51,51 @@ class ImagePlacement(unittest.TestCase):
                     for point, expected in samples.items():
                         for actual, channel in zip(rgb.getpixel(point), expected):
                             self.assertAlmostEqual(actual, channel, delta=1, msg=str(point))
+
+    def test_adjusted_frame_across_outputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            image = Image.new("RGBA", (300, 150), (0, 255, 0, 255))
+            image.paste((255, 0, 0, 128), (150, 0, 300, 150))
+            image.save(root / "art.png")
+            original = (root / "art.png").read_bytes()
+            path = root / "job.gsl"
+            path.write_text('''document d { size: 25.4mm 25.4mm; page p {
+                image logo { size: 25.4mm 25.4mm; src: asset("art.png");
+                    fit: cover; crop-anchor: right; brightness: 50%; grayscale: true;
+                    blur: 0.4mm; clip-radius: 6mm; }
+            } }''')
+            job = GSLProject.open(path)
+            svg = ET.parse(job.export_svg(root / "art.svg")).find(".//{*}image")
+            self.assertEqual(svg.get("preserveAspectRatio"), "none")
+            prefix, data = svg.get("href").split(",")
+            self.assertEqual(prefix, "data:image/png;base64")
+            with Image.open(BytesIO(base64.b64decode(data))) as frame:
+                self.assertEqual(frame.size, (150, 150))
+                self.assertEqual(frame.getpixel((0, 0))[3], 0)
+                self.assertEqual(frame.getpixel((75, 75)), (38, 38, 38, 128))
+                expected = Image.new("RGBA", frame.size, "white")
+                expected.alpha_composite(frame)
+            job.render_png(root / "render.png", ppi=150)
+            pdf = job.export_pdf(root / "art.pdf", crop_marks=False)
+            subprocess.run(["pdftoppm", "-singlefile", "-png", "-r", "150", str(pdf),
+                            str(root / "proof")], check=True)
+            for name in ("render.png", "proof.png"):
+                with self.subTest(name=name), Image.open(root / name) as im:
+                    for point in ((1, 1), (75, 75)):
+                        self.assertAlmostEqual(im.getpixel(point)[0], expected.getpixel(point)[0], delta=1)
+            self.assertEqual((root / "art.png").read_bytes(), original)
+
+    def test_asset_rechecked_at_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "job.gsl"
+            asset = root / "art.png"
+            Image.new("RGB", (10, 10), "red").save(asset)
+            path.write_text('document d { size: 10mm 10mm; page p { image logo { '
+                            'size: 10mm 10mm; src: asset("art.png"); } } }')
+            job = GSLProject.open(path)
+            asset.rename(root / "moved.png")
+            for export in (job.export_svg, job.render_png, job.export_pdf):
+                with self.subTest(export=export.__name__), self.assertRaises(GSLError):
+                    export(root / "out")

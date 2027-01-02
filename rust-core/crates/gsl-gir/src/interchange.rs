@@ -164,7 +164,22 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
               "text_align":get("text-align").unwrap_or("left"),"text_decoration":get("text-decoration").unwrap_or("none")});
         }
         "image" => {
-            result["image"] = json!({"src":asset(get("src")),"fit":get("fit").unwrap_or("contain"),"crop_anchor":get("crop-anchor").unwrap_or("center")})
+            let factor = |key| match get(key) {
+                Some(raw) if raw.ends_with('%') => number(Some(raw), 100.) / 100.,
+                raw => number(raw, 1.),
+            };
+            result["image"] = json!({
+                "src": asset(get("src")),
+                "fit": get("fit").unwrap_or("contain"),
+                "crop_anchor": get("crop-anchor").unwrap_or("center"),
+                "adjustments": {
+                    "brightness": factor("brightness"),
+                    "contrast": factor("contrast"),
+                    "grayscale": get("grayscale") == Some("true"),
+                    "blur_mm": parse_one_mm(get("blur"), 0.),
+                    "clip_radius_mm": parse_one_mm(get("clip-radius"), 0.)
+                }
+            });
         }
         "qrcode" | "barcode" => {
             result["code"] = json!({"value":super::codes::payload(n),"type":if n.kind=="qrcode"{"qr"}else{"code128"}})

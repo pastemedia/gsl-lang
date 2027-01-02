@@ -15,7 +15,6 @@ from .image_layout import placement
 from ..typography import shaped, outlines
 
 import hashlib
-from io import BytesIO
 from pathlib import Path
 import tempfile
 from dataclasses import replace
@@ -37,7 +36,8 @@ from ..color import GSLColor
 from ..diagnostics import Diagnostic, ExitCode, GSLError
 from ..gir import GIRDocument, GIRNode, GIRPage, GIRPlate
 from ..units import mm_to_pt
-from .raster_exporter import _apply_image_adjustments, _crop_and_resize, _PATH_TOKEN_RE
+from .raster_exporter import _PATH_TOKEN_RE
+from .image_render import has_image_filters, image_path, render_image
 
 _REGISTERED_FONTS: Dict[str, str] = {}
 
@@ -82,16 +82,6 @@ def _to_rl_color(col: GSLColor, opacity_mul: float = 1.0):
         return CMYKColor(c, m, y, k, alpha=alpha)
     r, g, b = col.to_rgb_tuple()
     return Color(r / 255.0, g / 255.0, b / 255.0, alpha=alpha)
-
-
-def _has_image_filters(node: GIRNode) -> bool:
-    return (
-        abs(node.brightness - 1.0) > 1e-4
-        or abs(node.contrast - 1.0) > 1e-4
-        or node.grayscale
-        or node.blur_mm > 0.0
-        or node.clip_radius_mm > 0.0
-    )
 
 
 def _draw_crop_marks(c: rl_canvas.Canvas, trim_x: float, trim_y: float, trim_w: float, trim_h: float) -> None:
@@ -391,41 +381,18 @@ def _draw_node_pdf(
         for x, y, w, h in symbol_rects(node.kind, node.code_value, w_pt, h_pt):
             c.rect(x_pt + x, y_top_pt - y - h, w, h, stroke=0, fill=1)
     elif node.kind == "image" and node.src:
-        base_resolved = Path(base_dir).resolve()
-        img_path = (base_resolved / node.src).resolve()
-        if not img_path.is_relative_to(base_resolved):
-            raise GSLError(
-                [Diagnostic("GSL-PDF-002", "error", f"Image path escapes project directory: '{node.src}'", node.source_span, node.id)],
-                ExitCode.IO_OR_SECURITY_ERROR,
-            )
-        if img_path.exists():
-            if _has_image_filters(node):
-                with Image.open(img_path) as im:
-                    # Process at 150 ppi for crisp non-destructive filter parity in PDF
-                    ppi = 150.0
-                    tw = max(1, int(round(node.w_mm * ppi / 25.4)))
-                    th = max(1, int(round(node.h_mm * ppi / 25.4)))
-                    fitted = _crop_and_resize(im.convert("RGBA"), tw, th, node.fit, node.crop_anchor)
-                    fitted = _apply_image_adjustments(fitted, node, ppi)
-                    buf = BytesIO()
-                    fitted.save(buf, format="PNG")
-                    buf.seek(0)
-                    c.drawImage(
-                        ImageReader(buf),
-                        x_pt,
-                        y_top_pt - h_pt,
-                        width=w_pt,
-                        height=h_pt,
-                        mask="auto",
-                    )
-            else:
-                reader = ImageReader(str(img_path))
-                left, top, dw, dh = placement(reader.getSize(), w_pt, h_pt, node.fit, node.crop_anchor)
-                if node.fit == "cover":
-                    frame = c.beginPath()
-                    frame.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt)
-                    c.clipPath(frame, stroke=0, fill=0)
-                c.drawImage(reader, x_pt + left, y_top_pt - top - dh, width=dw, height=dh, mask="auto")
+        img_path = image_path(base_dir, node)
+        if has_image_filters(node):
+            reader = ImageReader(render_image(img_path, node))
+            c.drawImage(reader, x_pt, y_top_pt - h_pt, width=w_pt, height=h_pt, mask="auto")
+        else:
+            reader = ImageReader(str(img_path))
+            left, top, dw, dh = placement(reader.getSize(), w_pt, h_pt, node.fit, node.crop_anchor)
+            if node.fit == "cover":
+                frame = c.beginPath()
+                frame.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt)
+                c.clipPath(frame, stroke=0, fill=0)
+            c.drawImage(reader, x_pt + left, y_top_pt - top - dh, width=dw, height=dh, mask="auto")
     elif node.kind == "text" and shaped(node):
         if node.overflow == "clip" and w_pt > 0 and h_pt > 0:
             clip = c.beginPath()
