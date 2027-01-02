@@ -690,6 +690,17 @@ class SemanticCompiler:
                 gn.direction = getattr(decls["direction"].values[0], "name", "")
                 if gn.direction not in ("ltr", "rtl", "auto"):
                     self._error("GSL-TEXT-003", "Invalid text direction", ast_node.span)
+            gn.font_optical_sizing = keyword(decls, "font-optical-sizing", "none", ("none", "auto"))
+            if "font-variations" in decls:
+                from .typography import parse_axes
+                values = decls["font-variations"].values
+                if len(values) != 1 or not isinstance(values[0], StringValue):
+                    reject(gn, "Expected quoted font-variations")
+                gn.font_variations = values[0].value
+                try:
+                    parse_axes(gn.font_variations)
+                except ValueError as error:
+                    reject(gn, str(error))
             if "font-features" in decls:
                 features = decls["font-features"].values[0]
                 if isinstance(features, StringValue):
@@ -756,14 +767,19 @@ class SemanticCompiler:
                         reject(gn, "Balanced text needs content or spans")
                     run = GIRNode(id=gn.id + "__body", kind="text", content=gn.content, fill=gn.fill,
                                   font_family=gn.font_family, font_size_pt=gn.font_size_pt,
+                                  font_variations=gn.font_variations, font_optical_sizing=gn.font_optical_sizing,
                                   font_weight=gn.font_weight, line_height=gn.line_height,
                                   text_decoration=gn.text_decoration, letter_spacing_pt=gn.letter_spacing_pt,
                                   language=gn.language, source_span=gn.source_span)
                     self.layout_fields[id(run)] = {k:v for k,v in decls.items() if k in ("language", "hyphens")}
                     gn.content = ""
                     runs.append(run)
+                span_style = dict(child_inherited)
+                for key in ("font-variations", "font-optical-sizing"):
+                    if key in decls:
+                        span_style[key] = decls[key]
                 for span in spans:
-                    run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars,
+                    run = self._compile_graphic_node(replace(span, kind="text"), span_style, local_vars,
                                                      inline_run=True)
                     mark_span(run, self)
                     runs.append(run)
@@ -804,6 +820,7 @@ class SemanticCompiler:
                         font_family=gn.font_family,
                         direction=gn.direction,
                         font_features=gn.font_features,
+                        font_variations=gn.font_variations, font_optical_sizing=gn.font_optical_sizing,
                         font_size_pt=gn.font_size_pt,
                         font_weight=gn.font_weight,
                         line_height=gn.line_height,

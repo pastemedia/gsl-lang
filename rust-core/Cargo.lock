@@ -565,7 +565,7 @@ dependencies = [
  "qrcode",
  "serde_json",
  "sha2",
- "ttf-parser 0.21.1",
+ "ttf-parser 0.25.1",
 ]
 
 [[package]]
@@ -576,7 +576,8 @@ dependencies = [
  "i_overlay",
  "icu_properties",
  "kurbo 0.12.0",
- "ttf-parser 0.21.1",
+ "rustybuzz 0.20.1",
+ "ttf-parser 0.25.1",
  "unicode-bidi",
  "unicode-linebreak",
  "unicode-segmentation",

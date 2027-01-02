@@ -331,6 +331,8 @@ impl Composer {
                     .trim_matches('"'),
                 weight,
                 *size,
+                get(&run.props, "font-variations"),
+                get(&run.props, "font-optical-sizing"),
             );
             if previous_face.replace(face) != Some(face)
                 && cuts.insert(start)

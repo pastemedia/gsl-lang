@@ -232,6 +232,58 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len({c.id for c in fragments}), len(fragments))
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
+    def test_axis_properties_round_trip(self):
+        src = ROOT / "examples/adaptive/axes.gsl"
+        for doc in (GSLProject.open(src).gir, GIRDocument.from_json(native("gir", src))):
+            pair, _, display = GIRDocument.from_json(doc.to_json()).pages[0].layers[0].nodes[-3:]
+            self.assertEqual([n.font_variations for n in pair.children], ["wdth=35", "wdth=150"])
+            self.assertTrue(all(n.font_optical_sizing == "auto" for n in pair.children))
+            self.assertEqual(display.font_variations, "wght=720,wdth=88")
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "invalid.gsl"
+            for value in ['font-variations:"wdth=22,wdth=30"', 'font-variations:"wght=NaN"',
+                          'font-optical-sizing: invalid']:
+                bad.write_text('@version 0.8; document d { page p { text t {size:80mm 20mm;'
+                               'content:"Hello";' + value + ';}}}')
+                with self.assertRaises(GSLError):
+                    GSLProject.open(bad).gir
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native("gir", bad)
+
+    @unittest.skipUnless(os.environ.get("GSL_ROBOTO_FLEX"), "Requires Roboto Flex on the font path")
+    def test_variable_font_measures_and_outlines(self):
+        from gsl.typography import outlines
+        src = ROOT / "examples/adaptive/axes.gsl"
+        for doc in (GSLProject.open(src).gir, GIRDocument.from_json(native("gir", src))):
+            narrow, wide = doc.pages[0].layers[0].nodes[2].children
+            # Independent HarfBuzz measurements at 24 pt, including opsz mapping.
+            self.assertAlmostEqual(narrow.w_mm, 34.0444, delta=.15)
+            self.assertAlmostEqual(wide.w_mm, 50.4569, delta=.15)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "axes.gsl"
+            shapes = []
+            for setting in ["wdth=35", "wdth=150", "opsz=24,wdth=35", "wdth=35,opsz=8"]:
+                path.write_text('@version 0.8; document d { page p { text t {size:80mm 40mm;'
+                                'font-family:"Roboto Flex";font-size:24pt;font-optical-sizing:auto;'
+                                'font-variations:"' + setting + '";content:"Typography Typography";}}}')
+                node = GSLProject.open(path).gir.pages[0].layers[0].nodes[0]
+                other = GIRDocument.from_json(native("gir", path)).pages[0].layers[0].nodes[0]
+                if setting in ("wdth=35", "wdth=150"):
+                    for frame in (node, other):
+                        self.assertEqual(len(frame.wrapped_lines), 1 if setting == "wdth=35" else 2)
+                svg = ET.fromstring(native("svg", path))
+                path_data = svg.find(".//*[@id='t']").attrib["d"]
+                if setting == "wdth=35":
+                    gir = path.with_suffix(".gir")
+                    gir.write_text(native("gir", path))
+                    restored = ET.fromstring(native("svg", gir))
+                    self.assertEqual(restored.find(".//*[@id='t']").attrib["d"], path_data)
+                shapes.append((list(outlines(node)), path_data))
+            for narrow, wide, explicit, small in zip(*shapes):
+                self.assertEqual(narrow, explicit)
+                self.assertNotEqual(narrow, wide)
+                self.assertNotEqual(narrow, small)
+
     def test_balanced_paragraphs(self):
         def engines(src):
             yield GSLProject.open(src).gir
@@ -581,7 +633,7 @@ class NativeInterop(unittest.TestCase):
                     native("pdf", src, *flags, "--language", "ar", "--out", str(out))
                 else:
                     project.export_pdf(out, language="ar", tagged=True, pdf_ua=bool(validator),
-                                       ua_validator=validator or "verapdf")
+                                       ua_validator=validator)
                 doc = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]["/K"]
                 if isinstance(doc, list):
                     doc = doc[0].get_object()
@@ -720,7 +772,7 @@ class NativeInterop(unittest.TestCase):
                     native("pdf", src, *flags, "--language", "ar", "--out", str(out))
                 else:
                     project.export_pdf(out, tagged=True, language="ar", pdf_ua=bool(validator),
-                                       ua_validator=validator or "verapdf")
+                                       ua_validator=validator)
                 tree = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]
                 doc = tree["/K"]
                 if isinstance(doc, list):
@@ -760,7 +812,7 @@ class NativeInterop(unittest.TestCase):
                     native("pdf", src, *flags, "--language", "ar", "--out", str(out))
                 else:
                     project.export_pdf(out, tagged=True, language="ar", pdf_ua=bool(validator),
-                                       ua_validator=validator or "verapdf")
+                                       ua_validator=validator)
                 catalog = PdfReader(out).trailer["/Root"]
                 self.assertEqual(catalog["/ViewerPreferences"]["/Direction"], "/R2L")
                 doc = catalog["/StructTreeRoot"]["/K"]

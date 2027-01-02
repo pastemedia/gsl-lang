@@ -994,6 +994,21 @@
       "inherited": false,
       "values": ["normal", "balance"]
     },
+    "font-variations": {
+      "type": "string",
+      "applies_to": ["text"],
+      "default": "",
+      "description": "OpenType variation coordinates such as wdth=90,wght=550",
+      "inherited": true
+    },
+    "font-optical-sizing": {
+      "type": "enum",
+      "applies_to": ["text"],
+      "values": ["none", "auto"],
+      "default": "none",
+      "description": "Use the font size in points for the opsz axis",
+      "inherited": true
+    },
     "font-features": {
       "type": "string",
       "applies_to": [

@@ -371,7 +371,14 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
                 extra.push_str(&format!(r#" text-decoration="{decoration}""#));
             }
             let rtl = gsl_syntax::is_rtl(prop_val(n,"direction").unwrap_or("auto"),content);
-            if cfg!(target_arch = "wasm32") || prop_val(n,"@selectable").is_some() || rtl {
+            let axes = gsl_syntax::variations::Axes::parse(
+                prop_val(n,"font-variations"), prop_val(n,"font-optical-sizing"),
+                fs_mm, shaping::weight(n),
+            )?;
+            if !axes.is_empty() {
+                extra.push_str(&format!(r#" style="font-variation-settings: {}""#,axes.css()));
+            }
+            if cfg!(target_arch = "wasm32") || prop_val(n,"@selectable").is_some() || rtl || !axes.is_empty() {
                 let weight = shaping::weight(n);
                 let step = prop_val(n, "line-height").and_then(|s| s.parse::<f64>().ok()).unwrap_or(1.25) * fs_mm;
                 let x=x-prop_val(n,"@shape-offset").and_then(|s|s.parse::<f64>().ok()).unwrap_or(0.);

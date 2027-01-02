@@ -1,8 +1,6 @@
 //! Shape complex text in font-independent coordinates and emit SVG glyph paths.
 use super::{prop_val, NodeAst};
-use cosmic_text::{
-    Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
-};
+use cosmic_text::{Attrs, Family, FeatureTag, FontFeatures, FontSystem, Weight, Wrap};
 use std::fmt::Write;
 use ttf_parser::{GlyphId, OutlineBuilder};
 
@@ -76,7 +74,15 @@ pub(super) fn outline(
     let direction = prop_val(n, "direction").unwrap_or("auto");
     let features = prop_val(n, "font-features").unwrap_or("").trim_matches('"');
     let names = families(n);
-    let simple = weight(n) == 400
+    let axes = gsl_syntax::variations::Axes::parse(
+        prop_val(n, "font-variations"),
+        prop_val(n, "font-optical-sizing"),
+        size,
+        weight(n),
+    )
+    .ok()?;
+    let simple = axes.is_empty()
+        && weight(n) == 400
         && prop_val(n, "text-align").unwrap_or("left") == "left"
         && text.is_ascii()
         && features.is_empty()
@@ -120,11 +126,6 @@ pub(super) fn outline(
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|h| *h > 0.)
         .unwrap_or(1.25);
-    let mut buffer = Buffer::new(system, Metrics::new(128., 128. * line_height));
-    buffer.set_size(system, (width > 0.).then_some(width as f32 / scale), None);
-    if lines.is_some() {
-        buffer.set_wrap(system, cosmic_text::Wrap::None);
-    }
     let mark = match direction {
         "rtl" => "\u{200f}",
         "ltr" => "\u{200e}",
@@ -135,21 +136,26 @@ pub(super) fn outline(
         .map(|s| format!("{mark}{s}"))
         .collect::<Vec<_>>()
         .join("\n");
-    buffer.set_text(system, &marked, &attrs, Shaping::Advanced);
-    buffer.shape_until_scroll(system, false);
-    if simple && buffer.layout_runs().nth(1).is_none() {
+    let buffer = axes.layout(
+        system,
+        &marked,
+        &attrs,
+        (width > 0.).then_some(width as f32 / scale),
+        if lines.is_some() {
+            Wrap::None
+        } else {
+            Wrap::WordOrGlyph
+        },
+        128. * line_height,
+    );
+    if simple && buffer.rows().nth(1).is_none() {
         return None;
     }
     let mut d = String::new();
-    for (i, run) in buffer.layout_runs().enumerate() {
-        let start = run
-            .glyphs
-            .iter()
-            .map(|g| g.x)
-            .reduce(f32::min)
-            .unwrap_or(0.);
+    for (i, (line_w, glyphs)) in buffer.rows().enumerate() {
+        let start = glyphs.iter().map(|g| g.x).reduce(f32::min).unwrap_or(0.);
         let gap = if width > 0. {
-            width as f32 - run.line_w * scale
+            width as f32 - line_w * scale
         } else {
             0.
         };
@@ -167,28 +173,31 @@ pub(super) fn outline(
         if let Some(dy) = decoration {
             let left = x as f32 + shift;
             let top = y as f32 + (0.85 + i as f32 * line_height + dy) * size as f32;
-            let right = left + run.line_w * scale;
+            let right = left + line_w * scale;
             let bottom = top + size as f32 * 0.055;
             let _ = write!(
                 d,
                 "M{left} {top}L{right} {top}L{right} {bottom}L{left} {bottom}Z"
             );
         }
-        for g in run.glyphs {
-            if g.glyph_id == 0 {
-                return None;
+        for group in glyphs.chunk_by(|a, b| a.font_id == b.font_id) {
+            let font = system.get_font(group[0].font_id)?;
+            let face = axes.face(system, &font)?;
+            for g in group {
+                if g.glyph_id == 0 {
+                    return None;
+                }
+
+                let mut path = Path {
+                    d: &mut d,
+                    x: x as f32 + shift + (g.x - start + g.x_offset * g.font_size) * scale,
+                    y: y as f32
+                        + (0.85 + i as f32 * line_height) * size as f32
+                        + (g.y - g.y_offset * g.font_size) * scale,
+                    scale: size as f32 / face.units_per_em() as f32,
+                };
+                face.outline_glyph(GlyphId(g.glyph_id), &mut path);
             }
-            let font = system.get_font(g.font_id)?;
-            let face = font.rustybuzz();
-            let mut path = Path {
-                d: &mut d,
-                x: x as f32 + shift + (g.x - start + g.x_offset * g.font_size) * scale,
-                y: y as f32
-                    + (0.85 + i as f32 * line_height) * size as f32
-                    + (g.y - g.y_offset * g.font_size) * scale,
-                scale: size as f32 / face.units_per_em() as f32,
-            };
-            face.outline_glyph(GlyphId(g.glyph_id), &mut path);
         }
     }
     (!d.is_empty()).then_some(d)

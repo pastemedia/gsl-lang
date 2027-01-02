@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-ttf-parser = "0.21.1"
+ttf-parser = { version = "0.25.1", features = ["gvar-alloc"] }
+rustybuzz = "0.20.1"
 icu_properties = "2.4"
 unicode-segmentation = "1.14"
 unicode-linebreak = "0.1.5"

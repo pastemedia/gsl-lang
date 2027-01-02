@@ -228,7 +228,11 @@ fn node(v: &Value) -> Result<NodeAst, String> {
                 t["content"].as_str().ok_or("Missing text content")?
             ),
         ));
+        if let Some(value) = t["font_variations"].as_str().filter(|s| !s.is_empty()) {
+            props.push(field("font-variations", format!("\"{value}\"")));
+        }
         for key in [
+            "font_optical_sizing",
             "font_family",
             "direction",
             "font_features",

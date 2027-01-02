@@ -357,6 +357,8 @@
         "direction": {
           "type": "string"
         },
+        "font_variations": {"type": "string"},
+        "font_optical_sizing": {"enum": ["none", "auto"]},
         "font_features": {
           "type": "string"
         },

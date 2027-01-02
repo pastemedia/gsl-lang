@@ -1,0 +1,26 @@
+@version 0.8;
+document axes {
+  size: 152mm 88mm;
+  page specimen {
+    rect paper { at: 0mm 0mm; size: 152mm 88mm; fill: #faf7ee; }
+    text title {
+      at: 12mm 10mm; size: 128mm 14mm; font-size: 12pt;
+      font-family: "DejaVu Sans"; fill: #294047;
+      content: "TYPE STUDY    /    WIDTH AND OPTICAL SIZE";
+    }
+    text pair {
+      at: 12mm 27mm; size: 128mm 22mm; language: "en";
+      font-family: "Roboto Flex", "DejaVu Sans"; font-size: 24pt;
+      font-optical-sizing: auto;
+      span narrow { content: "Typography "; font-variations: "wdth=35"; fill: #9a4128; }
+      span wide { content: "Typography"; font-variations: "wdth=150"; fill: #294047; }
+    }
+    rect divider { at: 12mm 50mm; size: 128mm 0.5mm; fill: #9a4128; }
+    text display {
+      at: 12mm 59mm; size: 128mm 22mm; font-size: 30pt; language: "en";
+      font-family: "Roboto Flex", "DejaVu Sans"; font-optical-sizing: auto;
+      font-variations: "wght=720,wdth=88"; fill: #294047;
+      content: "Letterforms";
+    }
+  }
+}

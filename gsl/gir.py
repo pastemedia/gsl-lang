@@ -113,6 +113,8 @@ class GIRNode:
     font_family: str = "Noto Sans"
     direction: str = "auto"
     font_features: str = ""
+    font_variations: str = ""
+    font_optical_sizing: str = "none"
     missing_glyphs: int = 0
     font_size_pt: float = 12.0
     font_weight: int = 400
@@ -236,7 +238,9 @@ class GIRNode:
                 "resolved_font_path": self.resolved_font_path,
                 "font_is_fallback": self.font_is_fallback,
             }
-            for key in ("bookmark_level", "href", "link_description", "link_page", "line_links"):
+            if self.font_optical_sizing != "none":
+                d["text"]["font_optical_sizing"] = self.font_optical_sizing
+            for key in ("font_variations", "bookmark_level", "href", "link_description", "link_page", "line_links"):
                 if getattr(self, key):
                     d["text"][key] = getattr(self, key)
         if self.kind == "image":
@@ -325,6 +329,8 @@ class GIRNode:
             content=text.get("content", ""),
             direction=text.get("direction", "auto"),
             font_features=text.get("font_features", ""),
+            font_variations=text.get("font_variations", ""),
+            font_optical_sizing=text.get("font_optical_sizing", "none"),
             missing_glyphs=text.get("missing_glyphs", 0),
             font_family=text.get("font_family", "Noto Sans"),
             font_size_pt=text.get("font_size_pt", 12.0),

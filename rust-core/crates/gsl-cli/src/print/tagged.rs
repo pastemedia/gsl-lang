@@ -224,7 +224,7 @@ fn selectable(node: &mut NodeAst) {
         && !node.props.iter().any(|p| {
             matches!(
                 p.key.as_str(),
-                "font-features" | "letter-spacing" | "direction"
+                "font-features" | "font-variations" | "font-optical-sizing" | "letter-spacing" | "direction"
             )
         })
     {

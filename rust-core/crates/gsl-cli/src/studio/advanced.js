@@ -406,6 +406,10 @@ const advanced = (() => {
     ["merges", "Merges (row column height width)", "text", merges],
     ["limit", "Body rows per page", "number", count, 1, 10000],
   ];
+  const variationFields = b => [
+    ["font-variations", "Font axes (wdth=90,wght=550)", "text", raw(b, "font-variations").slice(1, -1)],
+    ["font-optical-sizing", "Optical sizing", ["", "none", "auto"], raw(b, "font-optical-sizing")],
+  ];
   const assetField = ["src", "Project image path", "text", ""];
   function asset(path) {
     requireThat(
@@ -468,6 +472,7 @@ const advanced = (() => {
         ["language", "Text language (auto defaults to en-US)",
           [...new Set(["", "en-US", "en-GB", "ar", "he", "fa", "ur", "fr", "es", "it", "hi", "bn", raw(b, "language").slice(1, -1)])],
           raw(b, "language").slice(1, -1)],
+        ...variationFields(b),
         ["text-wrap", "Line wrapping", ["", "normal", "balance"], raw(b, "text-wrap")],
         ["hyphens", "Hyphenation", ["", "manual", "auto"], raw(b, "hyphens")],
         ["alignment", "Paragraph alignment", ["", "start", "end", "left", "right", "center", "justify"], raw(b, "text-align")],
@@ -500,6 +505,8 @@ const advanced = (() => {
         for (const [key, val] of [
           ["direction", v.direction || null],
           ["language", v.language ? quote(v.language) : null],
+          ["font-variations", v["font-variations"].trim() ? quote(v["font-variations"].trim()) : null],
+          ["font-optical-sizing", v["font-optical-sizing"] || null],
           ["text-wrap", v["text-wrap"] || null],
           ["hyphens", v.hyphens || null],
           ["text-align", v.alignment || null],
@@ -1074,6 +1081,7 @@ const advanced = (() => {
       ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],
       ["direction", "Direction", ["", "auto", "ltr", "rtl"], raw(b, "direction")],
       ["hyphens", "Hyphenation (blank inherits)", ["", "manual", "auto"], raw(b, "hyphens")],
+      ...variationFields(b),
       ["font-features", "OpenType features", "text", raw(b, "font-features").slice(1, -1)],
       ["font-weight", "Weight (blank inherits)", "text", raw(b, "font-weight")],
       ["font-family", "Font family", "text", raw(b, "font-family").slice(1, -1)],
@@ -1087,7 +1095,7 @@ const advanced = (() => {
         if (value === old) continue;
         if (key === "font-weight" && value)
           requireThat(/^(normal|bold|[1-9]\d{0,2}|1000)$/.test(value), "Use normal, bold or a weight from 1 to 1000.");
-        const literal = ["direction", "font-weight", "hyphens"].includes(key) ? value : key === "language" && value ? languageValue(value) : quote(value);
+        const literal = ["direction", "font-weight", "hyphens", "font-optical-sizing"].includes(key) ? value : key === "language" && value ? languageValue(value) : quote(value);
         edits.push(prop(b, key, value ? literal : null));
       }
       if (edits.length) return commit(edits, [parent(b).id]);

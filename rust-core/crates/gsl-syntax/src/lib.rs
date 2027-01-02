@@ -1,4 +1,5 @@
 //! GSL lexer and recursive-descent AST parser in Rust.
+pub mod variations;
 
 /// Unicode first strong character, ignoring isolated runs.
 pub fn is_rtl(direction: &str, text: &str) -> bool {

@@ -718,7 +718,7 @@ def _font_edges(runs, story, graphemes, edges):
         end = graphemes[bisect_left(graphemes, logical_end)]
         if end == start:
             continue
-        face = run.font_family, run.font_weight, run.font_size_pt
+        face = run.font_family, run.font_weight, run.font_size_pt, run.font_variations, run.font_optical_sizing
         if previous != face and start not in edges:
             edges.add(start)
             # Transparent marks do not interrupt cursive joining. ZWNJ does.

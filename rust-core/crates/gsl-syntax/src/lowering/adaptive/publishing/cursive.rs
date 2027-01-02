@@ -1,6 +1,6 @@
 //! Sample the stroke at both advance edges of a shaped run. Coordinates
 //! are relative to the baseline, in em units with positive y downwards.
-use cosmic_text::{FontSystem, LayoutRun};
+use cosmic_text::{FontSystem, LayoutGlyph};
 use kurbo::{flatten, BezPath, PathEl, Point};
 use ttf_parser::{GlyphId, OutlineBuilder};
 
@@ -104,16 +104,21 @@ pub(super) fn join_shift(outgoing: &[Stroke], incoming: &[Stroke], size: f64) ->
     }
 }
 
-pub(super) fn anchors(fonts: &mut FontSystem, run: &LayoutRun<'_>, size: f64) -> [Vec<Stroke>; 2] {
-    let origin = run
-        .glyphs
+pub(super) fn anchors(
+    fonts: &mut FontSystem,
+    glyphs: &[LayoutGlyph],
+    line_w: f32,
+    size: f64,
+    axes: &crate::variations::Axes,
+) -> [Vec<Stroke>; 2] {
+    let origin = glyphs
         .iter()
         .map(|g| g.x)
         .reduce(f32::min)
         .unwrap_or_default();
-    let width = run.line_w as f64 / 128.;
+    let width = line_w as f64 / 128.;
     let mut hits: [[Crossings; 3]; 2] = Default::default();
-    for glyph in run.glyphs {
+    for glyph in glyphs {
         let x = ((glyph.x - origin) / 128. + glyph.x_offset) as f64;
         if x > 0.1 && x + (glyph.w as f64 / 128.) < width - 0.1 {
             continue;
@@ -121,7 +126,9 @@ pub(super) fn anchors(fonts: &mut FontSystem, run: &LayoutRun<'_>, size: f64) ->
         let Some(font) = fonts.get_font(glyph.font_id) else {
             continue;
         };
-        let face = font.rustybuzz();
+        let Some(face) = axes.face(fonts, &font) else {
+            continue;
+        };
         let em = face.units_per_em() as f64;
         let mut path = Outline::default();
         face.outline_glyph(GlyphId(glyph.glyph_id), &mut path);

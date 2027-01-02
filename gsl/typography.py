@@ -34,8 +34,23 @@ def visual_words(frame, words, rtl):
     return sorted(range(len(words)), key=positions.__getitem__)
 
 
+def parse_axes(value):
+    import re
+    axes = {}
+    for item in value.split(","):
+        match = re.fullmatch(r"([a-zA-Z0-9]{4})=([+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?)", item.strip())
+        if not match or len(axes) >= 32:
+            raise ValueError("Expected up to 32 variation coordinates such as wdth=90,wght=550")
+        tag, number = match.groups()
+        if tag in axes or abs(float(number)) > 65536:
+            raise ValueError("Duplicate or out-of-range variation coordinate")
+        axes[tag] = float(number)
+    return axes
+
+
 def shaped(node):
-    return bool(node.font_features or node.direction != "auto" or "," in node.font_family
+    return bool(node.font_variations or node.font_optical_sizing == "auto"
+                or node.font_features or node.direction != "auto" or "," in node.font_family
                 or any(ord(c) >= 0x300 for c in node.content))
 
 
@@ -51,6 +66,13 @@ def layout(node, text):
     font = p.FontDescription()
     font.family = node.font_family
     font.weight = node.font_weight
+    if node.font_variations or node.font_optical_sizing == "auto":
+        axes = parse_axes(node.font_variations) if node.font_variations else {}
+        if node.font_optical_sizing == "auto":
+            axes.setdefault("opsz", node.font_size_pt)
+        axes.setdefault("wght", node.font_weight)
+        settings = ",".join(f"{tag}={value:.9g}" for tag, value in axes.items())
+        p.pango.pango_font_description_set_variations(font.pointer, settings.encode())
     font.set_absolute_size(1024 * 128)
     line.font_description = font
     if node.language:

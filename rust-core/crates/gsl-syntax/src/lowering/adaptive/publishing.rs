@@ -28,7 +28,7 @@ pub fn expand_reader_tables(doc: &mut DocumentAst) -> Result<(), String> {
 }
 use super::{get, length, pair, set, DocumentAst, NodeAst};
 use cosmic_text::{
-    Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
+    Attrs, Family, FeatureTag, FontFeatures, FontSystem, Weight, Wrap,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -162,6 +162,12 @@ impl Composer {
             Some(w) => w.parse().unwrap_or(400),
             None => 400,
         };
+        let axes = crate::variations::Axes::parse(
+            get(&n.props, "font-variations"),
+            get(&n.props, "font-optical-sizing"),
+            size,
+            weight,
+        )?;
         let mut settings = FontFeatures::new();
         for item in get(&n.props, "font-features")
             .unwrap_or("")
@@ -201,8 +207,6 @@ impl Composer {
                 .weight(Weight(weight))
                 .font_features(settings)
                 .letter_spacing((spacing / size) as f32);
-            let mut buf = Buffer::new(fonts, Metrics::new(128., 160.));
-            buf.set_size(fonts, (width > 0.).then_some((width / scale) as f32), None);
             for paragraph in text.split('\n') {
                 result.starts.push(offset);
                 let mark = match get(&n.props, "direction") {
@@ -210,21 +214,22 @@ impl Composer {
                     Some("ltr") => "\u{200e}",
                     _ => "",
                 };
-                buf.set_text(
+                let buf = axes.layout(
                     fonts,
                     &format!("{mark}{paragraph}"),
                     &attrs,
-                    Shaping::Advanced,
+                    (width > 0.).then_some((width / scale) as f32),
+                    Wrap::WordOrGlyph,
+                    160.,
                 );
-                buf.shape_until_scroll(fonts, false);
-                for (i, run) in buf.layout_runs().enumerate() {
-                    result.missing_glyphs += run.glyphs.iter().filter(|g| g.glyph_id == 0).count();
-                    result.width = result.width.max(run.line_w as f64 * scale);
+                for (i, (line_w, glyphs)) in buf.rows().enumerate() {
+                    result.missing_glyphs += glyphs.iter().filter(|g| g.glyph_id == 0).count();
+                    result.width = result.width.max(line_w as f64 * scale);
                     if let Some((slice, advances)) = range.as_mut() {
                         if text.starts_with('\u{200d}') || text.ends_with('\u{200d}') {
-                            result.anchors = cursive::anchors(fonts, &run, size);
+                            result.anchors = cursive::anchors(fonts, glyphs, line_w, size, &axes);
                         }
-                        for g in run.glyphs {
+                        for g in glyphs {
                             let start = g.start.saturating_sub(mark.len());
                             let end = g.end.saturating_sub(mark.len()).min(text.len());
                             if end <= start {
@@ -243,7 +248,7 @@ impl Composer {
                         }
                     }
                     if i > 0 {
-                        if let Some(start) = run.glyphs.iter().map(|g| g.start).min() {
+                        if let Some(start) = glyphs.iter().map(|g| g.start).min() {
                             let start = start.saturating_sub(mark.len());
                             if offset + start > *result.starts.last().unwrap() {
                                 result.starts.push(offset + start)

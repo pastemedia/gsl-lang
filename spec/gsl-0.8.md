@@ -94,6 +94,25 @@ Use `instance label { component: Badge; tint: red; slot icon { rect bar { size: 
 
 ## Publishing
 
+### Variable fonts
+
+Install a variable font visible to the system font manager and restart Studio. The [Axes example](../examples/adaptive/axes.gsl) uses Roboto Flex with DejaVu Sans as a static fallback. In **More options** for a text frame or **Edit span** for a styled run, enter coordinates in **Font axes** and choose **Optical sizing**. Leave a span field blank to inherit the frame setting.
+
+```gsl
+text headline {
+  size: 140mm 26mm; font-family: "Roboto Flex"; font-size: 28pt;
+  font-optical-sizing: auto;
+  font-variations: "wdth=85,wght=620";
+  content: "The tidal garden";
+}
+```
+
+- Use a quoted comma-separated list of up to 32 unique, case-sensitive, four-character ASCII alphanumeric tags and finite numeric coordinates. Values use the font's design units. For example, `wdth` controls width, `wght` controls weight and `slnt` controls slant in fonts that provide these axes. The engine rejects absolute values above 65536.
+- With `font-optical-sizing: auto;`, the `opsz` coordinate follows the actual type size in points. The default `none` leaves optical sizing to the font's default instance. An explicit `opsz` wins over automatic sizing. When variations are active, `wght` defaults to the current font weight.
+- Spans inherit the frame settings. A local axis list replaces the full inherited list. Unsupported axes have no effect on a static face or a fallback font that lacks them. Use a font family with a variable face to see changes. GSL does not bundle Roboto Flex.
+- The native and Python engines use the coordinates for line measurement and glyph outlines. GIR preserves the axis list and optical sizing. WebAssembly has no system font database and passes the coordinates to the SVG viewer, so its approximate line breaks may differ.
+- To run the optional metric and outline regression with Roboto Flex installed, use `GSL_ROBOTO_FLEX=1 python -m unittest discover -s tests -p native_interop.py -k variable_font`.
+
 ### Bidirectional typography
 
 Write text in logical Unicode order. For example, [Bidi](../examples/adaptive/bidi.gsl) mixes Arabic and Hebrew with Latin flight numbers and times.
