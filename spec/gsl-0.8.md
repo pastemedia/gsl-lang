@@ -123,6 +123,10 @@ page second {
 
 Set `orphans: 2;` and `widows: 2;` on a frame with `next-frame` to keep at least two lines on either side of a paragraph split. Both properties accept positive integers and default to 1. Each explicit newline starts a paragraph. The composer moves the break earlier or passes the entire paragraph to the next frame if both minima cannot fit. It counts lines at the current frame width. A continuation with different metrics can rewrap those lines. Set the properties on each outgoing link where needed.
 
+**Automatic pagination.** Add `paginate: true;` to one named, top-level plain text frame per source page. Give it a fixed width and height that fit at least one line. The compiler inserts continuation pages immediately after that page, before the next authored page. Each continuation keeps the original page geometry, the story layer and the frame's position and typography. Other artwork stays on the first page. Generated page, explicit layer and frame IDs use suffixes `__p2`, `__p3` and so on. Keep these IDs available. The original source remains unchanged.
+
+The same widow and orphan minima apply at each automatic break. A frame that cannot advance the story under those constraints raises an error. Use separate frames for linked stories, columns, spans and automatic pagination. The [pagination example](../examples/adaptive/paginate.gsl) demonstrates a cover rule and a continuing story.
+
 For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and specify a width. GSL 0.8 distributes measured lines across columns. Earlier documents retain the legacy word-count split. Styled spans, linked stories and multi-column frames are separate composition modes. Use ordinary text frames for bidirectional paragraphs. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
 
 ## Vector geometry and masks
@@ -172,7 +176,7 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 - Choose **Poster** and select the `square` variant to see the grid reflow. Clear the variant to return to the base design.
 - Choose **Motion** and press **Play**, pause or scrub the ten-second timeline. The gold band crosses the center at one second.
-- Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Use **Layers** to select a named object on the current page and inspect its dimensions. Enter X and Y in millimetres and choose **Apply** to place it precisely. Both dragging and numeric edits update the source and share its undo history. Edit computed positions and managed children in the source pane.
+- Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Use **Layers** to select a named object on the current page and inspect its dimensions. Enter X and Y in millimetres and choose **Apply** to place it precisely. Both dragging and numeric edits update the source and share its undo history. For literal `size` pairs, edit W and H in millimetres. A blue corner handle on eligible top-level frames snaps to 0.5 mm during resizing. **Align to page** aligns the unrotated frame to the trim edges or centers it on one axis. Alignment applies pending size and position edits together. Undo restores both. Edit computed positions and managed children in the source pane.
 
 Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
 
@@ -269,9 +273,15 @@ Use one-based `--start` and a positive `--limit` to select records. The Rust CLI
 
 The batch uses the native PDF preflight and export settings, including `--crop-marks`, `--no-bleed`, `--convert-cmyk` and `--proof`. A failed record or blocking preflight error leaves the previous output intact.
 
+### Chunked batch PDF output
+
+For CLI batch jobs, replace `--out file.pdf` with `--chunk-size 100 --out-dir new-folder`. A positive chunk size sets the maximum records per PDF. File names start at `part-00000001.pdf`. Each file contains consecutive complete records in input order. Record numbering respects `--start` and `--limit`. Automatically generated pages stay with their record. The JSON summary gives `files`, `records`, `available_records`, `first_record`, `pages` and `chunk_size`.
+
+The exporter stages the PDFs beside the requested new directory. Each part uses the same preflight, color settings and optional PDF/X validator as a single PDF. If a record or validator fails, the staging directory is discarded. Existing destinations are refused. Reserve disk space for the complete job. Memory use depends on the pages and assets of the current chunk. Single-file output, Studio downloads and sheet imposition still retain the selected job in memory.
+
 ### Variable-data sheet imposition
 
-Use `gsl-cli impose template.gsl --data rows.csv --out sheets.pdf` to place one piece per selected record. The batch field rules, JSON input, `--start` and `--limit` apply. Use a single page for simplex. With `--duplex`, each record requires a front and a back in that order. All trims must match. The planner mirrors the back position for the selected flip edge, reverses quarter-turn rotations and applies the back offsets. All selected pages undergo preflight. The run can contain up to 100,000 pieces and must fit in memory. Omit `--copies`, `--page` and saddle-stitch settings.
+Use `gsl-cli impose template.gsl --data rows.csv --out sheets.pdf` to place one piece per selected record. The batch field rules, JSON input, `--start` and `--limit` apply. Use a single page for simplex. With `--duplex`, each record requires a front and a back in that order. All trims must match. Records with different page counts after pagination cannot be imposed together. The planner mirrors the back position for the selected flip edge, reverses quarter-turn rotations and applies the back offsets. All selected pages undergo preflight. The run can contain up to 100,000 pieces and must fit in memory. Omit `--copies`, `--page` and saddle-stitch settings.
 
 - `--order sequential` fills each sheet before moving to the next. This is the default.
 - `--order cut-and-stack` fills each slot down the stack before moving to the next slot. For five records printed two-up, the fronts contain (1, 4), (2, 5) and (3, empty). Keep the first sheet on top, cut the stack, then collect piles in the front-side placement order shown in the JSON report. Discard empty positions. The result reads 1 through 5. Rotate any turned piles upright.

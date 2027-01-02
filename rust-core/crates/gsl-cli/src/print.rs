@@ -206,7 +206,9 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
             )?);
             return Ok(serde_json::to_vec(&report)?);
         }
-        run = Some(batch.run());
+        if payload.get("impose").is_some() {
+            run = Some(batch.run()?);
+        }
         batch.document
     } else {
         gsl_syntax::parse_document_with_options(source, variant, time)?
@@ -282,6 +284,8 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
 }
 
 pub(super) fn run(args: &[String]) -> Result<bool> {
+    let mut chunk_size = None;
+    let mut chunk_dir = None;
     let batching = args[0] == "batch";
     let (mut data, mut first, mut limit) = (None, None, None);
     let imposing = args[0] == "impose";
@@ -310,6 +314,8 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--data" if batching || imposing => data = Some(Path::new(value()?)),
             "--start" if batching || imposing => first = Some(value()?.parse()?),
             "--limit" if batching || imposing => limit = Some(value()?.parse()?),
+            "--chunk-size" if batching => chunk_size = Some(value()?.parse::<usize>()?),
+            "--out-dir" if batching => chunk_dir = Some(Path::new(value()?)),
             "--bleed" if batching => bleed = true,
             "--order" if imposing => {
                 sheet.order = Some(match value()? {
@@ -361,6 +367,88 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
     }
     let src = fs::read_to_string(&input)?;
+    if export && ((intent.is_some() && !options.convert_cmyk) || (options.convert_cmyk && proof)) {
+        return Err("PDF --intent requires --convert-cmyk, which conflicts with --proof".into());
+    }
+    let intent = intent.unwrap_or(RenderingIntent::RelativeColorimetric);
+    if output.is_some_and(|out| out.canonicalize().is_ok_and(|p| p == input)) {
+        return Err("Output would overwrite input".into());
+    }
+    let write_pdf = |doc: &DocumentAst,
+                     gir: &Value,
+                     options: &preflight::Options,
+                     layout: Option<&impose::Plan>,
+                     output: Option<&Path>|
+     -> Result<bool> {
+        let report = preflight::inspect(gir, Some(base), options)?;
+        if json && !imposing && !batching {
+            println!("{}", report.to_json())
+        } else {
+            for d in report.errors.iter().chain(&report.warnings) {
+                eprintln!(
+                    "{} {} [{}] {}",
+                    if proof && d["code"] == "GSL-PRE-PROOF" {
+                        "warning"
+                    } else {
+                        d["severity"].as_str().unwrap()
+                    },
+                    d["code"].as_str().unwrap(),
+                    d["node_id"].as_str().unwrap(),
+                    d["message"].as_str().unwrap()
+                )
+            }
+            if !export {
+                println!(
+                    "{} error(s), {} warning(s)",
+                    report.errors.len(),
+                    report.warnings.len()
+                )
+            }
+        }
+        if report
+            .errors
+            .iter()
+            .any(|e| !proof || e["code"] != "GSL-PRE-PROOF")
+        {
+            if export && report.errors.iter().any(|e| e["code"] == "GSL-PRE-PROOF") {
+                eprintln!("Use --proof only for an RGB proof without separations or conformance.")
+            }
+            return Ok(false);
+        }
+        if !export {
+            return Ok(true);
+        }
+        let out = output.ok_or("Expected --out file.pdf")?;
+        let job = Job {
+            doc,
+            gir,
+            root: Some(base),
+            layout,
+            bleed,
+            proof,
+            conversion: options.convert_cmyk.then(|| {
+                (
+                    intent,
+                    options
+                        .max_tac
+                        .or(preflight::profile(&gir["document"])["max_total_ink_coverage"].as_f64())
+                        .unwrap_or(300.),
+                )
+            }),
+            profiles: if proof {
+                None
+            } else {
+                report.profiles.as_ref()
+            },
+            crop: crop.unwrap_or(preflight::profile(&gir["document"])["crop_marks"] == true),
+        };
+        if validator.is_some() && !job.profiles.is_some_and(|p| p.pdfx) {
+            return Err("--pdfx-validator requires a PDF/X-4 job without --proof".into());
+        }
+        let bytes = job.render(options.page)?;
+        publish(out, &bytes, validator, ".pdf")?;
+        Ok(true)
+    };
     let mut batch_report = None;
     let mut run = None;
     let (doc, gir) = if batching || data.is_some() || first.is_some() || limit.is_some() {
@@ -376,6 +464,57 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         let is_json = path
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("json"));
+        if chunk_size.is_some() || chunk_dir.is_some() {
+            let size = chunk_size.ok_or("Expected --chunk-size n")?;
+            let dir = chunk_dir.ok_or("Expected --out-dir for chunked export")?;
+            if output.is_some() || dir.try_exists()? {
+                return Err("Use a new --out-dir without --out for chunked export".into());
+            }
+            let parent = dir
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            fs::create_dir_all(parent)?;
+            let staged = tempfile::tempdir_in(parent)?;
+            let mut template = gsl_syntax::BatchTemplate::parse(&src, variant, time.unwrap_or(0.))?;
+            let (mut files, mut records, mut pages) = (0usize, 0usize, 0usize);
+            let available = batch::Batch::chunks(
+                &mut template,
+                fs::File::open(path)?,
+                is_json,
+                (first.unwrap_or(1), limit),
+                size,
+                |part| {
+                    files += 1;
+                    let out = staged.path().join(format!("part-{files:08}.pdf"));
+                    let gir =
+                        serde_json::from_str(&gsl_gir::validated_gir(&part.document, &src, ".")?)?;
+                    if !write_pdf(&part.document, &gir, &options, None, Some(&out))? {
+                        return Err(format!(
+                            "Preflight failed in part {files} starting at record {}",
+                            part.first
+                        )
+                        .into());
+                    }
+                    records += part.records;
+                    pages += part.document.pages.len();
+                    Ok(())
+                },
+            )?;
+            if dir.try_exists()? {
+                return Err("Output directory already exists".into());
+            }
+            fs::rename(staged.path(), dir)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"files":files,"pages":pages,"records":records,"available_records":available,"first_record":first.unwrap_or(1),"chunk_size":size})
+                );
+            } else {
+                println!("{records} records · {pages} pages · {files} PDF files");
+            }
+            return Ok(true);
+        }
         let batch = batch::Batch::compile(
             &src,
             variant,
@@ -386,7 +525,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             limit,
         )?;
         if imposing {
-            run = Some(batch.run());
+            run = Some(batch.run()?);
         } else {
             batch_report = Some(batch.report());
         }
@@ -411,13 +550,6 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
                 .or_else(|| doc.pages.iter().position(|p| p.id == sel))
                 .ok_or("Unknown page")?,
         );
-    }
-    if export && ((intent.is_some() && !options.convert_cmyk) || (options.convert_cmyk && proof)) {
-        return Err("PDF --intent requires --convert-cmyk, which conflicts with --proof".into());
-    }
-    let intent = intent.unwrap_or(RenderingIntent::RelativeColorimetric);
-    if output.is_some_and(|out| out.canonicalize().is_ok_and(|p| p == input)) {
-        return Err("Output would overwrite input".into());
     }
     if soft || separate {
         let proof = color::Proof {
@@ -469,73 +601,9 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
     } else {
         None
     };
-    let report = preflight::inspect(&gir, Some(base), &options)?;
-    if json && !imposing && !batching {
-        println!("{}", report.to_json())
-    } else {
-        for d in report.errors.iter().chain(&report.warnings) {
-            eprintln!(
-                "{} {} [{}] {}",
-                if proof && d["code"] == "GSL-PRE-PROOF" {
-                    "warning"
-                } else {
-                    d["severity"].as_str().unwrap()
-                },
-                d["code"].as_str().unwrap(),
-                d["node_id"].as_str().unwrap(),
-                d["message"].as_str().unwrap()
-            )
-        }
-        if !export {
-            println!(
-                "{} error(s), {} warning(s)",
-                report.errors.len(),
-                report.warnings.len()
-            )
-        }
-    }
-    if report
-        .errors
-        .iter()
-        .any(|e| !proof || e["code"] != "GSL-PRE-PROOF")
-    {
-        if export && report.errors.iter().any(|e| e["code"] == "GSL-PRE-PROOF") {
-            eprintln!("Use --proof only for an RGB proof without separations or conformance.")
-        }
+    if !write_pdf(&doc, &gir, &options, layout.as_ref(), output)? {
         return Ok(false);
     }
-    if !export {
-        return Ok(true);
-    }
-    let out = output.ok_or("Expected --out file.pdf")?;
-    let job = Job {
-        doc: &doc,
-        gir: &gir,
-        root: Some(base),
-        layout: layout.as_ref(),
-        bleed,
-        proof,
-        conversion: options.convert_cmyk.then(|| {
-            (
-                intent,
-                options
-                    .max_tac
-                    .or(preflight::profile(&gir["document"])["max_total_ink_coverage"].as_f64())
-                    .unwrap_or(300.),
-            )
-        }),
-        profiles: if proof {
-            None
-        } else {
-            report.profiles.as_ref()
-        },
-        crop: crop.unwrap_or(preflight::profile(&gir["document"])["crop_marks"] == true),
-    };
-    if validator.is_some() && !job.profiles.is_some_and(|p| p.pdfx) {
-        return Err("--pdfx-validator requires a PDF/X-4 job without --proof".into());
-    }
-    let bytes = job.render(options.page)?;
-    publish(out, &bytes, validator, ".pdf")?;
     if let Some(summary) = batch_report {
         if json {
             println!("{summary}")

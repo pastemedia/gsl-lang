@@ -30,7 +30,7 @@ gsl render examples/packaging_label/label.gsl --ppi 300 --verify-codes --out lab
 
 ## Rust Studio
 
-Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the printed address to preview source, switch pages and variants, play the timeline and drag explicitly positioned artwork. Use **Layers** to select an object and edit its X and Y coordinates in millimetres. Download the edited source before closing the tab.
+Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the printed address to preview source, switch pages and variants, play the timeline and drag explicitly positioned artwork. Use **Layers** to select an object and edit its position and size in millimetres. Drag the blue corner handle to resize an eligible frame or use **Align to page** to place it against the trim edges or center. Download the edited source before closing the tab.
 
 ```bash
 cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio examples/adaptive/journal.gsl
@@ -53,6 +53,14 @@ rust-core/target/debug/gsl-cli separate examples/adaptive/inks.gsl --out-dir pla
 
 The native exporter creates multipage PDFs with physical trim and bleed boxes. Solid CMYK and spot colors retain their ink channels, including independent fills, strokes and overprint. In Rust Studio, open **Soft proof** to inspect individual process and spot plates, toggle overprint, view total ink coverage or highlight large color shifts. Rust Studio offers **Preflight** and **Export PDF** for all pages at the current time and variant. PDF/X-4 jobs embed a CMYK output intent and tag RGB artwork with an ICC working profile. Use `--pdfx-validator /path/to/checker` to require independent validation before saving. See [native print checks and limitations](spec/gsl-0.8.md#native-print-workflow).
 
+## Automatic pagination
+
+Set `paginate: true;` on a fixed text frame to continue its story on new pages. Open **Pagination** in Rust Studio or export the [sample story](examples/adaptive/paginate.gsl).
+
+```sh
+rust-core/target/debug/gsl-cli pdf examples/adaptive/paginate.gsl --out story.pdf
+```
+
 ## Native variable-data printing
 
 Build one PDF with a personalized copy of every template page for each CSV or JSON record.
@@ -63,6 +71,13 @@ rust-core/target/debug/gsl-cli batch examples/vdp_certificates/certificate.gsl \
 ```
 
 Add `--start 2 --limit 1` to print only the second certificate. The Rust CLI streams CSV rows and JSON array entries. Use ranges to bound the number of pages held in memory. In Rust Studio, open the certificate template, choose **Batch**, load the recipients file and preview any record before downloading the full PDF. See [batch fields and print options](spec/gsl-0.8.md#native-variable-data-printing).
+
+For a large run, choose a new output directory and a maximum record count per PDF. The exporter keeps each record together and publishes the directory once the entire input passes validation.
+
+```sh
+rust-core/target/debug/gsl-cli batch examples/vdp_certificates/pass.gsl \
+  --data examples/vdp_certificates/recipients.csv --chunk-size 2 --out-dir passes --json
+```
 
 ## Native print imposition
 

@@ -309,6 +309,13 @@
       <label>Layers <select id="objectList"></select></label>
       <label>X (mm) <input id="objectX" type="number" step="any" required></label>
       <label>Y (mm) <input id="objectY" type="number" step="any" required></label>
+      <label>W (mm) <input id="objectW" type="number" min="0.000001" step="any" required></label>
+      <label>H (mm) <input id="objectH" type="number" min="0.000001" step="any" required></label>
+      <select id="alignPage" aria-label="Align to page">
+        <option value="">Align to page</option>
+        <option value="left">Left</option><option value="center">Center horizontally</option><option value="right">Right</option>
+        <option value="top">Top</option><option value="middle">Center vertically</option><option value="bottom">Bottom</option>
+      </select>
       <button class="primary" id="moveObject">Apply</button>
       <output id="objectSize"></output>
     </form>
@@ -1254,7 +1261,7 @@ async function compileViaServerOrOffline() {
           page.layers.forEach(l => l.nodes.forEach(indexFrame));
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
-          if (nativeStudio) listObjects(page);
+          if (nativeStudio) listObjects(page, j.resizable);
           girOut.textContent = JSON.stringify(j.gir, null, 2);
           const doc = j.gir && j.gir.document ? j.gir.document : null;
           if (doc && doc.size_mm) {
@@ -1419,18 +1426,92 @@ const objectPanel = document.getElementById("objectPanel");
 const objectList = document.getElementById("objectList");
 const objectX = document.getElementById("objectX");
 const objectY = document.getElementById("objectY");
+const objectW = document.getElementById("objectW");
+const objectH = document.getElementById("objectH");
+const alignPage = document.getElementById("alignPage");
+let resizable = new Set(), topLevel = new Set(), trimBox;
+
+function resizeHandle(frame) {
+  const svg = canvasFrame.querySelector("svg");
+  if (!svg) return;
+  const make = (tag, attributes) => {
+    const el = document.createElementNS(svg.namespaceURI,tag);
+    for (const [k,v] of Object.entries(attributes)) el.setAttribute(k,v);
+    svg.append(el);
+    el.classList.add("frameTool");
+    return el;
+  };
+  const outline = make("rect",{fill:"none",stroke:"#0284c7","stroke-width":0.4,"pointer-events":"none"});
+  const handle = make("circle",{fill:"#0284c7",stroke:"white","stroke-width":0.4,
+    cursor:"nwse-resize",r:Math.max(1.5,svg.viewBox.baseVal.width/70),"aria-label":"Resize frame"});
+  let active = false;
+  function draw() {
+    const x=objectX.valueAsNumber, y=objectY.valueAsNumber;
+    const w=objectW.valueAsNumber, h=objectH.valueAsNumber;
+    if (![x,y,w,h].every(Number.isFinite) || w<=0 || h<=0) return;
+    for (const [k,v] of Object.entries({x,y,width:w,height:h})) outline.setAttribute(k,v);
+    handle.setAttribute("cx",x+w);
+    handle.setAttribute("cy",y+h);
+  }
+  draw();
+  objectPanel.oninput = draw;
+  handle.onpointerdown = e => {
+    if (e.button || renderedSource !== editor.value) return;
+    e.preventDefault();
+    active = true;
+    handle.setPointerCapture(e.pointerId);
+  };
+  handle.onpointermove = e => {
+    if (!active) return;
+    const point = new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    const snap = v => Math.max(0.5, Math.round(v*2)/2);
+    objectW.value = snap(point.x-objectX.valueAsNumber);
+    objectH.value = snap(point.y-objectY.valueAsNumber);
+    draw();
+  };
+  handle.onpointercancel = () => {
+    active = false;
+    objectW.value = frame.w_mm;
+    objectH.value = frame.h_mm;
+    draw();
+  };
+  handle.onpointerup = () => {
+    if (active) objectPanel.requestSubmit();
+    active = false;
+  };
+}
 function inspectObject(id) {
   objectList.value = id;
+  objectPanel.oninput = null;
+  canvasFrame.querySelectorAll(".frameTool").forEach(el => el.remove());
   const frame = id && framePositions.get(id);
   const locked = !frame || !editable.has(id);
-  objectX.disabled = objectY.disabled = document.getElementById("moveObject").disabled = locked;
+  objectX.disabled = objectY.disabled = locked;
+  objectW.disabled = objectH.disabled = !frame || !resizable.has(id);
+  document.getElementById("moveObject").disabled = locked && objectW.disabled;
+  alignPage.disabled = locked || !topLevel.has(id) || !frame.w_mm || !frame.h_mm;
   objectX.value = frame ? frame.x_mm : "";
   objectY.value = frame ? frame.y_mm : "";
-  document.getElementById("objectSize").textContent = frame ?
-    [frame.w_mm,frame.h_mm].map(n => Number((n ?? 0).toFixed(3))).join(" × ") + " mm" + (locked ? " · Read only" : "") : "";
+  objectW.value = frame ? frame.w_mm ?? "" : "";
+  objectH.value = frame ? frame.h_mm ?? "" : "";
+  document.getElementById("objectSize").textContent = frame && locked && objectW.disabled ? "Read only" : "";
   canvasFrame.querySelectorAll("[id]").forEach(el => el.classList.toggle("inspected", !!id && el.id === id));
+  if (topLevel.has(id) && !objectW.disabled) resizeHandle(frame);
 }
-function listObjects(page) {
+alignPage.onchange = () => {
+  const key = alignPage.value;
+  if (!key) return;
+  const x = {left:0,center:0.5,right:1}[key], y = {top:0,middle:0.5,bottom:1}[key];
+  if (x !== undefined) objectX.value = (trimBox.w_mm-objectW.valueAsNumber)*x;
+  if (y !== undefined) objectY.value = (trimBox.h_mm-objectH.valueAsNumber)*y;
+  alignPage.value = "";
+  objectPanel.oninput?.();
+  objectPanel.requestSubmit();
+};
+function listObjects(page, sizes) {
+  trimBox = page.trim_box;
+  topLevel = new Set(page.layers.flatMap(l => l.nodes.map(n => n.id)));
+  resizable = new Set(sizes);
   const previous = objectList.value;
   objectList.replaceChildren(new Option("Select object", ""));
   for (const layer of page.layers) {
@@ -1450,31 +1531,41 @@ objectList.onchange = () => inspectObject(objectList.value);
 objectPanel.onsubmit = event => {
   event.preventDefault();
   const id = objectList.value;
-  if (editor.value !== renderedSource || !editable.has(id) || variantInput.value.trim() || Number(timeInput.value)) return;
-  moveFrame({id, request:previewRequest, source:renderedSource, revision:renderedRevision,
-    curX:objectX.valueAsNumber, curY:objectY.valueAsNumber});
+  if (editor.value !== renderedSource || variantInput.value.trim() || Number(timeInput.value)) return;
+  const frame = framePositions.get(id);
+  if (!frame) return;
+  const changes = {};
+  if (editable.has(id) && (objectX.valueAsNumber !== frame.x_mm || objectY.valueAsNumber !== frame.y_mm))
+    changes.at = [objectX.valueAsNumber,objectY.valueAsNumber];
+  if (resizable.has(id) && (objectW.valueAsNumber !== frame.w_mm || objectH.valueAsNumber !== frame.h_mm))
+    changes.size = [objectW.valueAsNumber,objectH.valueAsNumber];
+  if (Object.keys(changes).length)
+    editFrame({id, request:previewRequest, source:renderedSource, revision:renderedRevision}, changes);
 };
-async function moveFrame(st) {
+async function editFrame(st, changes) {
   if (!location.protocol.startsWith("http")) return;
+  const patches = Object.entries(changes).map(([property,[a,b]]) => ({
+    op:"set-prop", node_id:st.id, property, value:a+"mm "+b+"mm"
+  }));
   try {
     const r = await fetch("/api/patch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         source: st.source, expected_revision: st.revision, page: Number(pageInput.value),
-        patches: [{ op: "set-prop", node_id: st.id, property: "at", value: `${st.curX}mm ${st.curY}mm` }],
+        patches,
       }),
     });
     const j = await r.json();
     if (st.request !== previewRequest || editor.value !== st.source) return;
-    if (!j.ok) { statusText.textContent = j.error || "Cannot move this object"; return; }
+    if (!j.ok) { statusText.textContent = j.error || "Cannot edit this object"; return; }
     if (renderedRevision === st.revision && editor.value === st.source && j.ok && j.source) {
       editor.value = j.source;
       pushHistory(editor.value);
       await compileViaServerOrOffline();
-      statusText.textContent = `Moved '${st.id}' -> at: ${st.curX}mm ${st.curY}mm`;
+
     }
-  } catch (_) { statusText.textContent = "Move failed. Check the Studio server."; }
+  } catch (_) { statusText.textContent = "Edit failed. Check the Studio server."; }
 }
 
 // Interactive click-to-drag SVG node repositioning (persists back to .gsl via /api/patch)
@@ -1534,7 +1625,7 @@ function attachCanvasDrag() {
       el.style.cursor = "grab";
       el.setAttribute("transform", st.transform);
       if (Math.abs(st.curX - st.origX) < 0.25 && Math.abs(st.curY - st.origY) < 0.25) return;
-      await moveFrame(st);
+      await editFrame(st, {at:[st.curX, st.curY]});
     });
   });
 }

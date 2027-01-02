@@ -1,0 +1,18 @@
+@version 0.8;
+document notebook {
+  size: 100mm 70mm;
+  page chapter {
+    rect rule { at: 10mm 10mm; size: 80mm 1mm; fill: #19786b; }
+    text story {
+      at: 10mm 18mm;
+      size: 80mm 30mm;
+      font-size: 12pt;
+      paginate: true;
+      orphans: 2;
+      widows: 2;
+      content: "At sunrise, the boats return to the quay. The market opens and the first customers arrive with their baskets.
+A fisherman folds his net and tells us how the current changes with the season. We draw a map of the inlet in our notebook.
+By noon the tide has turned and the boats are on their way again.";
+    }
+  }
+}

@@ -36,22 +36,11 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         if payload["expected_revision"] != revision {
             return Err("Source revision changed".into());
         }
-        let [op] = payload["patches"]
-            .as_array()
-            .ok_or("Expected patches")?
-            .as_slice()
-        else {
-            return Err("Expected a single drag edit".into());
-        };
-        if op["op"] != "set-prop" || op["property"] != "at" {
-            return Err("Expected an at edit".into());
-        }
-        edited = edits::apply(
-            source,
-            &positions,
-            op["node_id"].as_str().ok_or("Missing node ID")?,
-            op["value"].as_str().ok_or("Missing coordinates")?,
-        )?;
+        let ops = payload["patches"].as_array().ok_or("Expected patches")?;
+        let id = payload["patches"][0]["node_id"]
+            .as_str()
+            .ok_or("Missing node ID")?;
+        edited = edits::apply(source, &positions, id, ops)?;
         edited.as_str()
     } else {
         source
@@ -87,7 +76,8 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
     }
     let mut result = json!({"ok":true,"document_id":doc.id,"pages":doc.pages.len(),"page":index,
         "page_id":page.id,"variants":variants,"warnings":[],"revision":gir["source_hash"],"svg":svg,
-        "editable":positions.keys().collect::<Vec<_>>(),"gir":gir});
+        "editable":positions.iter().filter_map(|(id,g)|g.at.is_some().then_some(id)).collect::<Vec<_>>(),
+        "resizable":positions.iter().filter_map(|(id,g)|g.size.is_some().then_some(id)).collect::<Vec<_>>(),"gir":gir});
     if patch {
         result["source"] = json!(source)
     }
@@ -218,7 +208,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
             _ => return Err(format!("Unexpected Studio option {arg}").into()),
         }
     }
-    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,
+    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
         "Workshop pass":include_str!("../../../../examples/vdp_certificates/pass.gsl"),
         "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
@@ -295,6 +285,21 @@ document d {page p {
             .as_str()
             .unwrap()
             .contains("id=\"r\" x=\"-1\" y=\"5.5\""));
+        let mut resize = edit.clone();
+        resize["patches"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"op":"set-prop","node_id":"r","property":"size","value":"15mm 12mm"}));
+        let both = compile(&resize, true, None).unwrap();
+        assert_eq!(
+            both["source"],
+            updated["source"]
+                .as_str()
+                .unwrap()
+                .replace("size:10mm 10mm", "size:15mm 12mm")
+        );
+        resize["patches"][1]["value"] = json!("0mm 1mm");
+        assert!(compile(&resize, true, None).is_err());
         for id in ["child", "moving", "missing"] {
             edit["patches"][0]["node_id"] = json!(id);
             assert!(compile(&edit, true, None).is_err());

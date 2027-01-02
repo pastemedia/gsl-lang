@@ -51,14 +51,23 @@ struct Layout {
 impl Layout {
     // Evaluate both minima on the source frame's measured lines. The
     // continuation may subsequently rewrap at a different width.
-    fn split(&self, text: &str, capacity: usize, orphans: usize, widows: usize) -> usize {
+    fn split(
+        &self,
+        text: &str,
+        from: usize,
+        capacity: usize,
+        orphans: usize,
+        widows: usize,
+    ) -> usize {
+        let capacity = from.saturating_add(capacity);
         let Some(&cut) = self.starts.get(capacity) else {
             return text.len();
         };
         if (orphans == 1 && widows == 1) || text[..cut].ends_with('\n') {
             return cut;
         }
-        let start = text[..cut].rfind('\n').map_or(0, |i| i + 1);
+        let base = self.starts[from];
+        let start = text[base..cut].rfind('\n').map_or(base, |i| base + i + 1);
         let end = text[cut..].find('\n').map_or(text.len(), |i| cut + i);
         let first = self.starts.partition_point(|&x| x < start);
         let after = self.starts.partition_point(|&x| x <= end);
@@ -81,6 +90,18 @@ impl Layout {
             .join("\n")
     }
 }
+fn minima(frame: &NodeAst) -> Result<[usize; 2], String> {
+    let minimum = |key: &str| {
+        get(&frame.props, key)
+            .unwrap_or("1")
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or_else(|| format!("Expected positive integer {key} on {}", frame.id))
+    };
+    Ok([minimum("orphans")?, minimum("widows")?])
+}
+
 impl Composer {
     fn layout(&mut self, n: &NodeAst, text: &str, width: f64) -> Result<Layout, String> {
         let (size, _) = metrics(n)?;
@@ -203,15 +224,26 @@ impl Composer {
 
     pub(super) fn compose(&mut self, n: &mut NodeAst) -> Result<(), String> {
         let linked = get(&n.props, "next-frame").is_some();
+        let paginate = match get(&n.props, "paginate") {
+            Some("true") => true,
+            None | Some("false") => false,
+            _ => return Err("Expected paginate: true or false".into()),
+        };
+        if paginate && linked {
+            return Err("Choose paginate or next-frame".into());
+        }
         if !linked
+            && !paginate
             && ["widows", "orphans"]
                 .iter()
                 .any(|k| get(&n.props, k).is_some())
         {
-            return Err("Widows and orphans require next-frame".into());
+            return Err("Widows and orphans require next-frame or paginate".into());
         }
         let columns = get(&n.props, "columns");
-        if linked && (auto(n) || columns.is_some() || !n.children.is_empty() || n.id.is_empty()) {
+        if (linked || paginate)
+            && (auto(n) || columns.is_some() || !n.children.is_empty() || n.id.is_empty())
+        {
             return Err("Links require named, fixed plain text frames".into());
         }
         if !n.children.is_empty() {
@@ -355,7 +387,87 @@ impl Composer {
         Ok(())
     }
 
+    // Measure the story once. Only the text frame and its layer continue,
+    // so a cover illustration or heading is never repeated by accident.
+    fn paginate(&mut self, doc: &mut DocumentAst) -> Result<(), String> {
+        let mut pages = Vec::new();
+        for mut page in std::mem::take(&mut doc.pages) {
+            let mut extra = Vec::new();
+            let mut found = false;
+            for layer in &mut page.layers {
+                for n in &mut layer.nodes {
+                    if get(&n.props, "paginate") != Some("true") {
+                        continue;
+                    }
+                    if found || n.kind != "text" || layer.is_plate {
+                        return Err(
+                            "Use one top-level paginated text frame per page outside plates".into(),
+                        );
+                    }
+                    found = true;
+                    n.props.retain(|p| p.key != "paginate");
+                    let [w, h] = dimensions(n)?;
+                    let capacity = (h / metrics(n)?.1 + 1e-8) as usize;
+                    if capacity == 0 || w <= 0. {
+                        return Err(format!("Frame {} must fit at least one line", n.id));
+                    }
+                    let [orphans, widows] = minima(n)?;
+                    let text = transformed(n);
+                    n.props.retain(|p| p.key != "text-transform");
+                    let layout = self.layout(n, &text, w)?;
+                    let mut from = 0;
+                    loop {
+                        let start = layout.starts[from];
+                        let end = layout.split(&text, from, capacity, orphans, widows);
+                        if end == start && end < text.len() {
+                            return Err(format!("Paragraph minima prevent pagination in {}", n.id));
+                        }
+                        let part = if end == text.len() {
+                            &text[start..]
+                        } else {
+                            text[start..end].trim_end_matches(['\r', '\n', ' '])
+                        };
+                        let value = format!("\"{part}\"");
+                        if from == 0 {
+                            set(&mut n.props, "content", value);
+                        } else {
+                            let suffix = format!("__p{}", extra.len() + 2);
+                            let mut node = n.clone();
+                            node.id.push_str(&suffix);
+                            set(&mut node.props, "content", value);
+                            let continuation = crate::LayerAst {
+                                implicit: layer.implicit,
+                                id: if layer.implicit {
+                                    layer.id.clone()
+                                } else {
+                                    format!("{}{suffix}", layer.id)
+                                },
+                                props: layer.props.clone(),
+                                is_plate: false,
+                                nodes: vec![node],
+                            };
+                            extra.push(crate::PageAst {
+                                id: format!("{}{suffix}", page.id),
+                                props: page.props.clone(),
+                                layers: vec![continuation],
+                            });
+                        }
+                        if end == text.len() {
+                            break;
+                        }
+                        from = layout.starts.partition_point(|&i| i < end);
+                    }
+                }
+            }
+            pages.push(page);
+            pages.extend(extra);
+        }
+        doc.pages = pages;
+        Ok(())
+    }
+
     pub(super) fn stories(&mut self, doc: &mut DocumentAst) -> Result<(), String> {
+        self.paginate(doc)?;
         let mut frames = HashMap::new();
         let mut links = HashMap::new();
         let mut incoming = HashSet::new();
@@ -366,6 +478,9 @@ impl Composer {
             .flat_map(|l| &mut l.nodes)
             .collect();
         while let Some(n) = pending.pop() {
+            if get(&n.props, "paginate") == Some("true") {
+                return Err("Pagination requires a top-level text frame".into());
+            }
             if let Some(target) = get(&n.props, "next-frame") {
                 if n.kind != "text" || target.is_empty() || !incoming.insert(target.to_owned()) {
                     return Err(format!("Invalid or duplicate link to {target}"));
@@ -400,15 +515,8 @@ impl Composer {
                     return Err(format!("Frame {name} must fit at least one line"));
                 }
                 let layout = self.layout(frame, rest, w)?;
-                let minimum = |key: &str| {
-                    get(&frame.props, key)
-                        .unwrap_or("1")
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|&n| n > 0)
-                        .ok_or_else(|| format!("Expected positive integer {key} on {name}"))
-                };
-                let split = layout.split(rest, capacity, minimum("orphans")?, minimum("widows")?);
+                let [orphans, widows] = minima(frame)?;
+                let split = layout.split(rest, 0, capacity, orphans, widows);
                 set(
                     &mut frame.props,
                     "content",
@@ -444,7 +552,7 @@ impl Composer {
         n.props.retain(|p| {
             !matches!(
                 p.key.as_str(),
-                "@auto" | "next-frame" | "widows" | "orphans"
+                "@auto" | "paginate" | "next-frame" | "widows" | "orphans"
             )
         });
         if layout.missing_glyphs > 0 {
@@ -508,6 +616,28 @@ mod tests {
         ))
     }
     #[test]
+    fn paginate_preserves_unicode_and_rejects_impossible_frames() {
+        let doc = compile(
+            "text story {size:90mm 6mm;paginate:true;content:\"Été 東京\nمرحبا\nΚαλημέρα\";}",
+        )
+        .unwrap();
+        let parts: Vec<_> = doc
+            .pages
+            .iter()
+            .map(|p| content(&p.layers[0].nodes[0]))
+            .collect();
+        assert_eq!(parts, ["Été 東京", "مرحبا", "Καλημέρα"]);
+        for fields in [
+            "size:20mm 1mm;",
+            "size:20mm 10mm;next-frame:b;",
+            "width:20mm;height:auto;",
+            "size:20mm 6mm;orphans:2;content:\"Many words in a small frame\";",
+        ] {
+            assert!(compile(&format!("text story {{paginate:true;{fields}}}")).is_err());
+        }
+    }
+
+    #[test]
     fn reject_invalid_threads() {
         for other in [
             "",
@@ -533,10 +663,10 @@ mod tests {
             missing_glyphs: 0,
             width: 1.,
         };
-        assert_eq!(layout.split(text, 4, 2, 2), 11);
-        assert_eq!(layout.split(text, 2, 2, 1), 3);
-        assert_eq!(layout.split(text, 4, 3, 2), 3);
-        assert_eq!(layout.split(text, 1, 3, 2), 3);
+        assert_eq!(layout.split(text, 0, 4, 2, 2), 11);
+        assert_eq!(layout.split(text, 0, 2, 2, 1), 3);
+        assert_eq!(layout.split(text, 0, 4, 3, 2), 3);
+        assert_eq!(layout.split(text, 0, 1, 3, 2), 3);
         assert!(compile("text a {size:20mm 10mm;widows:0;next-frame:b;} text b {}").is_err());
         assert!(compile("text a {orphans:2;}").is_err());
     }

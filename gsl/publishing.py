@@ -6,6 +6,7 @@ import re
 
 from .ast_nodes import IdentValue, NumberValue
 from .diagnostics import Diagnostic, GSLError
+from .layout import keyword
 from .typography import layout, wrap
 
 
@@ -17,6 +18,33 @@ def line_mm(node):
     return node.font_size_pt * node.line_height * 25.4 / 72
 
 
+def paragraph_limits(frame, compiler):
+    minima = {}
+    for key in ("orphans", "widows"):
+        decl = compiler.layout_fields[id(frame)].get(key)
+        if decl:
+            if (len(decl.values) != 1 or not isinstance(decl.values[0], NumberValue)
+                    or decl.values[0].unit or not decl.values[0].raw.isdecimal()
+                    or decl.values[0].value < 1):
+                reject(frame, f"Expected positive integer {key}")
+            minima[key] = int(decl.values[0].value)
+    return minima
+
+
+def page_break(data, starts, offset, capacity, orphans=1, widows=1):
+    capacity += offset
+    split = starts[capacity]
+    if (orphans > 1 or widows > 1) and data[split-1:split] != b"\n":
+        base = starts[offset]
+        start = max(base, data.rfind(b"\n", base, split) + 1)
+        end = data.find(b"\n", split)
+        first = bisect_left(starts, start)
+        after = bisect_right(starts, len(data) if end < 0 else end)
+        keep = min(capacity, after - widows)
+        split = start if keep - first < orphans else starts[keep]
+    return split
+
+
 def take_lines(frame, text, capacity, orphans=1, widows=1):
     """Split at Pango's UTF-8 line boundaries, preserving paragraph separators."""
     frame.font_features = frame.font_features or "kern=1"
@@ -26,27 +54,78 @@ def take_lines(frame, text, capacity, orphans=1, widows=1):
     if capacity >= len(lines):
         return text, ""
     data = text.encode()
-    split = starts[capacity]
-    if (orphans > 1 or widows > 1) and not data[:split].endswith(b"\n"):
-        start = data.rfind(b"\n", 0, split) + 1
-        end = data.find(b"\n", split)
-        first = bisect_left(starts, start)
-        after = bisect_right(starts, len(data) if end < 0 else end)
-        keep = min(capacity, after - widows)
-        split = start if keep - first < orphans else starts[keep]
+    split = page_break(data, starts, 0, capacity, orphans, widows)
     return data[:split].decode().rstrip(" \r\n"), data[split:].decode()
 
 
+def paginate(pages, compiler):
+    result = []
+    used = {page.id for page in pages}
+    for page in pages:
+        result.append(page)
+        found = False
+        for layer in page.layers:
+            for frame in layer.nodes:
+                fields = compiler.layout_fields.get(id(frame), {})
+                if keyword(fields, "paginate", "false", ("true", "false")) != "true":
+                    continue
+                if (found or frame.kind != "text" or not frame.id or "next-frame" in fields
+                        or "columns" in fields or frame.w_mm <= 0 or line_mm(frame) <= 0):
+                    reject(frame, "Use one fixed plain paginated text frame per page")
+                found = True
+                capacity = math.floor(frame.h_mm / line_mm(frame) + 1e-8)
+                if capacity < 1:
+                    reject(frame, "Paginated frame is shorter than one line")
+                minima = paragraph_limits(frame, compiler)
+                starts = []
+                frame.font_features = frame.font_features or "kern=1"
+                wrap(frame, starts=starts)
+                data = frame.content.encode()
+                offset, number = 0, 1
+                while True:
+                    start = starts[offset] if starts else 0
+                    end = (len(data) if offset + capacity >= len(starts) else
+                           page_break(data, starts, offset, capacity, **minima))
+                    if end <= start and start < len(data):
+                        reject(frame, "Paragraph minima prevent pagination")
+                    part = data[start:end].decode()
+                    if end < len(data):
+                        part = part.rstrip(" \r\n")
+                    node = frame
+                    if number > 1:
+                        suffix = f"__p{number}"
+                        if page.id + suffix in used:
+                            reject(frame, "Duplicate generated page ID")
+                        used.add(page.id + suffix)
+                        node = replace(frame, id=frame.id + suffix)
+                        layer_id = layer.id if layer.id == "default" else layer.id + suffix
+                        result.append(replace(page, id=page.id + suffix, master=None,
+                                              layers=[replace(layer, id=layer_id, nodes=[node])]))
+                    node.content = part
+                    compiler.remeasure(node, final=True)
+                    if end == len(data):
+                        break
+                    offset = bisect_left(starts, end)
+                    number += 1
+    pages[:] = result
+
+
 def thread_frames(pages, compiler):
+    paginate(pages, compiler)
     frames = {}
     links = {}
     incoming = set()
     pending = [n for p in pages for layer in p.layers for n in layer.nodes]
+    top_level = {id(frame) for frame in pending}
     while pending:
         frame = pending.pop()
         pending.extend(frame.children)
         fields = compiler.layout_fields.get(id(frame), {})
         decl = fields.get("next-frame")
+        if keyword(fields, "paginate", "false", ("true", "false")) == "true":
+            if id(frame) not in top_level:
+                reject(frame, "Pagination requires a top-level text frame")
+            continue
         if not decl and ("widows" in fields or "orphans" in fields):
             reject(frame, "Widows and orphans require next-frame")
         if frame.kind == "text":
@@ -77,15 +156,7 @@ def thread_frames(pages, compiler):
             capacity = math.floor(frame.h_mm / line_mm(frame) + 1e-8)
             if not capacity:
                 reject(frame, "Linked frame is shorter than one line")
-            minima = {}
-            for key in ("orphans", "widows"):
-                decl = compiler.layout_fields[id(frame)].get(key)
-                if decl:
-                    if (len(decl.values) != 1 or not isinstance(decl.values[0], NumberValue)
-                            or decl.values[0].unit or not decl.values[0].raw.isdecimal()
-                            or decl.values[0].value < 1):
-                        reject(frame, f"Expected positive integer {key}")
-                    minima[key] = int(decl.values[0].value)
+            minima = paragraph_limits(frame, compiler)
             frame.content, remaining = take_lines(frame, remaining, capacity, **minima)
             compiler.remeasure(frame, final=True)
             name = links[name]

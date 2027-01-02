@@ -1131,6 +1131,13 @@
       "min": 1,
       "description": "Minimum lines reserved after a paragraph split in linked text."
     },
+    "paginate": {
+      "type": "boolean",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": false,
+      "description": "Continue a fixed text frame on generated pages."
+    },
     "next-frame": {
       "type": "ident",
       "applies_to": [

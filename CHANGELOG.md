@@ -1,6 +1,9 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added automatic pagination for fixed story frames in Rust and Python, including widow and orphan controls.
+- Rust Studio supports frame resizing, page alignment and combined size and position edits with undo.
+- Added chunked Rust batch PDF export with per-part preflight and publication to a new directory after all records pass.
 - Added widow and orphan controls to linked text frames in Rust and Python.
 - Added a layer and position inspector in Rust Studio with numeric placement and undo support.
 - The Rust CLI now streams CSV and JSON input for batch PDF export and variable-data imposition.

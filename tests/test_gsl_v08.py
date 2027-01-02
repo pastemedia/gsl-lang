@@ -87,6 +87,17 @@ class Layout(unittest.TestCase):
 
 
 class Publishing(unittest.TestCase):
+    def test_paginate(self):
+        source = ART.with_name("paginate.gsl").read_text()
+        pages = GSLProject(source).compile(True).pages
+        self.assertEqual([p.id for p in pages], ["chapter", "chapter__p2"])
+        self.assertEqual(len(pages[1].layers[0].nodes), 1)
+        story = " ".join(p.layers[0].nodes[-1].content for p in pages)
+        self.assertEqual(story.split(), source.split('content: "')[1].split('"')[0].split())
+        for invalid in ("paginate: true; next-frame: b;", "paginate: true; columns: 2;"):
+            with self.assertRaises(GSLError):
+                compile_nodes(f"text a {{size: 40mm 10mm; {invalid}}} text b {{}}")
+
     def test_linked_story(self):
         story = "One two three four five six seven eight nine ten eleven twelve."
         source = '''@version 0.8; document d {size: 100mm 60mm;

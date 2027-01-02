@@ -306,9 +306,10 @@ class SemanticCompiler:
             auto = keyword(fields, "auto-height", "false", ("true", "false")) == "true"
             if auto:
                 node.h_mm = 0.
-            if not final and "next-frame" in fields:
+            if not final and ("next-frame" in fields or
+                              keyword(fields, "paginate", "false", ("true", "false")) == "true"):
                 if auto:
-                    reject(node, "Use a fixed height before next-frame")
+                    reject(node, "Use a fixed height for linked or paginated frames")
                 return
             self._layout_text_node(node)
             if auto:

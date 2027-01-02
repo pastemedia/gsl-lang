@@ -162,6 +162,7 @@ fn visit_records(
 
 pub(super) struct Batch {
     pub document: DocumentAst,
+    uniform_pages: bool,
     pub records: usize,
     pub available: usize,
     pub first: usize,
@@ -177,11 +178,14 @@ fn identify(nodes: &mut [NodeAst], number: usize) {
 }
 
 impl Batch {
-    pub fn run(&self) -> super::impose::Run {
-        super::impose::Run {
+    pub fn run(&self) -> Result<super::impose::Run> {
+        if !self.uniform_pages {
+            return Err("Imposition requires the same number of pages per record".into());
+        }
+        Ok(super::impose::Run {
             first: self.first,
             count: self.records,
-        }
+        })
     }
 
     pub fn from_payload(
@@ -228,10 +232,36 @@ impl Batch {
         limit: Option<usize>,
     ) -> Result<Self> {
         let mut template = BatchTemplate::parse(src, variant, seconds)?;
-        let mut records = 0;
-        let mut combined: Option<DocumentAst> = None;
+        let mut result = None;
+        let available = Self::chunks(
+            &mut template,
+            data,
+            json,
+            (first, limit),
+            usize::MAX,
+            |part| {
+                result = Some(part);
+                Ok(())
+            },
+        )?;
+        let mut batch = result.ok_or("No batch pages")?;
+        batch.available = available;
+        Ok(batch)
+    }
+
+    pub fn chunks(
+        template: &mut BatchTemplate,
+        data: impl Read,
+        json: bool,
+        (first, limit): (usize, Option<usize>),
+        size: usize,
+        mut emit: impl FnMut(Self) -> Result<()>,
+    ) -> Result<usize> {
+        if size == 0 {
+            return Err("Expected positive chunk size".into());
+        }
+        let mut combined: Option<Self> = None;
         let available = visit_records(data, json, first, limit, |number, row| {
-            records += 1;
             let mut doc = template
                 .record(row, number)
                 .map_err(|err| format!("Record {number}: {err}"))?;
@@ -245,18 +275,27 @@ impl Batch {
                 }
             }
             if let Some(job) = &mut combined {
-                job.pages.append(&mut doc.pages)
+                job.uniform_pages &= job.document.pages.len() / job.records == doc.pages.len();
+                job.document.pages.append(&mut doc.pages);
+                job.records += 1;
             } else {
-                combined = Some(doc);
+                combined = Some(Self {
+                    document: doc,
+                    first: number,
+                    records: 1,
+                    available: 0,
+                    uniform_pages: true,
+                });
+            }
+            if combined.as_ref().is_some_and(|job| job.records == size) {
+                emit(combined.take().unwrap())?;
             }
             Ok(())
         })?;
-        Ok(Self {
-            document: combined.ok_or("No batch pages")?,
-            records,
-            available,
-            first,
-        })
+        if let Some(last) = combined {
+            emit(last)?;
+        }
+        Ok(available)
     }
 
     pub fn report(&self) -> Value {
@@ -282,6 +321,16 @@ mod tests {
             Ok(())
         })?;
         Ok((available, rows))
+    }
+
+    #[test]
+    fn unequal_page_counts_cannot_pair_different_records() {
+        // One page plus three would look like two duplex pairs in the aggregate.
+        let source = r#"@version 0.8; document job {page p {text t {size:80mm 6mm;paginate:true;content:"{{story}}";}}}"#;
+        let data = br#"[{"story":"One"},{"story":"Two\nThree\nFour"}]"#;
+        let batch = Batch::compile(source, None, 0., &data[..], true, 1, None).unwrap();
+        assert_eq!(batch.document.pages.len(), 4);
+        assert!(batch.run().is_err());
     }
 
     #[test]

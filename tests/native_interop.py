@@ -34,6 +34,31 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_pagination_and_chunked_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = ROOT / "examples/adaptive/paginate.gsl"
+            pages = json.loads(native("gir", src))["document"]["pages"]
+            self.assertEqual([p["id"] for p in pages], ["chapter", "chapter__p2"])
+            self.assertEqual(len(pages[1]["layers"][0]["nodes"]), 1)
+            story = " ".join(p["layers"][0]["nodes"][-1]["text"]["content"] for p in pages)
+            self.assertEqual(story.split(), src.read_text().split('content: "')[1].split('"')[0].split())
+            data = root / "records.csv"
+            data.write_text("id\n1\n2\n3\n4\n")
+            out = root / "run"
+            args = ("batch", src, "--data", data, "--start", "2", "--chunk-size", "2",
+                    "--out-dir", out, "--json")
+            result = json.loads(native(*args))
+            self.assertEqual((result["files"], result["records"], result["pages"]), (2, 3, 6))
+            self.assertEqual([len(PdfReader(p).pages) for p in sorted(out.glob("*.pdf"))], [4, 2])
+            with self.assertRaises(subprocess.CalledProcessError):
+                native(*args)
+            data.write_text('id\n1\n2\n3\n"bad')
+            failed = root / "failed"
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("batch", src, "--data", data, "--chunk-size", "1", "--out-dir", failed)
+            self.assertFalse(failed.exists())
+
     def test_native_linked_paragraph_minima(self):
         story = "One two three four five six seven eight nine ten."
         with tempfile.TemporaryDirectory() as folder:

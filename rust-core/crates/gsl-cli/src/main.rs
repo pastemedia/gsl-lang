@@ -17,7 +17,7 @@ fn print_usage() {
            gsl-cli preflight <file.gsl|file.gir> [--json] [--min-ppi n] [--max-tac n] [--ppi n] [--require-cmyk]\n\
            gsl-cli proof <file.gsl|file.gir> --out proof.png [--page id|index] [--ppi 144] [--gamut-warning] [--json]\n\
            gsl-cli separate <file.gsl|file.gir> --out-dir plates [--page id|index] [--ppi 150] [--tac-limit 300] [--no-overprint] [--json]\n\
-           gsl-cli batch <template.gsl> --data records.csv|records.json --out batch.pdf [--start 1] [--limit n] [--json]\n\
+           gsl-cli batch <template.gsl> --data records.csv|records.json (--out batch.pdf | --chunk-size n --out-dir new_directory) [--start 1] [--limit n] [--json]\n\
            gsl-cli impose <file.gsl|file.gir> --out sheets.pdf [--data records.csv|records.json --order sequential|cut-and-stack --start 1 --limit n] [--mode step-and-repeat|saddle-stitch] [--sheet SRA3|auto|WxH] [--optimize] [--copies n] [--margin mm] [--gutter mm] [--duplex] [--flip long-edge|short-edge] [--back-offset-x mm] [--back-offset-y mm] [--creep mm] [--no-crop-marks] [--json]\n\
            Print commands accept --variant name and --time seconds for source files.\n\
            gsl-cli studio [file.gsl] [--port 8765]      Run the local Rust editor\n\
