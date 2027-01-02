@@ -1,8 +1,11 @@
 @version 0.8;
-@palette gallery {
+@tokens gallery {
   paper: #faf1dc;
   ink: #162947;
   sun: #fc4c23;
+  typeface: "DejaVu Sans";
+  minimum-effective-ppi: 300ppi;
+  max-total-ink-coverage: 300%;
 }
 document invitation {
   size: 148mm 105mm;
@@ -13,18 +16,18 @@ document invitation {
     rect beam { at: 9mm 10mm; size: 130mm 1mm; fill: gallery.ink; }
     text event {
       at: 9mm 14mm; size: 80mm 8mm; content: "OPEN STUDIOS";
-      font-family: "DejaVu Sans"; font-size: 12pt; font-weight: 700;
+      font-family: gallery.typeface; font-size: 12pt; font-weight: 700;
       letter-spacing: 1pt; fill: gallery.ink;
     }
     text date {
       at: 94mm 14mm; size: 45mm 8mm; content: "12 OCTOBER";
-      font-family: "DejaVu Sans"; font-size: 12pt; text-align: right; fill: gallery.ink;
+      font-family: gallery.typeface; font-size: 12pt; text-align: right; fill: gallery.ink;
     }
     circle sunrise { at: 109mm 60mm; radius: 30mm; fill: gallery.sun; }
     rect horizon { at: 9mm 60mm; size: 130mm 36mm; fill: gallery.ink; }
     text title {
       at: 15mm 66mm; size: 120mm 29mm; content: "FORM / FIELD";
-      font-family: "DejaVu Sans"; font-size: 42pt; font-weight: 700; fill: gallery.paper;
+      font-family: gallery.typeface; font-size: 42pt; font-weight: 700; fill: gallery.paper;
     }
   }
 }

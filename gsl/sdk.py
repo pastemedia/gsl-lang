@@ -31,6 +31,7 @@ class GSLProject:
         self.source_path = source_path
         self.variables = dict(variables or {})
         self._gir: Optional[GIRDocument] = None
+        self._diagnostics: List[Diagnostic] = []
 
     @classmethod
     def open(cls, path: str | Path, variables: Optional[Dict[str, str]] = None, *, variant: Optional[str] = None) -> "GSLProject":
@@ -49,6 +50,7 @@ class GSLProject:
         mod = parse_file(self.source_path or self.base_dir / "<memory>", source=self.source)
         comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables, variant=self.variant, time_seconds=self.time_seconds)
         self._gir = comp.compile(mod, raw_source=self.source)
+        self._diagnostics = comp.diagnostics
         return self._gir
 
     @property
@@ -68,8 +70,17 @@ class GSLProject:
         self._gir = None
         return self
 
-    def preflight(self, **kwargs) -> PreflightReport:
-        return run_preflight(self.gir, **kwargs)
+    def review(self, *, brief=None, profile=None, previews=None) -> dict:
+        """Compile strictly and check the current source, returning the CLI review report."""
+        from .brief import review_design
+        gir = self.compile(strict=True)
+        return review_design(gir, self._diagnostics, Path(brief) if brief else None,
+                             Path(previews) if previews else None, profile)
+
+    def preflight(self, *, profile=None, **kwargs) -> PreflightReport:
+        from .brand import preflight_options, read_profile
+        options = preflight_options(read_profile(profile)) if profile else {}
+        return run_preflight(self.gir, **{**options, **kwargs})
 
     def export_svg(self, out_path: str | Path, include_bleed: bool = False, page_index: int = 0,
                    *, strict: bool = False, facing: bool = False) -> Path:

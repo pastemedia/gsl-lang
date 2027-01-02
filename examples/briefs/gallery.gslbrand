@@ -1,0 +1,8 @@
+@tokens gallery {
+  paper: #faf1dc;
+  ink: #162947;
+  sun: #fc4c23;
+  typeface: "DejaVu Sans";
+  minimum-effective-ppi: 300ppi;
+  max-total-ink-coverage: 300%;
+}

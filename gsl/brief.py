@@ -90,8 +90,9 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed, tuple(rules))
 
 
-def check_brief(brief, gir):
-    report = run_preflight(gir)
+def check_brief(brief, gir, *, report=None):
+    if report is None:
+        report = run_preflight(gir)
     issues = [*report.errors, *report.warnings]
     copy = []
     targets = {name for rule in brief.spacing for name in (rule.first, rule.second)}
@@ -135,16 +136,15 @@ def check_brief(brief, gir):
     return issues
 
 
-def review_design(gir, diagnostics, brief_path=None, previews=None):
+def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path=None):
+    from .brand import preflight_options, read_profile
     from .ai_design import critique_gir
     from .exporters.raster_exporter import render_raster
 
     brief = read_brief(brief_path) if brief_path else None
-    if brief:
-        issues = check_brief(brief, gir)
-    else:
-        report = run_preflight(gir)
-        issues = report.errors + report.warnings
+    profile = read_profile(profile_path) if profile_path else None
+    report = run_preflight(gir, **(preflight_options(profile) if profile else {}))
+    issues = check_brief(brief, gir, report=report) if brief else report.errors + report.warnings
     issues = [*diagnostics, *issues]
     pages = []
     try:
@@ -164,6 +164,7 @@ def review_design(gir, diagnostics, brief_path=None, previews=None):
         "passed": not any(d.severity == "error" for d in issues),
         "revision": gir.source_hash,
         "intent": brief.intent if brief else None,
+        "profile": profile,
         "pages": pages,
         "diagnostics": [d.to_dict() for d in issues],
         "advisory": critique_gir(gir)["findings"],

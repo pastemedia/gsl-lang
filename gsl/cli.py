@@ -147,6 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("input")
     review.add_argument("--brief", type=Path)
     review.add_argument("--previews", type=Path, help="New directory for PNG previews")
+    review.add_argument("--profile", type=Path, help="Reusable .gslbrand tokens or JSON preflight profile")
     review.add_argument("--variant")
     review.set_defaults(as_json=True)
 
@@ -320,7 +321,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "review":
             from .brief import review_design
             gir, diags = _load_gir(args.input, variant=args.variant, strict=True)
-            result = review_design(gir, diags, args.brief, args.previews)
+            result = review_design(gir, diags, args.brief, args.previews, args.profile)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 
@@ -414,14 +415,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time)
             kwargs = {}
             if args.profile:
-                prof_data = json.loads(Path(args.profile).read_text(encoding="utf-8"))
-                for key in ("allowed_colors", "allowed_fonts"):
-                    if key in prof_data:
-                        kwargs[key] = prof_data[key]
-                kwargs["min_effective_ppi"] = prof_data.get("minimum_effective_ppi")
-                kwargs["max_total_ink_coverage"] = prof_data.get("max_total_ink_coverage")
-                kwargs["require_cmyk"] = prof_data.get("require_cmyk", False)
-                kwargs["profile_name"] = prof_data.get("name", Path(args.profile).stem)
+                from .brand import preflight_options, read_profile
+                kwargs = preflight_options(read_profile(args.profile))
             report = run_preflight(gir, ppi=args.ppi, **kwargs)
             if args.as_json:
                 print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))

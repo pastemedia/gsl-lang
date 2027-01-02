@@ -33,10 +33,13 @@ Save the following as `art.gsl`. The origin is the trim's top left. Positive y g
 
 ```gsl
 @version 0.8;
-@palette gallery {
+@tokens gallery {
   paper: #faf1dc;
   ink: #162947;
   sun: #fc4c23;
+  typeface: "DejaVu Sans";
+  minimum-effective-ppi: 300ppi;
+  max-total-ink-coverage: 300%;
 }
 document invitation {
   size: 148mm 105mm;
@@ -47,18 +50,18 @@ document invitation {
     rect beam { at: 9mm 10mm; size: 130mm 1mm; fill: gallery.ink; }
     text event {
       at: 9mm 14mm; size: 80mm 8mm; content: "OPEN STUDIOS";
-      font-family: "DejaVu Sans"; font-size: 12pt; font-weight: 700;
+      font-family: gallery.typeface; font-size: 12pt; font-weight: 700;
       letter-spacing: 1pt; fill: gallery.ink;
     }
     text date {
       at: 94mm 14mm; size: 45mm 8mm; content: "12 OCTOBER";
-      font-family: "DejaVu Sans"; font-size: 12pt; text-align: right; fill: gallery.ink;
+      font-family: gallery.typeface; font-size: 12pt; text-align: right; fill: gallery.ink;
     }
     circle sunrise { at: 109mm 60mm; radius: 30mm; fill: gallery.sun; }
     rect horizon { at: 9mm 60mm; size: 130mm 36mm; fill: gallery.ink; }
     text title {
       at: 15mm 66mm; size: 120mm 29mm; content: "FORM / FIELD";
-      font-family: "DejaVu Sans"; font-size: 42pt; font-weight: 700; fill: gallery.paper;
+      font-family: gallery.typeface; font-size: 42pt; font-weight: 700; fill: gallery.paper;
     }
   }
 }
@@ -78,6 +81,34 @@ gsl export art.gsl --format pdf --bleed --out invitation.pdf
 Exactly one quoted intent and a two-dimensional positive `size` in mm are required. Optional `pages` defaults to one. Each page must match the trim. Optional `bleed` and `safe-inset` are minima in mm and default to zero. The inset applies to visible text frame bounds on all four sides. Optional `min-font-size` defaults to 1pt. Optional `copy` lists exact strings, one per rendered text node, including repeated instances. Use it for discrete fields such as a phone number. Check flowing stories and styled spans separately because they can split into multiple rendered nodes.
 
 A passing report means the measured checks passed. Free-form intent, additional copy, rotations, clipping, occlusion, and actual contrast over complex backgrounds need visual review. Advisory findings use heuristics and do not block a pass. A declared bleed does not prove that artwork reaches its edge. Check the exported PDF with bleed.
+
+## Reuse brand tokens
+
+Keep the approved `@tokens gallery { ... }` block from the invitation in `gallery.gslbrand`. The Python compiler can replace the inline block with `@import "gallery.gslbrand";` in each design in that directory. Keep the block inline when sharing a standalone GSL file with the Rust compiler. Either way, supply the approved file independently to Python review so changes to the artwork cannot silently redefine the allowed palette.
+
+```bash
+gsl review art.gsl --brief brief.gslbrief --profile gallery.gslbrand --previews review-02
+gsl preflight art.gsl --profile gallery.gslbrand --json
+```
+
+Each brand file contains one named token block. Use six-digit hex values for colors and one quoted font family per font token. The optional print requirements are `minimum-effective-ppi: 300ppi;`, `max-total-ink-coverage: 300%;` and `require-cmyk: true;`. Choose values from the printer's specifications. Omit colors or fonts to leave that category unrestricted. Importing tokens makes them available to the artwork. The separate `--profile` argument enforces the checks.
+
+The review JSON returns approved values in `profile.tokens`. For a `GSL-PRE-COLOR` or `GSL-PRE-FONT` error, use the reported node ID and select a token consistent with the intended design. For example, set `fill: gallery.ink;` or `font-family: gallery.typeface;`. Run review again and check contrast and text flow visually. Leave the brand file unchanged.
+
+An agent with Python access can run the same checks from the repository root.
+
+```python
+from gsl.sdk import GSLProject
+
+project = GSLProject.open("examples/briefs/invitation.gsl")
+report = project.review(
+    brief="examples/briefs/exhibition.gslbrief",
+    profile="examples/briefs/gallery.gslbrand",
+)
+print(report["passed"], report["diagnostics"])
+```
+
+Both commands also accept JSON preflight profiles. Valid keys are `name`, `allowed_colors`, `allowed_fonts`, `minimum_effective_ppi`, `max_total_ink_coverage` and `require_cmyk`. Unknown fields, duplicate keys and invalid values produce errors. Colors are checked as RGB equivalents of visible object paints before compositing. Font checks compare declared family names, including fallbacks. Raster pixels and actual font substitutions need separate inspection. The CMYK setting warns about chromatic RGB paints. Low effective image resolution and excessive ink coverage fail review.
 
 ## Fit variable copy without losing words
 

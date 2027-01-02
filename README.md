@@ -9,7 +9,8 @@ Give ChatGPT, Codex, Gemini, Antigravity or another assistant the [portable GSL 
 After installation, try the Python CLI with a [gallery invitation](examples/briefs/invitation.gsl) and its [brief](examples/briefs/exhibition.gslbrief).
 
 ```bash
-gsl review examples/briefs/invitation.gsl --brief examples/briefs/exhibition.gslbrief --previews review-01
+gsl review examples/briefs/invitation.gsl --brief examples/briefs/exhibition.gslbrief \
+  --profile examples/briefs/gallery.gslbrand --previews review-01
 ```
 
 ## GSL 0.8 reference compiler
@@ -303,7 +304,9 @@ cargo build --manifest-path rust-core/Cargo.toml --release -p gsl-cli
 python3 benchmarks/native_publishing.py --runs 5
 ```
 
-Python preflight profiles accept optional nonempty lists of `allowed_colors` (six-digit RGB hex) and `allowed_fonts` (case-insensitive declared family names, including fallback names). Each violation identifies the object and fails preflight. Colors use the RGB equivalent of visible object fills, gradient stops, strokes and shadows before compositing. These checks exclude raster pixels and actual font substitution.
+Python `review` and `preflight` accept a [GSL brand token file](examples/briefs/gallery.gslbrand) or a JSON profile through `--profile`. See [reusing brand tokens](spec/ai-design.md#reuse-brand-tokens) for a correction workflow and SDK example.
+
+JSON profiles accept optional nonempty lists of `allowed_colors` (six-digit RGB hex) and `allowed_fonts` (case-insensitive declared family names, including fallback names). Each violation identifies the object and fails preflight. Colors use the RGB equivalent of visible object fills, gradient stops, strokes and shadows before compositing. These checks exclude raster pixels and actual font substitution.
 
 The benchmark reports median wall time including process startup for GIR, first-page SVG and full PDF on Reader, Reference and Table. It omits one warmup from timings and checks all runs for byte differences, exiting nonzero on a mismatch. Compare runs with the same fonts, machine and build settings.
 
