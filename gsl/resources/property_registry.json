@@ -1358,10 +1358,10 @@
     "hyphens": {
       "type": "enum",
       "values": ["manual", "auto"],
-      "applies_to": ["text"],
+      "applies_to": ["text", "span"],
       "inherited": false,
       "default": "manual",
-      "description": "Enable automatic language-specific hyphenation in a fixed paragraph."
+      "description": "Select dictionary or manual hyphenation for a frame or override it on a span."
     },
     "wrap-around": {
       "type": "ident",

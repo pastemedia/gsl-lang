@@ -146,6 +146,9 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     if let Some(text) = get("@shape-text") {
         result["shape_context"] = json!({"text":text,"offset_mm":number(get("@shape-offset"),0.),"width_mm":number(get("@shape-width"),0.)});
     }
+    if get("@discretionary-hyphen") == Some("true") {
+        result["discretionary_hyphen"] = json!(true);
+    }
     if let Some(direction) = get("@inline") {
         result["inline_direction"] = json!(direction);
     }

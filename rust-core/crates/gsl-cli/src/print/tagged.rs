@@ -683,16 +683,23 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
                     )
                     .into());
                 }
-                if paint.inline.is_some()
-                    && paint.data["reading_text"].as_str().map(str::trim)
-                        != paint.data["text"]["content"].as_str().map(str::trim)
-                {
-                    return Err(format!(
-                        "Inline replacement text differs from content on page {} in {}",
-                        i + 1,
-                        paint.data["id"]
-                    )
-                    .into());
+                if paint.inline.is_some() {
+                    let reading = paint.data["reading_text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim();
+                    let mut display = paint.data["text"]["content"].as_str().map(str::trim);
+                    if paint.data["discretionary_hyphen"] == true {
+                        display = display.and_then(|s| s.strip_suffix('-'));
+                    }
+                    if reading.is_empty() || display != Some(reading) {
+                        return Err(format!(
+                            "Inline replacement text differs from content on page {} in {}",
+                            i + 1,
+                            paint.data["id"]
+                        )
+                        .into());
+                    }
                 }
             }
             if ua && missing_glyphs(paint.data) {

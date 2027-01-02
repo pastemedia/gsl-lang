@@ -50,6 +50,7 @@ struct Piece {
     width: f64,
     size: f64,
     step: f64,
+    dash: Option<(usize, f64)>,
 }
 
 // Resolve the whole line, including spaces and directional isolates. Synthetic
@@ -178,6 +179,15 @@ impl Composer {
         n: &mut NodeAst,
         targets: &mut [&mut NodeAst],
     ) -> Result<(), String> {
+        self.layout_inline(n, targets, None)
+    }
+
+    fn layout_inline(
+        &mut self,
+        n: &mut NodeAst,
+        targets: &mut [&mut NodeAst],
+        selected: Option<BTreeSet<usize>>,
+    ) -> Result<(), String> {
         let [frame_width, h] = dimensions(n)?;
         let count = get(&n.props, "columns")
             .unwrap_or("1")
@@ -221,23 +231,42 @@ impl Composer {
         let mut story = String::new();
         let mut wrapped = std::collections::HashSet::new();
         let mut index = 0;
+        let mode = get(&n.props, "hyphens").unwrap_or("manual");
+        if !matches!(mode, "manual" | "auto") {
+            return Err("Expected hyphens: auto or manual".into());
+        }
+        let mut raw = String::new();
+        let mut dictionaries = Vec::new();
         let mut runs = vec![];
-        for (span_id, span) in std::mem::take(&mut n.children).into_iter().enumerate() {
+        for (span_id, span) in n.children.iter().enumerate() {
             if span.kind != "span" || span.id.is_empty() || !span.children.is_empty() {
                 return Err("Expected named text spans".into());
             }
-            super::super::validate_language(&span)?;
+            super::super::validate_language(span)?;
             let direction = get(&span.props, "direction").unwrap_or("auto").to_owned();
             if !matches!(direction.as_str(), "auto" | "rtl" | "ltr") {
                 return Err("Invalid span direction".into());
             }
-            let mut run = fragment(n, span.id);
-            for p in span.props {
-                set(&mut run.props, &p.key, p.value)
+            let mut run = fragment(n, span.id.clone());
+            for p in &span.props {
+                set(&mut run.props, &p.key, p.value.clone())
             }
             let (size, step) = metrics(&run)?;
             let text = transformed(&run);
-            story.push_str(&text);
+            if selected.is_none() {
+                raw.push_str(&text);
+                let dictionary = match get(&run.props, "hyphens").unwrap_or(mode) {
+                    "auto" => Some(hyphenation::dictionary(
+                        get(&run.props, "language")
+                            .map(crate::string_content)
+                            .unwrap_or("en-US"),
+                    )?),
+                    "manual" => None,
+                    _ => return Err("Expected hyphens: auto or manual".into()),
+                };
+                dictionaries.push((raw.len(), dictionary));
+            }
+            story.extend(text.chars().filter(|&c| c != '\u{ad}'));
             runs.push((span_id, direction, run, size, step, story.len()));
         }
         let largest = runs.iter().map(|r| r.3).fold(metrics(n)?.0, f64::max);
@@ -253,6 +282,11 @@ impl Composer {
         graphemes.insert(story.len());
         let mut breaks = boundaries(&story);
         breaks.retain(|i| graphemes.contains(i));
+        let final_pass = selected.is_some();
+        let mut points =
+            selected.unwrap_or_else(|| hyphenation::inline_points(&raw, &dictionaries));
+        points.retain(|i| graphemes.contains(i) && !breaks.contains(i));
+        breaks.extend(points.iter().copied());
         // Direction changes separate shaping runs but cannot trigger wrapping.
         let mut cuts = breaks.clone();
         let mut previous = None;
@@ -340,6 +374,12 @@ impl Composer {
                 if start == left {
                     dy = 0.;
                 }
+                let show_dash = final_pass && points.contains(&offset);
+                let display = if show_dash {
+                    format!("{word}-")
+                } else {
+                    word.to_owned()
+                };
                 let mut context = None;
                 let width = if left < start
                     || right > offset
@@ -356,7 +396,10 @@ impl Composer {
                     } else {
                         ""
                     };
-                    let whole = format!("{prefix}{}{suffix}", &story[left..right]);
+                    let mut whole = format!("{prefix}{}{suffix}", &story[left..right]);
+                    if final_pass && points.contains(&right) {
+                        whole.push('-');
+                    }
                     context_bytes += whole.len();
                     if whole.len() > 8192 || context_bytes > 4_000_000 {
                         return Err("Inline shaping context exceeds limit".into());
@@ -396,7 +439,7 @@ impl Composer {
                     context = Some((whole, x.max(0.), full, rtl));
                     (edges[1] - edges[0]).max(0.)
                 } else {
-                    self.layout(&run, word, 0.)?.width
+                    self.layout(&run, &display, 0.)?.width
                 };
                 if space > 0. || breaks.contains(&start) {
                     word_breaks.insert(index);
@@ -410,7 +453,22 @@ impl Composer {
                 pending.push_str(word);
                 set(&mut part.props, "@reading", std::mem::take(&mut pending));
                 set(&mut part.props, "@composed-run", "true".into());
-                set(&mut part.props, "content", format!("\"{word}\""));
+                set(&mut part.props, "content", format!("\"{display}\""));
+                if show_dash {
+                    set(&mut part.props, "@discretionary-hyphen", "true".into());
+                }
+                let dash = if points.contains(&offset) {
+                    Some((
+                        offset,
+                        if show_dash {
+                            0.
+                        } else {
+                            self.layout(&run, "-", 0.)?.width
+                        },
+                    ))
+                } else {
+                    None
+                };
                 set(&mut part.props, "text-align", "left".into());
                 if let Some((whole, x, total, _)) = &context {
                     set(&mut part.props, "@shape-text", whole.clone());
@@ -429,6 +487,7 @@ impl Composer {
                 resize(&mut part, width, step);
                 lines.last_mut().unwrap().push(Piece {
                     node: part,
+                    dash,
                     span: span_id,
                     direction: direction.clone(),
                     gap: space,
@@ -482,6 +541,7 @@ impl Composer {
             }
         }
         let flow = flow::Flow {
+            final_pass,
             indent,
             hanging,
             grid,
@@ -495,6 +555,17 @@ impl Composer {
             &word_breaks,
             &regions,
         )?;
+        if !final_pass && !points.is_empty() {
+            // Reshape with only the selected cuts, preserving ligatures and
+            // contextual forms everywhere a suggestion was not used.
+            let chosen = wrapped
+                .iter()
+                .filter_map(|&i| lines[i].last()?.dash.map(|(pos, _)| pos))
+                .collect();
+            drop(lines);
+            return self.layout_inline(n, targets, Some(chosen));
+        }
+        n.children.clear();
         let steps: Vec<_> = lines
             .iter()
             .map(|line| {
@@ -657,6 +728,7 @@ impl Composer {
                     | "hanging-indent"
                     | "first-line-indent"
                     | "baseline-grid"
+                    | "hyphens"
             )
         });
         set(

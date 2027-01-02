@@ -375,11 +375,9 @@ impl Composer {
             if !content(n).is_empty()
                 || n.props
                     .iter()
-                    .any(|p| matches!(p.key.as_str(), "hyphens" | "wrap-around" | "wrap-gap"))
+                    .any(|p| matches!(p.key.as_str(), "wrap-around" | "wrap-gap"))
             {
-                return Err(
-                    "Cannot combine spans with content, hyphenation or shape wrapping".into(),
-                );
+                return Err("Cannot combine spans with content or shape wrapping".into());
             }
             if linked {
                 return Ok(());
@@ -860,6 +858,34 @@ mod tests {
             n.children.iter().map(content).collect::<Vec<_>>(),
             ["sea-", "shore"]
         );
+    }
+
+    #[test]
+    fn styled_hyphenation_preserves_context_and_manual_overrides() {
+        let doc = compile(
+            r#"text t {size:60mm 35mm; hyphens:auto;
+            span a {content:"hyph";} span b {content:"enation";}}"#,
+        )
+        .unwrap();
+        let runs = &doc.pages[0].layers[0].nodes[0].children;
+        assert_eq!(runs.len(), 2);
+        assert!(runs
+            .iter()
+            .all(|r| get(&r.props, "@shape-text") == Some("hyphenation")));
+        let doc = compile(
+            "text t {size:14mm 35mm; hyphens:auto;
+            span x {language:\"en\"; content:\"sea\u{ad}shore\";}}",
+        )
+        .unwrap();
+        let runs = &doc.pages[0].layers[0].nodes[0].children;
+        assert_eq!(content(&runs[0]), "sea-");
+        assert_eq!(get(&runs[0].props, "@reading"), Some("sea"));
+        assert_eq!(get(&runs[0].props, "@discretionary-hyphen"), Some("true"));
+        assert!(compile(
+            r#"text t {size:60mm 35mm; hyphens:auto;
+            span a {language:"zz"; content:"abc";}}"#
+        )
+        .is_err());
     }
 
     #[test]

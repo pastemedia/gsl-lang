@@ -179,7 +179,11 @@ For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and spe
 
 Open [Columns](../examples/adaptive/columns.gsl) in Studio and select the programme frame to edit column count and spacing in Story settings. Its Arabic and English paragraphs stay in source order in GIR and tagged PDF. Change the frame size to `128mm 18mm` and choose Automatic text flow to see each language fill two columns on its own page.
 
-Use plain frames for shape wrapping and dictionary hyphenation. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
+Open [Dictionaries](../examples/adaptive/dictionaries.gsl) in Studio to inspect a word split across two colours, French and Spanish dictionary breaks and an English soft hyphen. Set `hyphens: auto;` on the frame or a span. A blank Hyphenation setting in the span editor inherits the frame setting. Use `hyphens: manual;` for individual spans without dictionary support.
+
+The span containing the first character of a whitespace-delimited word selects the language and hyphenation mode for the whole word. A soft hyphen (U+00AD) anywhere in the word replaces the dictionary suggestions. The composer checks grapheme boundaries and accounts for the visible hyphen when choosing a break. It reshapes with only the selected breaks, preserving unbroken contextual forms. This works in single frames, columns, linked stories and automatic pagination. A generated line-end hyphen has `discretionary_hyphen: true` on its GIR fragment. The visual content includes the hyphen and the logical `reading_text` and tagged PDF replacement text omit it. Authored literal hyphens remain in the reading text.
+
+Use plain frames for shape wrapping. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
 
 ### Contents and page references
 
@@ -265,7 +269,7 @@ Small birds trace the changing edge of the water.";
 - A quoted text `language` sets the tagged PDF element’s `/Lang` even in manual mode. Without a local tag the text inherits the document language. See [Languages](../examples/adaptive/languages.gsl) for a multilingual page.
 - Reference one unrotated sibling circle, ellipse, rectangle, path or image by ID. The compiler tests the full line band against the shape plus `wrap-gap`, chooses the wider side and skips obstructed lines. Images use their rectangular bounds. A fully blocked or overflowing frame raises a diagnostic.
 - A path uses its local SVG `d` outline translated by `at`. Curves and arcs are flattened. Open subpaths close implicitly. The outer intersections of each contour reserve a horizontal interval for the entire line band. The widest remaining interval wins, with ties going left. Text can occupy the gap between separate contours. Holes inside a contour stay empty. Allow extra clearance for a thick stroke. See [Shore](../examples/adaptive/shore.gsl).
-- Use plain, unrotated, fixed-size frames. Keep linked or automatically paginated stories, multi-column frames, inline spans and generated navigation fields separate. The compiler emits a group with positioned runs and preserves the reading text in GIR. Font metrics can differ slightly between platforms.
+- For shape wrapping use plain, unrotated, fixed-size frames. Keep the exclusion separate from linked or automatically paginated stories, multi-column frames, inline spans and generated navigation fields. The compiler emits a group with positioned runs and preserves the reading text in GIR. Font metrics can differ slightly between platforms.
 
 ## Facing pages
 

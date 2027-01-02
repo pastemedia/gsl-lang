@@ -113,6 +113,49 @@ impl Patterns {
     }
 }
 
+/// Map each word to its first span, ignoring style changes inside the word.
+/// Offsets refer to the clean UTF-8 story used by the shaping and bidi passes.
+pub(super) fn inline_points(
+    raw: &str,
+    runs: &[(usize, Option<&Patterns>)],
+) -> std::collections::BTreeSet<usize> {
+    let mut points = std::collections::BTreeSet::new();
+    if !raw.contains('\u{ad}') && runs.iter().all(|r| r.1.is_none()) {
+        return points;
+    }
+    let (mut index, mut start, mut removed) = (0, 0, 0);
+    for (end, c) in raw.char_indices().chain(std::iter::once((raw.len(), ' '))) {
+        if !c.is_whitespace() {
+            continue;
+        }
+        if start < end {
+            while start >= runs[index].0 {
+                index += 1;
+            }
+            let word = &raw[start..end];
+            let suggested;
+            let marked = match runs[index].1 {
+                Some(dict) if !word.contains('\u{ad}') => {
+                    suggested = dict.suggest(word);
+                    &suggested
+                }
+                _ => word,
+            };
+            let mut pos = start - removed;
+            for ch in marked.chars() {
+                if ch == '\u{ad}' {
+                    points.insert(pos);
+                } else {
+                    pos += ch.len_utf8();
+                }
+            }
+            removed += word.matches('\u{ad}').count() * '\u{ad}'.len_utf8();
+        }
+        start = end + c.len_utf8();
+    }
+    points
+}
+
 #[test]
 fn dictionary_breaks() {
     for (tag, word, expected) in [

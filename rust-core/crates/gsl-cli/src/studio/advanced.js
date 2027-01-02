@@ -870,6 +870,7 @@ const advanced = (() => {
     const fields = [
       ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],
       ["direction", "Direction", ["", "auto", "ltr", "rtl"], raw(b, "direction")],
+      ["hyphens", "Hyphenation (blank inherits)", ["", "manual", "auto"], raw(b, "hyphens")],
       ["font-features", "OpenType features", "text", raw(b, "font-features").slice(1, -1)],
       ["font-weight", "Weight (blank inherits)", "text", raw(b, "font-weight")],
       ["font-family", "Font family", "text", raw(b, "font-family").slice(1, -1)],
@@ -883,7 +884,7 @@ const advanced = (() => {
         if (value === old) continue;
         if (key === "font-weight" && value)
           requireThat(/^(normal|bold|[1-9]\d{0,2}|1000)$/.test(value), "Use normal, bold or a weight from 1 to 1000.");
-        const literal = ["direction", "font-weight"].includes(key) ? value : key === "language" && value ? languageValue(value) : quote(value);
+        const literal = ["direction", "font-weight", "hyphens"].includes(key) ? value : key === "language" && value ? languageValue(value) : quote(value);
         edits.push(prop(b, key, value ? literal : null));
       }
       if (edits.length) return commit(edits, [parent(b).id]);
@@ -1009,10 +1010,10 @@ const advanced = (() => {
             }
             const cursor = cursors.get(span);
             if (!cursor) continue;
-            const word = part.text.content;
+            const word = part.discretionary_hyphen ? part.text.content.slice(0, -1) : part.text.content;
             const start = cursor.text.indexOf(word, cursor.pos);
             const gap = cursor.text.slice(cursor.pos, start);
-            if (start < 0 || gap.trim()) {
+            if (start < 0 || gap.replaceAll("\u00ad", "").trim()) {
               cursors.set(span, null);
               continue;
             }

@@ -100,6 +100,8 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 ### Bidirectional text and accessibility
 
+Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual hyphenation and per-span dictionary controls in Studio.
+
 Open [Thread](examples/adaptive/thread.gsl) to see styled Arabic and English text flow between linked frames of different widths across two pages.
 
 Open [Columns](examples/adaptive/columns.gsl) in Studio to edit a bilingual story with balanced columns, styled spans, a baseline grid and widow and orphan limits.

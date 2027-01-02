@@ -195,8 +195,11 @@ def attach(writer, records, language, title, pdf_ua=False):
                 _check_language(node)
                 if role == "Figure" and not _readable(node.alt):
                     fail("Empty figure description", node.id)
-                if role == "Span" and (node.reading_text or "").strip() != node.content.strip():
-                    fail("Inline replacement text differs from content", node.id)
+                if role == "Span":
+                    logical = (node.reading_text or "").strip()
+                    display = logical + "-" if node.discretionary_hyphen else logical
+                    if not logical or display != node.content.strip():
+                        fail("Inline replacement text differs from content", node.id)
                 if role != "Span":
                     _check_controls(node.alt if role == "Figure" else node.reading_text or node.content, node.id)
             if role != "Figure" and not node.cell:

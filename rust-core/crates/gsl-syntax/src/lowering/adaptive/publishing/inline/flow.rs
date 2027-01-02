@@ -12,6 +12,7 @@ pub(super) struct Flow {
     pub grid: Option<f64>,
     pub paragraph_gap: f64,
     pub default_step: f64,
+    pub final_pass: bool,
 }
 
 struct Word {
@@ -21,6 +22,7 @@ struct Word {
     step: f64,
     hard: bool,
     base: Option<bool>,
+    dash: Option<f64>,
 }
 impl Flow {
     fn row(&self, words: &[Word], start: usize, width: f64) -> (usize, f64) {
@@ -36,15 +38,25 @@ impl Flow {
             word.step,
             start + 1,
         );
-        while let Some(next) = words.get(end) {
-            if next.hard || used + next.space + next.width > available {
-                break;
+        let mut best = None;
+        loop {
+            let dash = words[end - 1].dash;
+            if self.final_pass && dash.is_some() && (used <= available || best.is_none()) {
+                return (end, step);
             }
+            if used + dash.unwrap_or(0.) <= available {
+                best = Some((end, step));
+            }
+            if used > available && (best.is_some() || dash.is_none()) {
+                return best.unwrap_or((end, step));
+            }
+            let Some(next) = words.get(end).filter(|w| !w.hard) else {
+                return best.unwrap_or((end, step));
+            };
             used += next.space + next.width;
             step = step.max(next.step);
             end += 1;
         }
-        (end, step)
     }
 
     pub(super) fn wrap(
@@ -79,6 +91,7 @@ impl Flow {
                             .unwrap_or(self.default_step)
                     }),
                     hard: a == first,
+                    dash: group.last().and_then(|p| p.dash.map(|(_, w)| w)),
                     base: if a == first {
                         paragraphs.get(&i).copied()
                     } else {

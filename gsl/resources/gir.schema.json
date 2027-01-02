@@ -500,6 +500,7 @@
         "paragraph_direction": {"enum": ["ltr", "rtl"]},
         "inline_direction": {"enum": ["ltr", "rtl"]},
         "reading_text": {"type": "string"},
+        "discretionary_hyphen": {"type": "boolean"},
         "cell": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 1}},
         "overprint": {
           "type": "boolean"

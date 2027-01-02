@@ -245,6 +245,14 @@ def exercise(page):
     expect(page.locator("#accessReview .accessFix", has_text="Fix arabic language")).to_have_count(0)
     page.keyboard.press("Escape")
 
+    page.select_option("#templateSelect", "Dictionaries")
+    page.select_option("#spanEdit", label="terms / coast")
+    expect(page.locator('[name="hyphens"]')).to_have_value("manual")
+    page.select_option('[name="hyphens"]', "auto")
+    save()
+    assert 'span coast { language: "en"; hyphens: auto;' in editor.input_value()
+    page.locator("#canvasFrame #coast__8").wait_for()
+
     page.select_option("#templateSelect", "Thread")
     page.locator("#canvasFrame #narrow").wait_for()
     editor.fill(editor.input_value().replace('span lead { language: "en"', 'span lead { language: "und"')

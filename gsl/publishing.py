@@ -634,7 +634,7 @@ def _font_edges(runs, story, graphemes, edges):
     previous = None
     logical_end = start = 0
     for run in runs:
-        logical_end += len(run.content)
+        logical_end += len(run.content.replace("\u00ad", ""))
         end = graphemes[bisect_left(graphemes, logical_end)]
         if end == start:
             continue
@@ -776,6 +776,37 @@ def _column_starts(steps, paragraphs, gap, count, orphans=1, widows=1, page_heig
     return pack(high)
 
 
+def _inline_hyphens(node, runs, compiler, raw):
+    """Find discretionary offsets in the clean story, independent of style boundaries."""
+    from .composition import _locale, _hyphenate
+    mode = keyword(compiler.layout_fields[id(node)], "hyphens", "manual", ("auto", "manual"))
+    end = 0
+    locales = []
+    for run in runs:
+        option = keyword(compiler.layout_fields[id(run)], "hyphens", mode, ("auto", "manual"))
+        end += len(run.content)
+        locales.append((end, _locale(run.language or node.language, run) if option == "auto" else None))
+    if "\u00ad" not in raw and not any(locale for _, locale in locales):
+        return set()
+    points = set()
+    run_index = removed = 0
+    for match in re.finditer(r"\S+", raw):
+        start = match.start()
+        while start >= locales[run_index][0]:
+            run_index += 1
+        word = match.group()
+        locale = locales[run_index][1]
+        marked = _hyphenate(word, locale) if locale and "\u00ad" not in word else word
+        pos = start - removed
+        for c in marked:
+            if c == "\u00ad":
+                points.add(pos)
+            else:
+                pos += 1
+        removed += word.count("\u00ad")
+    return points
+
+
 class _Word(NamedTuple):
     end: int
     width: float
@@ -783,9 +814,10 @@ class _Word(NamedTuple):
     step: float
     hard: bool
     base: bool | None
+    dash: float | None
 
 
-def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid, gap):
+def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid, gap, dashes, final):
     """Wrap measured, indivisible words at the width of each destination."""
     default_step = line_mm(node)
     words, pieces = [], []
@@ -798,20 +830,27 @@ def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid
             space = group[0][2] if group else 0.
             words.append(_Word(b, sum(r[2] + r[3] for r in group) - space, space,
                               grid or max((line_mm(r[0]) for r in group), default=default_step),
-                              a == first, bases.get(i) if a == first else None))
+                              a == first, bases.get(i) if a == first else None, dashes.get(b)))
 
     def row(start, width):
         word = words[start]
         available = width - (indent if word.base is not None else hanging)
         used, step, end = word.width + (word.space if word.hard else 0.), word.step, start + 1
-        while end < len(words) and not words[end].hard:
+        best = None
+        while True:
+            dash = words[end-1].dash
+            if final and dash is not None and (used <= available or not best):
+                return end, step
+            if used + (dash or 0.) <= available:
+                best = end, step
+            if used > available and (best or dash is None):
+                return best or (end, step)
+            if end == len(words) or words[end].hard:
+                return best or (end, step)
             nxt = words[end]
-            if used + nxt.space + nxt.width > available:
-                break
             used += nxt.space + nxt.width
             step = max(step, nxt.step)
             end += 1
-        return end, step
 
     lines, paragraphs, wrapped, owners = [], {}, set(), []
     start = 0
@@ -851,7 +890,7 @@ def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid
     return lines, paragraphs, wrapped, owners
 
 
-def inline(node, runs, compiler, targets=()):
+def inline(node, runs, compiler, targets=(), selected=None):
     """Lay out styled fragments on common baselines, preserving logical order."""
     from .typography import is_rtl
     if node.content:
@@ -880,7 +919,9 @@ def inline(node, runs, compiler, targets=()):
         if grid <= 0 or grid + 1e-9 < largest * 25.4 / 72:
             reject(node, "Baseline interval must fit the largest span")
         paragraph_gap = math.ceil(paragraph_gap / grid - 1e-9) * grid
-    story = "".join(r.content for r in runs)
+    raw = "".join(r.content for r in runs)
+    story = raw.replace("\u00ad", "")
+    points = _inline_hyphens(node, runs, compiler, raw) if selected is None else selected
     paragraphs = re.split(r"\r\n|[\r\n\x85\u2029]", story)
     rtl = is_rtl(node.direction, paragraphs[0])
     paragraph_lines = {0: rtl}
@@ -892,6 +933,10 @@ def inline(node, runs, compiler, targets=()):
     # A direction change ends a shaping run without allowing a line break.
     import unicodedata
     breaks = set(_breaks(node, story)).intersection(graphemes)
+    points.intersection_update(graphemes)
+    points.difference_update(breaks)
+    breaks.update(points)
+    dashes, offsets = {}, {}
     edges = breaks.copy()
     previous = None
     for i in graphemes[:-1]:
@@ -917,7 +962,7 @@ def inline(node, runs, compiler, targets=()):
         run.font_features = run.font_features or node.font_features or "kern=1"
         run.language = run.language or node.language
         direction = keyword(compiler.layout_fields[id(run)], "direction", "auto", ("ltr", "rtl", "auto"))
-        logical_end += len(run.content)
+        logical_end += len(run.content.replace("\u00ad", ""))
         limit = graphemes[bisect_left(graphemes, logical_end)]
         while offset < limit:
             pos = bisect_right(cuts, offset)
@@ -933,10 +978,14 @@ def inline(node, runs, compiler, targets=()):
                 continue
             if start == left:
                 dy = 0.
+            show_dash = selected is not None and offset in points
+            display = word + "-" if show_dash else word
             context = None
             if left < start or right > offset or left in joins or right in joins:
                 prefix = "\u200d" if left in joins else ""
                 whole = prefix + story[left:right] + ("\u200d" if right in joins else "")
+                if selected is not None and right in points:
+                    whole += "-"
                 length = len(whole.encode())
                 context_bytes += length
                 if length > 8192 or context_bytes > 4_000_000:
@@ -952,7 +1001,7 @@ def inline(node, runs, compiler, targets=()):
                 if offset == right and right in joins:
                     outgoing = [(y + dy, thickness, support) for y, thickness, support in exit_y]
             else:
-                width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
+                width = layout(run, display)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
             if word.isspace() and word[0] not in "\u00a0\u202f\u2007":
                 space += width
                 pending += word
@@ -962,7 +1011,10 @@ def inline(node, runs, compiler, targets=()):
             if len(shifts) >= 50000:
                 reject(node, "Too many inline fragments")
             shifts.append(dy)
-            lines[-1].append((run, word, space, width, direction, pending + word, context))
+            if offset in points:
+                offsets[len(shifts)] = offset
+                dashes[len(shifts)] = 0. if show_dash else layout(run, "-")[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
+            lines[-1].append((run, display, space, width, direction, pending + word, context))
             space = 0.
             pending = ""
     frames = [node, *targets]
@@ -975,13 +1027,23 @@ def inline(node, runs, compiler, targets=()):
                 reject(frame, "Linked frame must fit the story indents and have positive dimensions")
             limits = paragraph_limits(frame, compiler)
             regions.extend([(width, None if last else frame.h_mm, limits)] * (count if not index else 1))
-            frame.inline_direction = node.inline_direction
-            frame.kind, frame.fill = "group", None
     else:
         regions = [(measure or math.inf, None, {})]
     lines, paragraph_lines, wrapped, owners = _wrap_inline(
-        node, lines, paragraph_lines, word_breaks, regions, indent, hanging, grid, paragraph_gap)
-    node.kind, node.fill = "group", None
+        node, lines, paragraph_lines, word_breaks, regions, indent, hanging, grid, paragraph_gap, dashes, selected is not None)
+    if points and selected is None:
+        # Shape the final lines with only the chosen cuts. Unused suggestions
+        # must not split ligatures, contextual forms or styled fragments.
+        chosen = set()
+        index = 0
+        for i, line in enumerate(lines):
+            index += len(line)
+            if i in wrapped and index in offsets:
+                chosen.add(offsets[index])
+        return inline(node, runs, compiler, targets, chosen)
+    for frame in frames:
+        frame.inline_direction = node.inline_direction
+        frame.kind, frame.fill = "group", None
     steps = [grid or max((line_mm(r) for r, *_ in line), default=line_mm(node)) for line in lines]
     paginated = keyword(fields, "paginate", "false", ("true", "false")) == "true"
     if paginated and (not node.id or measure <= 0 or node.h_mm <= 0 or "auto-height" in fields):
@@ -1041,6 +1103,7 @@ def inline(node, runs, compiler, targets=()):
                                x_mm=offset_x + x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[fragment_index],
                                w_mm=0., h_mm=0., text_align="left", reading_text=reading,
                                shape_context=context, paragraph_direction=paragraph_start,
+                               discretionary_hyphen=fragment_index + 1 in dashes,
                                direction="rtl" if is_rtl(direction, context["text"] if context else word) else "ltr")
             paragraph_start = None
             compiler._layout_text_node(fragment)

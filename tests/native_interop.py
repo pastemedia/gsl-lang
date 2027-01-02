@@ -35,6 +35,58 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_styled_dictionaries_and_tagged_replacement(self):
+        src = ROOT / "examples/adaptive/dictionaries.gsl"
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            gir, pdf = Path(tmp) / "words.gir", Path(tmp) / "words.pdf"
+            for engine, data in [("rust", native("gir", src)), ("python", GSLProject.open(src).gir.to_json())]:
+                doc = GIRDocument.from_json(data)
+                runs = doc.pages[0].layers[0].nodes[1].children
+                self.assertEqual("".join(c.reading_text for c in runs),
+                                 "hyphenation\u2029bibliothèque\u2029conservación\u2029seashore")
+                self.assertEqual([c.content for c in runs if c.discretionary_hyphen],
+                                 ["hy-", "en-", "biblio-", "conser-", "sea-"])
+                self.assertTrue(all(c.x_mm % 24 + c.w_mm <= 16.001 for c in runs))
+                if engine == "python":
+                    gir.write_text(data)
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", gir, *flags, "--language", "en", "--out", str(pdf))
+                else:
+                    export_pdf(doc, pdf, tagged=True, language="en", pdf_ua=bool(validator), ua_validator=validator)
+                root = PdfReader(pdf).trailer["/Root"]["/StructTreeRoot"]
+                def spans(item):
+                    if isinstance(item, list):
+                        for child in item:
+                            yield from spans(child)
+                    elif hasattr(item, "get_object"):
+                        obj = item.get_object()
+                        if isinstance(obj, dict):
+                            if obj.get("/S") == "/Span":
+                                yield str(obj["/ActualText"])
+                            else:
+                                yield from spans(obj.get("/K"))
+                self.assertEqual(list(spans(root)), [c.reading_text for c in runs])
+                runs[0].reading_text = "other"
+                with self.assertRaisesRegex(GSLError, "Inline replacement text differs"):
+                    export_pdf(doc, pdf, tagged=True, language="en", pdf_ua=True, ua_validator="missing")
+
+    def test_styled_hyphens_across_flow_boundaries(self):
+        story = ('@version 0.8; document d {page p {text a {size:16mm 7mm; font-size:12pt; '
+                 'font-family:"DejaVu Sans"; baseline-grid:7mm; hyphens:auto; FLOW '
+                 'span x {content:"hyphenation ";} span y {language:"fr";content:"bibliothèque";}} TARGET}}')
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "flow.gsl"
+            for flow, target in [("paginate:true;", ""), ("next-frame:b;", "text b {width:16mm;height:auto;}")]:
+                src.write_text(story.replace("FLOW", flow).replace("TARGET", target))
+                for doc in (GSLProject.open(src).gir, GIRDocument.from_json(native("gir", src))):
+                    frames = [n for p in doc.pages for n in p.layers[0].nodes]
+                    self.assertGreater(len(frames), 1)
+                    self.assertEqual(frames[0].children[0].content, "hy-")
+                    parts = [c for f in frames for c in f.children]
+                    self.assertTrue(all(c.x_mm + c.w_mm <= 16.001 for c in parts))
+                    self.assertEqual("".join(c.reading_text for c in parts), "hyphenation bibliothèque")
+
     def test_styled_thread_reflows_with_reading_order(self):
         import re
         src = ROOT / "examples/adaptive/thread.gsl"

@@ -1,0 +1,21 @@
+@version 0.8;
+document vocabulary {
+  size: 108mm 56mm;
+  page words {
+    text heading {
+      at: 10mm 7mm; size: 88mm 9mm; font-family: "DejaVu Sans"; font-size: 16pt;
+      font-weight: 700; language: "en"; fill: #19365a; content: "Word breaks";
+    }
+    text terms {
+      at: 10mm 22mm; size: 88mm 24mm;
+      columns: 4; column-gap: 8mm; orphans: 3; widows: 3;
+      font-family: "DejaVu Sans"; font-size: 12pt; baseline-grid: 7mm;
+      hyphens: auto; overflow: error;
+      span start { language: "en"; content: "hyph"; fill: #19365a; }
+      span ending { language: "en"; content: "enation"; fill: #93401e; }
+      span french { language: "fr"; content: " bibliothèque"; fill: #19365a; }
+      span spanish { language: "es"; content: " conservación"; fill: #93401e; }
+      span coast { language: "en"; hyphens: manual; content: " sea­shore"; fill: #19365a; }
+    }
+  }
+}

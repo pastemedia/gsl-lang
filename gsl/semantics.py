@@ -736,8 +736,8 @@ class SemanticCompiler:
             if composed and incompatible & decls.keys():
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
             if spans:
-                if {"hyphens", "wrap-around", "wrap-gap"} & decls.keys():
-                    reject(gn, "Spans cannot use hyphenation or shape wrapping")
+                if {"wrap-around", "wrap-gap"} & decls.keys():
+                    reject(gn, "Spans cannot use shape wrapping")
                 runs = []
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars)

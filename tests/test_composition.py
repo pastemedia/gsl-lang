@@ -151,6 +151,23 @@ class CompositionTests(unittest.TestCase):
                         out, pdf_ua=True, language="en", ua_validator="missing-checker")
                 self.assertFalse(out.exists())
 
+    def test_styled_hyphen_context_and_override(self):
+        def runs(body, width=60):
+            doc = project(f'text t {{size:{width}mm 80mm; font-family:"DejaVu Sans"; font-size:12pt; '
+                          'hyphens:auto; ' + body + '}').compile(True)
+            return doc.pages[0].layers[0].nodes[0].children
+        parts = runs('span a {content:"hyph";} span b {content:"enation";}')
+        self.assertEqual([p.content for p in parts], ["hyph", "enation"])
+        self.assertTrue(all(p.shape_context["text"] == "hyphenation" for p in parts))
+        self.assertFalse(any(p.discretionary_hyphen for p in parts))
+        parts = runs('span a {content:"hyp\u00adhenation";}', 16)
+        self.assertEqual([p.content for p in parts], ["hyp-", "henation"])
+        parts = runs('span a {hyphens:manual; language:"ar"; content:"مرحبا";}', 16)
+        self.assertEqual(parts[0].content, "مرحبا")
+        for option in ['language:"zz";', 'hyphens:invalid;']:
+            with self.assertRaises(GSLError):
+                runs('span a {' + option + 'content:"hyphenation";}')
+
     def test_automatic_hyphens_and_manual_override(self):
         from gsl.composition import _hyphenate
         self.assertEqual(_hyphenate("(hyphenation!)"), "(hy\u00adphen\u00adation!)")

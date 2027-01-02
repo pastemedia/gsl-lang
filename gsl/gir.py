@@ -149,6 +149,7 @@ class GIRNode:
     shape_context: Optional[Dict[str, Any]] = None
     inline_direction: Optional[str] = None
     paragraph_direction: Optional[str] = None
+    discretionary_hyphen: bool = False
     reading_text: Optional[str] = None
     bookmark_level: int = 0
     href: str = ""
@@ -182,6 +183,8 @@ class GIRNode:
             value = getattr(self, key)
             if value is not None:
                 d[key] = list(value) if key == "cell" else value
+        if self.discretionary_hyphen:
+            d["discretionary_hyphen"] = True
         if self.plate:
             d["plate"] = self.plate
         if abs(self.rotate_deg) > 1e-6:
@@ -294,6 +297,7 @@ class GIRNode:
             shape_context=d.get("shape_context"),
             inline_direction=d.get("inline_direction"),
             paragraph_direction=d.get("paragraph_direction"),
+            discretionary_hyphen=d.get("discretionary_hyphen") is True,
             reading_text=d.get("reading_text"),
             x_mm=g["x_mm"],
             y_mm=g["y_mm"],

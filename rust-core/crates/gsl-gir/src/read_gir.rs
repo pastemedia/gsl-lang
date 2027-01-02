@@ -197,6 +197,9 @@ fn node(v: &Value) -> Result<NodeAst, String> {
     }
     if kind == "text" {
         let t = &v["text"];
+        if v["discretionary_hyphen"] == true {
+            props.push(field("@discretionary-hyphen", "true"));
+        }
         if let Some(context) = v.get("shape_context") {
             let content = t["content"].as_str().ok_or("Missing text content")?;
             let word = context["text"]
