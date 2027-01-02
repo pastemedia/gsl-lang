@@ -273,3 +273,44 @@ class Stabilization(unittest.TestCase):
             self.assertEqual(module_size_mm("qrcode", data, 1000, len(encode_qr(data))), 1)
         for data in ("A", "GSL-2027"):
             self.assertEqual(module_size_mm("barcode", data, len(encode_code128(data)) + 20, 20), 1)
+
+    def test_render_code_guard_preserves_output(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        path = self.root / "symbols.gsl"
+        path.write_text(document('qrcode qr { size: 5mm 5mm; data: "A"; }'))
+        for fmt in ("png", "jpeg", "tiff"):
+            out = self.root / f"render.{fmt}"
+            out.write_bytes(b"previous")
+            args = ["render", str(path), "--out", str(out), "--format", fmt, "--ppi", "72"]
+            self.assertEqual(main(args + ["--strict-codes"]), 5)
+            self.assertEqual(out.read_bytes(), b"previous")
+            with redirect_stdout(StringIO()) as log:
+                self.assertEqual(main(args), 0)
+            self.assertIn("GSL-PRE-052", log.getvalue())
+            with Image.open(out) as image:
+                self.assertEqual(image.format, fmt.upper())
+
+    def test_render_code_guard_page_and_resolution(self):
+        from gsl.sdk import GSLProject
+
+        project = GSLProject(document('qrcode qr { size: 5mm 5mm; data: "A"; }'))
+        doc = project.gir
+        doc.preview_ppi = 72
+        doc.pages.append(self.compile(document()).pages[0])
+        out = self.root / "proof.png"
+        with self.assertRaises(GSLError) as err:
+            render_raster(doc, out, strict_codes=True)
+        self.assertEqual(err.exception.exit_code, 5)
+        self.assertFalse(out.exists())
+        project.render_png(out, ppi=72, page_index=1, strict_codes=True)
+        notices = []
+        project.render_png(out, ppi=200, strict_codes=True, diagnostics=notices)
+        self.assertEqual([d.code for d in notices], ["GSL-PRE-052"])
+        project.render_png(out, ppi=300, strict_codes=True)
+        prior = out.read_bytes()
+        for opts in ({"ppi": 0}, {"ppi": float("nan")}, {"page_index": 2}, {"page_index": -1}):
+            with self.assertRaises(GSLError):
+                project.render_png(out, **opts)
+            self.assertEqual(out.read_bytes(), prior)

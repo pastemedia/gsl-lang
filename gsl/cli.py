@@ -155,6 +155,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument("input")
     p_ren.add_argument("--format", choices=["png", "jpeg", "jpg", "tiff", "tif"], default="png")
     p_ren.add_argument("--ppi", type=float, default=None)
+    p_ren.add_argument("--strict-codes", action="store_true",
+                       help="Fail before writing if QR or barcode features fall below one pixel")
     p_ren.add_argument("--bleed", action="store_true")
     p_ren.add_argument("--page", type=int, default=0)
     p_ren.add_argument("--var", action="append")
@@ -310,7 +312,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "render":
             gir, _ = _load_gir(args.input, variables=_parse_kv_vars(args.var))
-            out, (pw, ph) = render_raster(gir, args.out, fmt=args.format, ppi=args.ppi, page_index=args.page, include_bleed=args.bleed)
+            notices = []
+            try:
+                out, (pw, ph) = render_raster(
+                    gir, args.out, fmt=args.format, ppi=args.ppi, page_index=args.page,
+                    include_bleed=args.bleed, strict_codes=args.strict_codes, diagnostics=notices)
+            finally:
+                _emit_diagnostics(notices, as_json=False)
             print(f"Rendered {args.format.upper()} ({pw}x{ph} px) -> {out}")
             return int(ExitCode.SUCCESS)
 

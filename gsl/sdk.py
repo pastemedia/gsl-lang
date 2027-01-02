@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .diagnostics import Diagnostic
 from .exporters.pdf_exporter import export_pdf
 from .exporters.raster_exporter import render_raster
 from .exporters.svg_exporter import export_svg
@@ -66,8 +67,11 @@ class GSLProject:
     def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None, *, validator: Optional[str] = None) -> Path:
         return export_pdf(self.gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks, validator=validator)
 
-    def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False, page_index: int = 0):
-        return render_raster(self.gir, out_path, fmt="png", ppi=ppi, page_index=page_index, include_bleed=include_bleed)
+    def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False,
+                   page_index: int = 0, *, strict_codes: bool = False,
+                   diagnostics: Optional[List[Diagnostic]] = None):
+        return render_raster(self.gir, out_path, fmt="png", ppi=ppi, page_index=page_index,
+                             include_bleed=include_bleed, strict_codes=strict_codes, diagnostics=diagnostics)
 
     def proof(self, out_path: str | Path, **kwargs) -> ProofReport:
         return generate_soft_proof(self.gir, out_path, **kwargs)

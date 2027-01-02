@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from .barcodes import module_size_mm
 from .diagnostics import Diagnostic, ExitCode, GSLError
-from .gir import GIRDocument, GIRNode
+from .gir import GIRDocument, GIRNode, GIRPage
 
 
 @dataclass
@@ -34,6 +34,56 @@ class PreflightReport:
         }
 
 
+def validate_resolution(resolution: float) -> None:
+    if not math.isfinite(resolution) or resolution <= 0:
+        raise GSLError([Diagnostic("GSL-PRE-050", "error", "PPI must be positive and finite")],
+                       ExitCode.SYNTAX_OR_TYPE_ERROR)
+
+
+def check_page_codes(
+    page: GIRPage, resolution: float, *, strict: bool, preview: bool = False
+) -> tuple[int, List[Diagnostic], List[Diagnostic]]:
+    """Check visible symbols before allocating a raster or writing its destination."""
+    errors: List[Diagnostic] = []
+    warnings: List[Diagnostic] = []
+    checks = 0
+
+    def visit(node: GIRNode) -> None:
+        nonlocal checks
+        if not node.visible:
+            return
+        if node.kind in ("qrcode", "barcode"):
+            checks += 1
+            try:
+                if not all(math.isfinite(v) and v > 0 for v in (node.w_mm, node.h_mm)):
+                    raise ValueError("Code frames require positive, finite width and height")
+                feature = module_size_mm(node.kind, node.code_value, node.w_mm, node.h_mm)
+                if feature <= 0 or not math.isfinite(50.8 / feature):
+                    raise ValueError("Code frame is too small to measure")
+            except ValueError as exc:
+                errors.append(Diagnostic("GSL-PRE-051", "error", str(exc), node.source_span, node.id))
+            else:
+                pixels = feature * resolution / 25.4
+                if pixels < 2 and not math.isclose(pixels, 2):
+                    fail = strict and pixels < 1 and not math.isclose(pixels, 1)
+                    target = math.ceil(50.8 / feature)
+                    source = "preview" if preview else "output"
+                    (errors if fail else warnings).append(Diagnostic(
+                        "GSL-PRE-052", "error" if fail else "warning",
+                        f"'{node.id}' has {pixels:.2f} pixels per smallest feature at "
+                        f"{resolution:g} ppi ({source}). Enlarge the frame or use at least "
+                        f"{target} ppi for two pixels per feature.", node.source_span, node.id))
+
+        for child in node.children:
+            visit(child)
+
+    for layer in page.layers:
+        if layer.visible:
+            for node in layer.nodes:
+                visit(node)
+    return checks, errors, warnings
+
+
 def run_preflight(
     gir: GIRDocument,
     min_effective_ppi: Optional[float] = None,
@@ -46,9 +96,7 @@ def run_preflight(
     warnings: List[Diagnostic] = []
     checks = 0
     resolution = gir.preview_ppi if ppi is None else ppi
-    if not math.isfinite(resolution) or resolution <= 0:
-        raise GSLError([Diagnostic("GSL-PRE-050", "error", "PPI must be positive and finite")],
-                       ExitCode.SYNTAX_OR_TYPE_ERROR)
+    validate_resolution(resolution)
 
     press_prof = gir.outputs.get("press") or (next(iter(gir.outputs.values())) if gir.outputs else None)
     ppi_threshold = min_effective_ppi if min_effective_ppi is not None else (
@@ -82,29 +130,6 @@ def run_preflight(
         nonlocal checks
         if not node.visible:
             return
-
-        if node.kind in ("qrcode", "barcode"):
-            checks += 1
-            try:
-                if not all(math.isfinite(v) and v > 0 for v in (node.w_mm, node.h_mm)):
-                    raise ValueError("Code frames require positive, finite width and height")
-                feature = module_size_mm(node.kind, node.code_value, node.w_mm, node.h_mm)
-                if feature <= 0 or not math.isfinite(50.8 / feature):
-                    raise ValueError("Code frame is too small to measure")
-            except ValueError as exc:
-                errors.append(Diagnostic("GSL-PRE-051", "error", str(exc), node.source_span, node.id))
-            else:
-                pixels = feature * resolution / 25.4
-                if pixels < 2 and not math.isclose(pixels, 2):
-                    # Preview sampling alone must never block vector output.
-                    fail = ppi is not None and pixels < 1 and not math.isclose(pixels, 1)
-                    target = math.ceil(50.8 / feature)
-                    source = "preview" if ppi is None else "output"
-                    (errors if fail else warnings).append(Diagnostic(
-                        "GSL-PRE-052", "error" if fail else "warning",
-                        f"'{node.id}' has {pixels:.2f} pixels per smallest feature at "
-                        f"{resolution:g} ppi ({source}). Enlarge the frame or use at least "
-                        f"{target} ppi for two pixels per feature.", node.source_span, node.id))
 
         if node.shadow and (node.kind not in ("rect", "ellipse", "circle") or node.shadow.blur_mm > 0):
             reject = press_prof and press_prof.unsupported_effect == "error"
@@ -203,6 +228,10 @@ def run_preflight(
             inspect_node(ch, page_w, page_h, bleed)
 
     for page in gir.pages:
+        count, failures, notices = check_page_codes(page, resolution, preview=ppi is None, strict=ppi is not None)
+        checks += count
+        errors.extend(failures)
+        warnings.extend(notices)
         for layer in page.layers:
             if not layer.visible:
                 continue

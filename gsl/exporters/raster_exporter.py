@@ -25,6 +25,8 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 _HAS_RAQM = bool(pil_features.check("raqm"))
 
 from ..barcodes import symbol_rects
+from ..diagnostics import Diagnostic, ExitCode, GSLError
+from ..preflight import check_page_codes, validate_resolution
 from ..gir import GIRDocument, GIRGradient, GIRNode, GIRPage
 from ..units import Length, mm_to_px_float, page_pixel_dimensions
 
@@ -508,9 +510,20 @@ def render_raster(
     ppi: float | None = None,
     page_index: int = 0,
     include_bleed: bool = False,
+    *,
+    strict_codes: bool = False,
+    diagnostics: Optional[List[Diagnostic]] = None,
 ) -> Tuple[Path, Tuple[int, int]]:
+    if not 0 <= page_index < len(gir.pages):
+        raise GSLError([Diagnostic("GSL-RENDER-001", "error", f"Page index {page_index} is out of range")])
     page: GIRPage = gir.pages[page_index]
     use_ppi = float(ppi) if ppi is not None else gir.preview_ppi
+    validate_resolution(use_ppi)
+    _, errors, notices = check_page_codes(page, use_ppi, strict=strict_codes)
+    if diagnostics is not None:
+        diagnostics.extend(notices)
+    if errors:
+        raise GSLError(errors, ExitCode.PREFLIGHT_FAILURE)
     box = page.bleed_box if include_bleed else page.trim_box
 
     px_w, px_h = page_pixel_dimensions(box.w_mm, box.h_mm, use_ppi)
