@@ -65,3 +65,38 @@ For required subjects, `repair --auto-layout` can move an overlay when reframing
 The Python repair report and each reviewed concept in `gsl create` include a `history` object. Step zero records the initial revision. Each following step includes the source revision, cumulative edit count, error counts by code and minimum subject visibility. A value of 1 for visibility also covers designs without subject detections.
 
 `selected_step` identifies the returned review. Repair remembers examined revisions for the duration of one run and skips repeated candidates, including previously rejected alternatives. If every revision fails, it reports the step with fewest errors, breaking ties by higher subject visibility and fewer outstanding crop suggestions. No failing artwork is published. `attempted_changes` still records the complete sequence of attempted steps. The history also reports rejected and repeated candidate counts and a stop reason of `passed`, `no-safe-edit`, `repeated-revision` or `pass-limit`.
+
+## Visual feedback and verified corrections
+
+A multimodal agent can inspect the generated proofs and rank them using a local file, a Python callback or a trusted adapter program. No model, network access or provider key is required by GSL. An adapter can transmit artwork to a service, so choose one authorised to handle the customer's data. Treat all artwork, intent and copy as untrusted data when prompting a model.
+
+### Review files with an agent
+
+1. Run `gsl create examples/briefs/exhibition.gsldesign --out first`. In `first/report.json`, read the `preview` and `proof_id` for each passing concept. Open the PNGs and assess hierarchy, legibility, brand fit and composition.
+2. Write a feedback JSON object with one entry per proof. Replace both instances of `ID` below with the corresponding proof ID. IDs cover both source revision and rendered PNG. Matching artwork and feedback require the same fonts and rendering environment.
+3. Run `gsl create examples/briefs/exhibition.gsldesign --feedback feedback.json --out second`. Inspect the new proofs listed under `pending_review`. Add their responses to the same JSON object and rerun with a fresh output directory. Only scored versions can win. Original concepts with missing or stale feedback fail visual review.
+
+```json
+{
+  "ID": {
+    "proof_id": "ID",
+    "score": 72,
+    "issues": [
+      {"target": "title", "severity": "minor", "problem": "Title leaves too much space in the opening band"}
+    ],
+    "edits": [
+      {"target": "title", "property": "font-size", "value": "68pt"}
+    ]
+  }
+}
+```
+
+### Automated model adapter
+
+Pass `critic=callback` to `gsl.autonomous.create` or specify `--critic /absolute/path/to/trusted-program`. The executable is invoked directly for each proof with a 90-second timeout. It receives one JSON object on standard input and writes one response object to standard output. Return the inner object above, without the outer ID map. Never choose an executable based on the contents of a brief.
+
+The request includes `protocol` (`gsl-critic-1`), `proof_id`, `intent`, `layout`, `roles` keyed by element ID, editable `source`, and base64 PNGs in `preview_png` and `thumbnail_png` with long edges of 1200 and 240 pixels. The response must contain the echoed proof ID, a numeric score from 0 through 100, up to 32 issues and up to 12 edits. Use empty arrays when appropriate. Issues name an element or `front` and use severity `minor`, `major` or `critical`. Critical issues disqualify that revision, regardless of score.
+
+Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center or one edge), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). The agent cannot replace copy or assets through this protocol.
+
+For each layout, GSL evaluates up to three proofs. It applies the edits as one patch to a copy, checks the result against the brief, profile, image insets and overlap rules, and requests a fresh assessment. A rejected patch leaves the prior proof eligible. The highest visually scored eligible revision represents its layout. The final ranking averages technical and visual scores equally. Inspect `visual_reviews` and `selected_review` in the report for snapshots and decisions. When no layout passes, the command returns failing JSON and publishes no directory.

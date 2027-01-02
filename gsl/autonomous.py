@@ -13,6 +13,7 @@ from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
 from .diagnostics import Diagnostic, GSLError
 from .parser import parse_source
 from .sdk import GSLProject
+from .design_critic import proof_id, refine
 
 # Relative type size and share of the available main axis.
 TEXT = {"headline": (2.8, 2.2), "subheadline": (1.5, 1.3), "body": (1, 1.8),
@@ -198,7 +199,7 @@ def typeset(items, spec, theme, layout, root, ppi):
     return project, corrections
 
 
-def create(path, out, profile=None):
+def create(path, out, profile=None, *, critic=None):
     """Stage candidates privately and publish only a verified package."""
     path, out = Path(path).resolve(), Path(out).absolute()
     try:
@@ -221,6 +222,7 @@ def create(path, out, profile=None):
                     fail(f"Expected project-local raster asset {ref}")
                 (root / ref).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(asset, root / ref)
+            roles = {e.name: e.role for e in items}
             reports, best = [], None
             for layout in ("stack", "split", "feature"):
                 entry = {"layout": layout, "passed": False}
@@ -236,6 +238,8 @@ def create(path, out, profile=None):
                     if not report["passed"]:
                         entry.update(diagnostics=report["diagnostics"])
                         continue
+                    if critic is not None:
+                        fixed, report = refine(fixed, report, entry, critic, roles, rules, profile, spec)
                     nodes = {n.id: n for n in fixed.gir.pages[0].layers[0].nodes}
                     fonts = {e.name: nodes[e.name].font_size_pt for e in items if e.role in TEXT}
                     ratios = [min(1., fonts[e.name]/max(spec.minimum, min(spec.width, spec.height)*.108*TEXT[e.role][0]))
@@ -247,15 +251,20 @@ def create(path, out, profile=None):
                                       - 10*breaks), 3)
                     entry.update(word_breaks=breaks, type_fidelity=round(fidelity, 4),
                                  minimum_subject_visibility=visibility)
+                    proof = Path(report["pages"][0]["preview"])
+                    entry["technical_score"] = score
+                    if critic is not None:
+                        score = round((score + entry["visual_score"])/2, 3)
                     entry.update(passed=True, score=score, fonts_pt=fonts, subjects=report["subjects"],
-                                 revision=report["revision"], preview=f"{layout}/page-0001.png")
+                                 revision=report["revision"], preview=str(proof.relative_to(root)),
+                                 proof_id=proof_id(fixed, proof.read_bytes()))
                     (root / f"{layout}.gsl").write_text(fixed.source, encoding="utf-8")
                     if best is None or score > best[0]:
                         best = (score, layout, fixed)
                 except GSLError as exc:
                     entry.update(diagnostics=[d.to_dict() for d in exc.diagnostics])
             summary = {"passed": bool(best), "intent": spec.intent, "concepts": reports,
-                       "roles": {e.name: e.role for e in items}}
+                       "roles": roles}
             if best:
                 _, layout, winner = best
                 summary["selected"] = layout

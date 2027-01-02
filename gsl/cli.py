@@ -157,6 +157,9 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("input", type=Path)
     create.add_argument("--out", type=Path, required=True)
     create.add_argument("--profile", type=Path)
+    visual = create.add_mutually_exclusive_group()
+    visual.add_argument("--critic", type=Path, help="Trusted local executable receiving proof JSON on stdin")
+    visual.add_argument("--feedback", type=Path, help="Agent visual feedback JSON keyed by proof ID")
 
     repair = sub.add_parser("repair", help="Correct layout and contrast failures into a verified copy")
     repair.add_argument("input", type=Path)
@@ -338,7 +341,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "create":
             from .autonomous import create
-            result = create(args.input, args.out, args.profile)
+            from .design_critic import command_critic, file_critic
+            critic = command_critic(args.critic) if args.critic else file_critic(args.feedback) if args.feedback else None
+            result = create(args.input, args.out, args.profile, critic=critic)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 
