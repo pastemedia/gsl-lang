@@ -26,7 +26,12 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         .map_or(Some(""), Value::as_str)
         .ok_or("Expected variant name")?;
     let variant = (!variant.is_empty()).then_some(variant);
-    let (mut positions, variants) = edits::index(source)?;
+    let edits::SourceIndex {
+        mut positions,
+        variants,
+        pages,
+    } = edits::index(source)?;
+    let mut inserted = None;
     let edited;
     let source = if patch {
         if time != 0. || variant.is_some() {
@@ -37,11 +42,23 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
             return Err("Source revision changed".into());
         }
         let ops = payload["patches"].as_array().ok_or("Expected patches")?;
-        let id = payload["patches"][0]["node_id"]
-            .as_str()
-            .ok_or("Missing node ID")?;
-        edited = edits::apply(source, &positions, id, ops)?;
-        edited.as_str()
+        if let [op] = ops.as_slice() {
+            if op["op"] == "insert-frame" {
+                let page = op["page_id"].as_str().ok_or("Expected page ID")?;
+                let at = pages.get(page).ok_or("Select an authored page")?;
+                let (updated, id) = edits::insert(source, *at, op)?;
+                inserted = Some((page, id, updated));
+            }
+        }
+        if let Some((_, _, updated)) = &inserted {
+            updated.as_str()
+        } else {
+            let id = payload["patches"][0]["node_id"]
+                .as_str()
+                .ok_or("Missing node ID")?;
+            edited = edits::apply(source, &positions, id, ops)?;
+            edited.as_str()
+        }
     } else {
         source
     };
@@ -49,6 +66,15 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
     let index = match payload.get("page") {
         None => 0,
         Some(v) => v.as_u64().ok_or("Expected zero-based page index")? as usize,
+    };
+    // Creating a heading can add a contents page before the edited page.
+    let index = match (patch, payload["page_id"].as_str()) {
+        (true, Some(id)) => doc
+            .pages
+            .iter()
+            .position(|page| page.id == id)
+            .ok_or("Page not found")?,
+        _ => index,
     };
     let page = doc.pages.get(index).ok_or("Page not found")?;
     let gir: Value = serde_json::from_str(&gsl_gir::validated_gir(&doc, source, ".")?)
@@ -71,7 +97,13 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         visible_ids(&layer.nodes, &mut ids)
     }
     positions.retain(|id, _| ids.contains(id.as_str()));
-    if patch && !positions.contains_key(payload["patches"][0]["node_id"].as_str().unwrap_or("")) {
+    if let Some((target, id, _)) = &inserted {
+        if *target != page.id || !ids.contains(id.as_str()) {
+            return Err("Frame must be on the selected page".into());
+        }
+    } else if patch
+        && !positions.contains_key(payload["patches"][0]["node_id"].as_str().unwrap_or(""))
+    {
         return Err("Object is not on the selected page".into());
     }
     let mut result = json!({"ok":true,"document_id":doc.id,"pages":doc.pages.len(),"page":index,
@@ -80,8 +112,15 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         "typography":positions.iter().filter(|(_,g)|!g.typography.is_empty()).map(|(id,g)|(id.clone(),json!(g.typography.keys().collect::<Vec<_>>()))).collect::<serde_json::Map<_,_>>(),
         "resizable":positions.iter().filter_map(|(id,g)|g.size.is_some().then_some(id)).collect::<Vec<_>>(),"gir":gir});
     if patch {
+        result["inserted"] = json!(inserted.as_ref().map(|(_, id, _)| id));
         result["source"] = json!(source)
     } else {
+        result["canInsert"] =
+            json!(time == 0. && variant.is_none() && pages.contains_key(&page.id));
+        result["fieldFrames"] = json!(positions
+            .iter()
+            .filter_map(|(id, g)| g.field_at.map(|_| id))
+            .collect::<Vec<_>>());
         result["literals"] = json!(edits::literals(source, &positions));
     }
     Ok(result)
@@ -285,6 +324,59 @@ mod tests {
             body["patches"][0]["value"] = json!(value);
             assert!(compile(&body, true, None).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn publishing_fields_round_trip_without_changing_comments() {
+        let source = r#"@version 0.8; document d {page p {
+            text t {at:1mm 2mm; size:80mm 20mm; content:"See "; page-ref: // keep this
+                item; }
+            text item {size:60mm 10mm;content:"Île";heading-level:1;}
+        }}"#;
+        let edit = |src: &str, kind: &str, value: &str| {
+            let revision = format!("{:x}", Sha256::digest(src.as_bytes()));
+            compile(
+                &json!({"source":src,"expected_revision":revision,
+                "patches":[{"node_id":"t","op":"set-prop","property":"publishing","value":{"kind":kind,"value":value}}]}),
+                true,
+                None,
+            )
+        };
+        let changed = edit(source, "title-ref", "item").unwrap();
+        let updated = changed["source"].as_str().unwrap();
+        assert!(updated.contains("// keep this"));
+        assert!(!updated.contains("page-ref"));
+        assert_eq!(
+            changed["gir"]["document"]["pages"][0]["layers"][0]["nodes"][0]["text"]["content"],
+            "See Île"
+        );
+        let plain = edit(updated, "", "").unwrap();
+        assert!(!plain["source"].as_str().unwrap().contains("title-ref"));
+        for (key, value) in [
+            ("href", "bad"),
+            ("page-number", "wrong"),
+            ("heading-level", "0"),
+            ("footnote", "no collector"),
+            ("page-ref", "p;opacity:0"),
+            ("toc", "true"),
+        ] {
+            assert!(edit(source, key, value).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn adding_a_heading_follows_the_edited_page_after_contents_expand() {
+        let src = r#"@version 0.8; document d {page index {
+            text contents {size:100mm 6mm; font-size:10pt; toc:true;paginate:true;}
+        } page body {
+            text a {size:100mm 10mm;content:"One";heading-level:1;}
+            text b {size:100mm 10mm;content:"Two";}
+        }}"#;
+        let revision = format!("{:x}", Sha256::digest(src.as_bytes()));
+        let result=compile(&json!({"source":src,"expected_revision":revision,"page":1,"page_id":"body",
+            "patches":[{"node_id":"b","op":"set-prop","property":"publishing","value":{"kind":"heading-level","value":"2"}}]}),true,None).unwrap();
+        assert_eq!(result["page"], 2);
+        assert_eq!(result["page_id"], "body");
     }
 
     #[test]

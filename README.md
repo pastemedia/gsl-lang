@@ -71,6 +71,12 @@ rust-core/target/debug/gsl-cli pdf examples/adaptive/contents.gsl --out guide.pd
 
 Mark headings with `heading-level: 1;` through `6` and add an empty text frame with `toc: true;`. Use `page-number: both;` for the current page and total. Use `page-ref: dawn;` to append the final page number of the object named `dawn`. See [publishing fields](spec/gsl-0.8.md#contents-and-page-references).
 
+### Create publishing fields visually
+
+In Rust Studio, choose **+ Text** on an authored page or select an existing text frame under **Layers**. Choose **Field → Heading**, enter a title and choose **Apply**. Add another empty frame and choose **Table of contents**. Studio generates the entries and links. Switch back to **Plain text** to remove a field.
+
+For notes, create the note list first. Use **Snap** for placement and **Lock ratio** to preserve proportions during resizing. See the [Studio controls](spec/gsl-0.8.md#rust-studio).
+
 ### Chapter headers and links
 
 Try [Chapters](examples/adaptive/chapters.gsl) in Rust Studio. A frame with `running-heading: 1;` displays the current chapter title and repeats on continuation pages. Use `title-ref: bay;` to insert a clickable heading title that updates when the heading changes. See [running headers and title references](spec/gsl-0.8.md#running-headers-and-title-references).

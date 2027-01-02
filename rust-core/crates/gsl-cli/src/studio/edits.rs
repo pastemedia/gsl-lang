@@ -5,18 +5,21 @@ use std::{collections::HashMap, ops::Range};
 
 const PAINT_KEYS: [&str; 3] = ["fill", "opacity", "rotate"];
 const SHAPE_KEYS: [&str; 3] = ["stroke", "stroke-width", "radius"];
-const PUBLISHING_KEYS: [&str; 5] = [
+const PUBLISHING_KEYS: [&str; 10] = [
+    "toc",
+    "footnotes",
+    "endnotes",
+    "footnote",
+    "endnote",
     "heading-level",
     "running-heading",
     "page-number",
     "page-ref",
     "title-ref",
 ];
-const TYPE_KEYS: [&str; 10] = [
+const TYPE_KEYS: [&str; 8] = [
     "content",
     "href",
-    "footnote",
-    "endnote",
     "font-family",
     "font-size",
     "font-weight",
@@ -28,6 +31,9 @@ type Position = [Range<usize>; 2];
 #[derive(Default)]
 pub(super) struct Geometry {
     pub typography: HashMap<&'static str, Range<usize>>,
+    pub field_at: Option<usize>,
+    field_tokens: Vec<Range<usize>>,
+    link_tokens: Vec<Range<usize>>,
     pub at: Option<Position>,
     pub size: Option<Position>,
 }
@@ -35,6 +41,7 @@ pub(super) type Index = HashMap<String, Geometry>;
 
 #[derive(Default)]
 struct Block {
+    page: Option<String>,
     id: Option<String>,
     geometry: Geometry,
     sizable: bool,
@@ -42,7 +49,14 @@ struct Block {
     children: Vec<(String, Geometry)>,
 }
 
-pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
+pub(super) struct SourceIndex {
+    pub positions: Index,
+    pub variants: Vec<String>,
+    pub pages: HashMap<String, usize>,
+}
+
+pub(super) fn index(source: &str) -> Result<SourceIndex, String> {
+    let mut pages = HashMap::new();
     let (tokens, offsets) = tokenize_with_offsets(source)?;
     let mut stack = Vec::<Block>::new();
     let mut positions = Index::new();
@@ -70,6 +84,17 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                     }
                     document = matches!(kind, "document" | "@doc");
                 }
+                if let Some(parent) = stack.last_mut() {
+                    parent.geometry.field_at = None;
+                }
+                let page =
+                    (document && stack.len() == 1 && matches!(kind, "page" | "@page")).then(|| {
+                        if named {
+                            tokens[i - 1].lexeme.clone()
+                        } else {
+                            "page1".into()
+                        }
+                    });
                 let id = (document
                     && named
                     && matches!(
@@ -91,6 +116,9 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                 if id.is_some() && matches!(kind, "rect" | "circle" | "ellipse" | "path" | "text") {
                     // Missing properties can be inserted immediately after the opening brace.
                     let start = offsets[i] + 1;
+                    if kind == "text" {
+                        geometry.field_at = Some(start);
+                    }
                     geometry.typography = PAINT_KEYS
                         .into_iter()
                         .chain(
@@ -108,6 +136,7 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                         .collect();
                 }
                 stack.push(Block {
+                    page,
                     geometry,
                     id,
                     sizable: matches!(
@@ -122,8 +151,8 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                     continue;
                 };
                 let key = tokens[i - 1].lexeme.as_str();
-                if matches!(key, "page-ref" | "title-ref" | "toc") {
-                    block.geometry.typography.remove("href");
+                if matches!(key, "columns" | "next-frame") {
+                    block.geometry.field_at = None;
                 }
                 if let Some(range) = block.geometry.typography.get_mut(key) {
                     let value = &tokens[i + 1];
@@ -138,7 +167,36 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                         let width =
                             value.lexeme.len() + if value.kind == K::String { 2 } else { 0 };
                         *range = offsets[i + 1]..offsets[i + 1] + width;
+                        if PUBLISHING_KEYS.contains(&key) || key == "href" {
+                            // Remove only syntax tokens when switching fields. Comments stay in place.
+                            let parts = if key == "href" {
+                                &mut block.geometry.link_tokens
+                            } else {
+                                &mut block.geometry.field_tokens
+                            };
+                            parts.extend([
+                                offsets[i - 1]..offsets[i - 1] + key.len(),
+                                offsets[i]..offsets[i] + 1,
+                                range.clone(),
+                            ]);
+                            if tokens[i + 2].kind == K::Semicolon {
+                                parts.push(offsets[i + 2]..offsets[i + 2] + 1);
+                            }
+                            if parts
+                                .windows(2)
+                                .all(|pair| source[pair[0].end..pair[1].start].trim().is_empty())
+                            {
+                                let start = parts[0].start;
+                                let end = parts.last().unwrap().end;
+                                let space = source[..start].ends_with(' ');
+                                parts.clear();
+                                parts.push(start - usize::from(space)..end);
+                            }
+                        }
                     } else {
+                        if PUBLISHING_KEYS.contains(&key) {
+                            block.geometry.field_at = None;
+                        }
                         block.geometry.typography.remove(key);
                     }
                 }
@@ -168,10 +226,13 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
             }
             K::RBrace => {
                 let mut block = stack.pop().ok_or("Unmatched closing brace")?;
+                if let Some(page) = block.page {
+                    pages.insert(page, offsets[i]);
+                }
                 block.geometry.typography.retain(|key, range| {
                     range.start != range.end
                         || (!PUBLISHING_KEYS.contains(key)
-                            && !matches!(*key, "content" | "footnote" | "endnote"))
+                            && (*key != "content" || block.geometry.field_at.is_some()))
                 });
                 for (id, mut pos) in block.children {
                     if block.managed {
@@ -200,7 +261,11 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
     if !stack.is_empty() {
         return Err("Unclosed block".into());
     }
-    Ok((positions, variants))
+    Ok(SourceIndex {
+        positions,
+        variants,
+        pages,
+    })
 }
 
 pub(super) fn literals<'a>(
@@ -214,7 +279,7 @@ pub(super) fn literals<'a>(
                 .typography
                 .iter()
                 .filter_map(|(&key, range)| {
-                    if PUBLISHING_KEYS.contains(&key) {
+                    if PUBLISHING_KEYS.contains(&key) && !matches!(key, "footnote" | "endnote") {
                         return Some((key, source.get(range.clone())?));
                     }
                     let value = source
@@ -254,6 +319,7 @@ fn type_literal(key: &str, raw: &str) -> Result<String, String> {
         {
             Ok(format!(r#""{value}""#))
         }
+        "toc" | "footnotes" | "endnotes" if value == "true" => Ok("true".into()),
         "heading-level" | "running-heading"
             if matches!(value, "1" | "2" | "3" | "4" | "5" | "6") =>
         {
@@ -296,6 +362,44 @@ fn type_literal(key: &str, raw: &str) -> Result<String, String> {
     }
 }
 
+pub(super) fn insert(
+    source: &str,
+    at: usize,
+    op: &serde_json::Value,
+) -> Result<(String, String), String> {
+    let (prefix, paint) = match op["kind"].as_str() {
+        Some("text") => ("text", r#"content: "";"#),
+        Some("rect") => ("rect", "fill: #c6e4ea;"),
+        _ => return Err("Expected text or rect".into()),
+    };
+    let number = |key: &str| {
+        op[key]
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0. && *v <= 1_000_000.)
+            .ok_or("Invalid page dimensions")
+    };
+    let (w, h) = (number("width")?, number("height")?);
+    let used: std::collections::HashSet<_> = source
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .collect();
+    let id = (1..)
+        .map(|i| format!("{prefix}_{i}"))
+        .find(|name| !used.contains(name.as_str()))
+        .unwrap();
+    let line = source[..at].rsplit('\n').next().unwrap_or_default();
+    let (indent, newline) = if line.trim().is_empty() {
+        (line, "")
+    } else {
+        ("", "\n")
+    };
+    let mut edited = source.to_owned();
+    edited.insert_str(at,&format!(
+        "{newline}  {prefix} {id} {{ at: {:.4}mm {:.4}mm; size: {:.4}mm {:.4}mm; {paint} }}\n{indent}",
+        w * 0.1, h * 0.4, w * 0.8, h * 0.2
+    ));
+    Ok((edited, id))
+}
+
 pub(super) fn apply(
     source: &str,
     positions: &Index,
@@ -304,7 +408,7 @@ pub(super) fn apply(
 ) -> Result<String, String> {
     let geo = positions.get(id).ok_or("Expected an unmanaged frame")?;
     let mut replacements = Vec::new();
-    if ops.is_empty() || ops.len() > 2 + geo.typography.len() {
+    if ops.is_empty() || ops.len() > 3 + geo.typography.len() {
         return Err("Expected one frame edit".into());
     }
     let mut seen = std::collections::HashSet::new();
@@ -316,7 +420,33 @@ pub(super) fn apply(
         if !seen.insert(key) {
             return Err("Duplicate property edit".into());
         }
+        if key == "publishing" {
+            let at = geo.field_at.ok_or("Select a plain text frame")?;
+            let field = op["value"]["kind"]
+                .as_str()
+                .ok_or("Missing publishing field")?;
+            if !field.is_empty() {
+                if !PUBLISHING_KEYS.contains(&field) {
+                    return Err("Unknown publishing field".into());
+                }
+                let value = type_literal(
+                    field,
+                    op["value"]["value"].as_str().ok_or("Missing field value")?,
+                )?;
+                replacements.push((at..at, format!(" {field}: {value};")));
+            }
+            for part in &geo.field_tokens {
+                replacements.push((part.clone(), String::new()));
+            }
+            continue;
+        }
         if let Some(range) = geo.typography.get(key) {
+            if key == "href" && op["value"] == "" {
+                for part in &geo.link_tokens {
+                    replacements.push((part.clone(), String::new()));
+                }
+                continue;
+            }
             let value = type_literal(key, op["value"].as_str().ok_or("Missing text style")?)?;
             let edit = if range.start == range.end {
                 format!(" {key}: {value};")
@@ -350,7 +480,7 @@ pub(super) fn apply(
             replacements.push((range.clone(), format!("{mm}mm")));
         }
     }
-    replacements.sort_by_key(|(r, _)| r.start);
+    replacements.sort_by_key(|(r, _)| (r.start, r.end));
     if replacements
         .windows(2)
         .any(|pair| pair[0].0.end > pair[1].0.start)

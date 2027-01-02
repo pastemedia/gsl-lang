@@ -313,11 +313,15 @@
       <button hidden id="playTime">Play</button>
     </div>
     <form id="objectPanel" hidden>
+      <button type="button" id="newText">+ Text</button>
+      <button type="button" id="newRect">+ Rectangle</button>
       <label>Layers <select id="objectList"></select></label>
       <label>X (mm) <input id="objectX" type="number" step="any" required></label>
       <label>Y (mm) <input id="objectY" type="number" step="any" required></label>
       <label>W (mm) <input id="objectW" type="number" min="0.000001" step="any" required></label>
       <label>H (mm) <input id="objectH" type="number" min="0.000001" step="any" required></label>
+      <label><input id="lockRatio" type="checkbox" style="width:auto"> Lock ratio</label>
+      <label>Snap <select id="snapStep"><option value="0">Off</option><option value="0.5" selected>0.5 mm</option><option value="1">1 mm</option><option value="5">5 mm</option><option value="10">10 mm</option></select></label>
       <select id="alignPage" aria-label="Align to page">
         <option value="">Align to page</option>
         <option value="left">Left</option><option value="center">Center horizontally</option><option value="right">Right</option>
@@ -335,6 +339,16 @@
         <label>Rotation (°) <input data-key="rotate" type="number" min="-360" max="360" step="any" required></label>
       </div>
       <div id="typePanel" role="group" aria-label="Typography" hidden>
+        <label>Field <select id="publishingField">
+          <option value="">Plain text</option><option value="heading-level">Heading</option>
+          <option value="running-heading">Running header</option><option value="page-number">Page number</option>
+          <option value="page-ref">Page reference</option><option value="title-ref">Title reference</option>
+          <option value="toc">Table of contents</option><option value="footnotes">Footnote list</option>
+          <option value="endnotes">Endnote list</option><option value="footnote">Footnote</option>
+          <option value="endnote">Endnote</option>
+        </select></label>
+        <span id="fieldHint" role="status"></span>
+        <datalist id="headingTargets"></datalist><datalist id="pageTargets"></datalist>
         <label>Text <textarea data-key="content" rows="2"></textarea></label>
         <label>Link <input data-key="href" placeholder="#target or https://…"></label>
         <label>Footnote <textarea data-key="footnote" rows="2" required></textarea></label>
@@ -342,8 +356,8 @@
         <label>Heading level <input data-key="heading-level" type="number" min="1" max="6" required></label>
         <label>Running level <input data-key="running-heading" type="number" min="1" max="6" required></label>
         <label>Numbering <select data-key="page-number"><option value="current">Current</option><option value="total">Total</option><option value="both">Current / total</option></select></label>
-        <label>Heading ID <input data-key="title-ref" required></label>
-        <label>Page or object ID <input data-key="page-ref" required></label>
+        <label>Heading ID <input data-key="title-ref" list="headingTargets" required></label>
+        <label>Page or object ID <input data-key="page-ref" list="pageTargets" required></label>
         <label>Family <input id="typeFamily" data-key="font-family" list="fontNames" required></label>
         <datalist id="fontNames"><option>Noto Sans</option><option>Noto Serif</option><option>DejaVu Sans</option><option>DejaVu Serif</option><option>Liberation Sans</option></datalist>
         <label>Size (pt) <input data-key="font-size" type="number" min="0.1" max="1000" step="any" required></label>
@@ -1246,7 +1260,7 @@ timeInput.addEventListener("input", () => {
     previewTimer = setTimeout(compileViaServerOrOffline, 45);
   } else compileViaServerOrOffline();
 });
-async function compileViaServerOrOffline() {
+async function compileViaServerOrOffline(pageIndex = Number(pageInput.value)) {
   clearTimeout(previewTimer);
   const request = ++previewRequest;
   if (nativeStudio && preflightOut.style.display === "block") printRequest(false);
@@ -1261,7 +1275,7 @@ async function compileViaServerOrOffline() {
       const r = await fetch("/api/compile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: snapshot, variant, time: seconds, page: Number(pageInput.value) }),
+        body: JSON.stringify({ source: snapshot, variant, time: seconds, page: pageIndex }),
       });
       const j = await r.json();
       if (request !== previewRequest || snapshot !== editor.value) return;
@@ -1295,7 +1309,10 @@ async function compileViaServerOrOffline() {
           page.layers.forEach(l => l.nodes.forEach(indexFrame));
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
-          if (nativeStudio) listObjects(page, j.resizable, j.typography, j.literals);
+          if (nativeStudio) {
+            configurePublishing(j, pages);
+            listObjects(page, j.resizable, j.typography, j.literals);
+          }
           girOut.textContent = JSON.stringify(j.gir, null, 2);
           const doc = j.gir && j.gir.document ? j.gir.document : null;
           if (doc && doc.size_mm) {
@@ -1336,7 +1353,7 @@ editor.addEventListener("input", () => {
     previewTimer = setTimeout(compileViaServerOrOffline, 160);
   } else compileViaServerOrOffline();
 });
-chkGuides.addEventListener("change", compileViaServerOrOffline);
+chkGuides.addEventListener("change", () => compileViaServerOrOffline());
 
 document.getElementById("btnUndo").addEventListener("click", () => {
   if (historyIdx > 0) {
@@ -1465,6 +1482,19 @@ const objectH = document.getElementById("objectH");
 const alignPage = document.getElementById("alignPage");
 let resizable = new Set(), topLevel = new Set(), trimBox;
 
+const lockRatio = document.getElementById("lockRatio");
+function snapMm(value) {
+  const step = Number(document.getElementById("snapStep").value);
+  return step ? Math.round(value / step) * step : Number(value.toFixed(3));
+}
+function scaleOther(input, other) {
+  const frame = framePositions.get(objectList.value);
+  if (!lockRatio.checked || lockRatio.disabled || !(input.valueAsNumber > 0)) return;
+  const ratio = frame.w_mm / frame.h_mm;
+  other.value = Number((input.valueAsNumber * (input === objectW ? 1/ratio : ratio)).toFixed(6));
+}
+objectW.oninput = () => scaleOther(objectW, objectH);
+objectH.oninput = () => scaleOther(objectH, objectW);
 function resizeHandle(frame) {
   const svg = canvasFrame.querySelector("svg");
   if (!svg) return;
@@ -1498,9 +1528,10 @@ function resizeHandle(frame) {
   handle.onpointermove = e => {
     if (!active) return;
     const point = new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
-    const snap = v => Math.max(0.5, Math.round(v*2)/2);
+    const snap = v => Math.max(0.5, snapMm(v));
     objectW.value = snap(point.x-objectX.valueAsNumber);
     objectH.value = snap(point.y-objectY.valueAsNumber);
+    scaleOther(objectW, objectH);
     draw();
   };
   handle.onpointercancel = () => {
@@ -1521,6 +1552,56 @@ const objectStyles = new Map();
 const noStroke = document.getElementById("noStroke");
 const strokeColor = paintPanel.querySelector('[data-key="stroke"]');
 strokeColor.oninput = () => { noStroke.checked = false; };
+const fieldMenu = document.getElementById("publishingField");
+const fieldKeys = new Set([...fieldMenu.options].map(option => option.value).filter(Boolean));
+const fieldInputs = typeFields.filter(input => fieldKeys.has(input.dataset.key));
+let fieldFrames = new Set();
+function configurePublishing(result, pages) {
+  fieldFrames = new Set(result.fieldFrames);
+  const headings = [], targets = [];
+  function visit(node) {
+    if (node.id) {
+      targets.push(node.id);
+      if (node.text?.bookmark_level) headings.push(node.id);
+    }
+    node.children?.forEach(visit);
+  }
+  for (const page of pages) {
+    targets.push(page.id);
+    for (const layer of page.layers) layer.nodes.forEach(visit);
+  }
+  for (const [id, names] of [["headingTargets",headings],["pageTargets",targets]])
+    document.getElementById(id).replaceChildren(...names.map(name => new Option(name,name)));
+  for (const [id,kind] of [["newText","text"],["newRect","rect"]]) {
+    const button = document.getElementById(id);
+    button.disabled = !result.canInsert;
+    button.onclick = () => {
+      if (!result.canInsert || editor.value !== renderedSource) return;
+      editFrame({request:previewRequest,source:renderedSource,revision:renderedRevision},
+        {}, [{op:"insert-frame",page_id:result.page_id,kind,width:trimBox.w_mm,height:trimBox.h_mm}]);
+    };
+  }
+}
+function updateField() {
+  const key = fieldMenu.value;
+  for (const input of fieldInputs) {
+    input.parentElement.hidden = input.disabled = input.dataset.key !== key || fieldMenu.disabled;
+    if (!input.disabled && !input.value) {
+      input.value = ({"heading-level":"1","running-heading":"1","page-number":"current"})[key] || "";
+    }
+  }
+  const link = typePanel.querySelector('[data-key="href"]');
+  const reserved = ["toc","title-ref","page-ref"].includes(key);
+  link.parentElement.hidden = link.disabled = !typeKeys[objectList.value]?.includes?.("href") || (reserved && !link.dataset.original);
+  const hints = {
+    toc:"Use an empty frame.", footnotes:"Use an empty frame on the note page.",
+    endnotes:"Use one empty frame in the document.", footnote:"Create a footnote list on this page first.",
+    endnote:"Create an endnote list first.", "heading-level":"Enter a title in Text.",
+    "title-ref":"Text appears before the title.", "page-ref":"Text appears before the page number."
+  };
+  document.getElementById("fieldHint").textContent = hints[key] || "";
+}
+fieldMenu.onchange = updateField;
 let typeKeys = {};
 function showType(id) {
   const style = objectStyles.get(id);
@@ -1536,10 +1617,15 @@ function showType(id) {
     input.disabled = !style || !keys.includes(key);
     if (["footnote","endnote","content","href","heading-level","running-heading","page-number","title-ref","page-ref","stroke","stroke-width","radius"].includes(key)) input.parentElement.hidden = input.disabled;
     const prop = key.replace("-","_") + (["font-size","letter-spacing"].includes(key) ? "_pt" : "");
-    const value = key === "stroke" ? style?.stroke || "#000000" : style?.[key] ?? text?.[prop];
+    // Keep generated numbers, note markers and titles out of authored prefixes.
+    const value = key === "stroke" ? style?.stroke || "#000000" :
+      key === "content" ? style?.content ?? "" : style?.[key] ?? text?.[prop];
     input.value = typeof value === "number" ? Number(value.toFixed(5)) : value ?? "";
     input.dataset.original = input.value;
   }
+  fieldMenu.parentElement.hidden = fieldMenu.disabled = !fieldFrames.has(id);
+  fieldMenu.dataset.original = fieldMenu.value = [...fieldKeys].find(key => keys.includes(key)) || "";
+  updateField();
   return !!style && keys.length > 0;
 }
 function inspectObject(id) {
@@ -1550,6 +1636,7 @@ function inspectObject(id) {
   const locked = !frame || !editable.has(id);
   objectX.disabled = objectY.disabled = locked;
   objectW.disabled = objectH.disabled = !frame || !resizable.has(id);
+  lockRatio.disabled = objectW.disabled || !(frame.w_mm > 0 && frame.h_mm > 0);
   const canStyle = showType(id);
   document.getElementById("moveObject").disabled = locked && objectW.disabled && !canStyle;
   alignPage.disabled = locked || !topLevel.has(id) || !frame.w_mm || !frame.h_mm;
@@ -1606,11 +1693,17 @@ objectPanel.onsubmit = event => {
   const frame = framePositions.get(id);
   if (!frame) return;
   const changes = {};
+  if (!fieldMenu.disabled && fieldMenu.value !== fieldMenu.dataset.original) {
+    const kind = fieldMenu.value;
+    const input = fieldInputs.find(el => el.dataset.key === kind);
+    changes.publishing = {kind,value:input?.value ?? "true"};
+  }
   if (editable.has(id) && (objectX.valueAsNumber !== frame.x_mm || objectY.valueAsNumber !== frame.y_mm))
     changes.at = [objectX.valueAsNumber,objectY.valueAsNumber];
   if (resizable.has(id) && (objectW.valueAsNumber !== frame.w_mm || objectH.valueAsNumber !== frame.h_mm))
     changes.size = [objectW.valueAsNumber,objectH.valueAsNumber];
   for (const input of typeFields) {
+    if (changes.publishing && fieldKeys.has(input.dataset.key)) continue;
     if (input === strokeColor && !input.disabled) {
       if (noStroke.checked !== noStroke.defaultChecked || !noStroke.checked && input.value !== input.dataset.original)
         changes.stroke = noStroke.checked ? "none" : input.value;
@@ -1623,9 +1716,9 @@ objectPanel.onsubmit = event => {
   if (Object.keys(changes).length)
     editFrame({id, request:previewRequest, source:renderedSource, revision:renderedRevision}, changes);
 };
-async function editFrame(st, changes) {
+async function editFrame(st, changes, explicitPatches) {
   if (!location.protocol.startsWith("http")) return;
-  const patches = Object.entries(changes).map(([property,value]) => ({
+  const patches = explicitPatches || Object.entries(changes).map(([property,value]) => ({
     op:"set-prop", node_id:st.id, property, value:Array.isArray(value) ? value.join("mm ")+"mm" : value
   }));
   try {
@@ -1633,6 +1726,7 @@ async function editFrame(st, changes) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        page_id: nativeStudio ? pageInput.selectedOptions[0]?.text : undefined,
         source: st.source, expected_revision: st.revision, page: Number(pageInput.value),
         patches,
       }),
@@ -1643,8 +1737,11 @@ async function editFrame(st, changes) {
     if (renderedRevision === st.revision && editor.value === st.source && j.ok && j.source) {
       editor.value = j.source;
       pushHistory(editor.value);
-      await compileViaServerOrOffline();
-
+      await compileViaServerOrOffline(j.page);
+      if (j.inserted && framePositions.has(j.inserted)) {
+        inspectObject(j.inserted);
+        objectPanel.scrollTop = 0;
+      }
     }
   } catch (_) { statusText.textContent = "Edit failed. Check the Studio server."; }
 }
@@ -1688,8 +1785,10 @@ function attachCanvasDrag() {
       const p = clientToSvgMm(evt, el);
       const dx = p.x - dragState.startX;
       const dy = p.y - dragState.startY;
-      dragState.curX = Math.round((dragState.origX + dx) * 2) / 2; // 0.5mm snap
-      dragState.curY = Math.round((dragState.origY + dy) * 2) / 2;
+      if (!dragState.moved && Math.hypot(dx,dy) < 0.25) return;
+      dragState.moved = true;
+      dragState.curX = snapMm(dragState.origX + dx);
+      dragState.curY = snapMm(dragState.origY + dy);
       el.setAttribute("transform", `translate(${dragState.curX - dragState.origX}, ${dragState.curY - dragState.origY}) ${dragState.transform}`);
       statusText.textContent = `Moving '${dragState.id}' -> ${dragState.curX.toFixed(1)}mm ${dragState.curY.toFixed(1)}mm`;
     });

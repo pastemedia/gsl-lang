@@ -789,6 +789,28 @@ class NativeInterop(unittest.TestCase):
                 ])
                 result = json.loads(request("/api/patch", payload))
                 self.assertIn("at: 7mm 8mm", result["source"])
+                book = {"source": config["examples"]["Chapters"]}
+                result = json.loads(request("/api/compile", book))
+                self.assertTrue(result["canInsert"])
+                self.assertIn("title", result["fieldFrames"])
+                book.update(expected_revision=result["revision"], patches=[
+                    {"op": "insert-frame", "kind": "text", "page_id": "opening", "width": 120, "height": 95}
+                ])
+                result = json.loads(request("/api/patch", book))
+                frame = result["inserted"]
+                self.assertIn(f"text {frame} ", result["source"])
+                book.update(source=result["source"], expected_revision=result["revision"], patches=[
+                    {"op": "set-prop", "node_id": frame, "property": "publishing",
+                     "value": {"kind": "title-ref", "value": "bay"}},
+                    {"op": "set-prop", "node_id": frame, "property": "content", "value": "Visit "}
+                ])
+                linked = json.loads(request("/api/patch", book))
+                text = linked["gir"]["document"]["pages"][0]["layers"][0]["nodes"][-1]["text"]
+                self.assertEqual((text["content"], text["link_page"]), ("Visit Shelter Bay", 4))
+                self.assertFalse(json.loads(request("/api/compile", dict(book, page=2)))["canInsert"])
+                book["patches"][0]["value"]["value"] = "missing"
+                with self.assertRaises(HTTPError):
+                    request("/api/patch", book)
                 self.assertEqual(project.read_text(), source)
                 for code, headers in [(403, {"Origin": "https://example.org"}),
                                       (415, {"Content-Type": "text/plain"})]:

@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Rust Studio can add text and rectangle frames, create and switch publishing fields, suggest reference targets and clear hyperlinks.
+- Added adjustable snapping and proportional resizing. Studio follows the selected page when contents pagination changes.
 - Added running headers and linked heading titles in Rust and Python, with a Chapters example.
 - Rust Studio can edit heading levels, running headers, page numbering, reference targets, shape strokes and rectangle corners.
 - Added numbered footnotes and endnotes, multi-page contents, nested PDF bookmarks and clickable text links to Rust and Python. Python interactive PDF export requires pypdf 4 or later.
