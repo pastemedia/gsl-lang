@@ -24,7 +24,7 @@ Both `gir` and `svg` accept `--variant` and `--time` for source files. Defaults 
 - Rust resolves length arithmetic, viewport units, parent and sibling constraints, flex and grid layout, named variants, direct component slots and tweens of lengths, numbers, percentages and angles.
 - The [two-page journal](../examples/adaptive/journal.gsl) demonstrates styled words, measured columns and linked frames. The native compiler measures text with cosmic-text and installed fonts. GIR records the resulting lines. Font selection and line breaks can differ from Python’s Pango output. With no installed fonts, including WebAssembly, direct source compilation estimates advances. Use precompiled GIR to preserve line breaks in the browser.
 - Rust supports masks and all four boolean operations on rectangles, rounded rectangles, circles, ellipses and SVG paths. General boolean operations flatten curves with a 0.001 mm tolerance before polygon clipping. A contained circular cutout in a circle retains exact SVG arcs. Rotate the resulting group instead of individual operands.
-- The native CLI exports sampled frames as SVG or GIR. Use the Python CLI for animated GIF export and Studio.
+- The native CLI exports individual frames as SVG or GIR and animations as looping GIFs. Studio uses the Python CLI.
 
 ## Expressions
 
@@ -122,6 +122,14 @@ group washer {
 gsl render examples/adaptive/motion.gsl --time 1 --out frame.png
 gsl animate examples/adaptive/motion.gsl --duration 2 --fps 12 --out motion.gif
 ```
+
+For native GIF export, run the following from the repository root.
+
+```sh
+cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- animate examples/adaptive/motion.gsl --duration 2 --fps 12 --ppi 96 --page stage --out motion.gif
+```
+
+Rust samples GSL 0.8 source starting at zero seconds, renders each frame through the native SVG renderer on white, and streams the frames to a temporary GIF. The default rate is 12 fps at 96 ppi. Use `--variant name` to select an artboard and `--page` with a page ID or zero-based index. The frame count is the duration in seconds multiplied by fps, rounded up. Frame delays use cumulative timestamps rounded to GIF centiseconds. Each pixel dimension must fit in 1–65,535. A failed render leaves any previous output in place.
 
 In Python use `project.at_time(1).export_svg("frame.svg")` or `project.animate("motion.gif", 2, fps=12)`. The GIF writer requires a fixed canvas, 1–100 fps, at most 1200 frames and up to 100 million frame pixels in total. It stages the output before replacement.
 

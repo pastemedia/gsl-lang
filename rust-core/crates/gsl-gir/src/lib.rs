@@ -393,6 +393,15 @@ pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> R
 }
 
 pub fn document_to_svg_at(doc: &DocumentAst, page_selector: Option<&str>, base: Option<&std::path::Path>) -> Result<String, String> {
+    document_to_svg_frame(doc, page_selector, base).map(|(svg, _)| svg)
+}
+
+/// Return the selected page's SVG and physical size before SVG rasterization.
+pub fn document_to_svg_frame(
+    doc: &DocumentAst,
+    page_selector: Option<&str>,
+    base: Option<&std::path::Path>,
+) -> Result<(String, [f64; 2]), String> {
     let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
     let page = match page_selector {
         None => doc.pages.first(),
@@ -453,7 +462,7 @@ pub fn document_to_svg_at(doc: &DocumentAst, page_selector: Option<&str>, base: 
         out.push_str("  </g>\n");
     }
     out.push_str("</svg>\n");
-    Ok(out)
+    Ok((out, [w_mm, h_mm]))
 }
 
 pub fn document_to_svg(doc: &DocumentAst) -> String {

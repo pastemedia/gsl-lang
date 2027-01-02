@@ -8,3 +8,6 @@ license.workspace = true
 gsl-units = { path = "../gsl-units" }
 gsl-syntax = { path = "../gsl-syntax" }
 gsl-gir = { path = "../gsl-gir" }
+resvg = "0.45"
+gif = "0.13"
+tempfile = "3"

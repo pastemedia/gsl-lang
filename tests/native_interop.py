@@ -29,6 +29,51 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_gif_timing_and_mask(self):
+        src = ROOT / "examples/adaptive/motion.gsl"
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "nested" / "motion.gif"
+            native("animate", src, "--duration", "2", "--fps", "6", "--ppi", "127", "--out", out)
+            with Image.open(out) as gif:
+                self.assertEqual(gif.size, (400, 200))
+                self.assertEqual(gif.n_frames, 12)
+                self.assertEqual(gif.info["loop"], 0)
+                delays = []
+                for i in range(gif.n_frames):
+                    gif.seek(i)
+                    delays.append(gif.info["duration"])
+                    frame = gif.convert("RGB")
+                    self.assertEqual(frame.getpixel((200, 5)), (22, 52, 53))
+                    if i in (0, 6, 11):
+                        expected = (237, 184, 67) if i == 6 else (22, 52, 53)
+                        self.assertEqual(frame.getpixel((200, 100)), expected)
+                self.assertEqual(sum(delays), 2000)
+                self.assertEqual(delays[:3], [170, 160, 170])
+
+    def test_native_gif_selection_and_atomic_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "art.gsl"
+            out = src.with_suffix(".gif")
+            src.write_text("""@version 0.8;
+                @variant square {size: 20mm 20mm;}
+                document d {size: 30mm 20mm;
+                    page front {rect paper {size:30mm 20mm; fill:#ff0000;}}
+                    page back {rect block {size:10mm 10mm; fill:#008080;}}
+                }""")
+            args = ("--duration", "0.1", "--fps", "10", "--ppi", "25.4", "--out", out)
+            native("animate", src, *args, "--page", "back", "--variant", "square")
+            with Image.open(out) as gif:
+                self.assertEqual(gif.size, (20, 20))
+                self.assertEqual(gif.convert("RGB").getpixel((3, 3)), (0, 128, 128))
+            prior = out.read_bytes()
+            src.write_text("""@version 0.8; document d {
+                size:tween(10mm, 30mm, 0, 1) 20mm; page p {rect a {size:1mm 1mm;}}
+            }""")
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("animate", src, "--duration", "1", "--fps", "2", "--out", out)
+            self.assertEqual(out.read_bytes(), prior)
+            self.assertEqual(set(src.parent.iterdir()), {src, out})
+
     def test_direct_v08_journal(self):
         src = ROOT / "examples/adaptive/journal.gsl"
         reference = GSLProject.open(src).compile(strict=True)

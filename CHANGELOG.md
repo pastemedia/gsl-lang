@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added native looping GIF export with `gsl-cli animate`, including page and variant selection, frame timing and safe output replacement.
 - Rust now measures automatic text height, composes styled spans and balanced columns, and threads stories across pages. Native vector operations support union, intersection, difference and XOR on mixed outlines. Angle and percentage tweens retain their units.
 - Added direct Rust compilation of adaptive GSL 0.8 source with CLI variant and time selection, flex and grid layout, expressions, slots and basic vector masks.
 - Added inline spans with OpenType controls, measured columns and linked text frames.

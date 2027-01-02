@@ -1,3 +1,4 @@
+mod animate;
 use std::env;
 use std::fs;
 use std::process;
@@ -9,6 +10,7 @@ fn print_usage() {
            gsl-cli lex <file.gsl>              Tokenize GSL source\n\
            gsl-cli gir <file.gsl> [--variant name] [--time seconds]              Compile GSL source to unified GIR v0.2 JSON\n\
            gsl-cli svg <file.gsl|file.gir> [--variant name] [--time seconds] [--page <id|index>]  Render GSL source to standalone SVG natively\n\
+           gsl-cli animate <file.gsl> --duration seconds --out file.gif [--fps 12] [--ppi 96] [--variant name] [--page id|index]\n\
            gsl-cli geom <w_mm> <h_mm> <ppi>            Compute exact pixel dimensions\n\
            gsl-cli --help                              Show this help message", env!("CARGO_PKG_VERSION")
     );
@@ -36,6 +38,12 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => {
             print_usage();
+        }
+        "animate" if args.len() >= 3 => {
+            if let Err(error) = animate::run(&args[2..]) {
+                eprintln!("Animation error: {error}");
+                process::exit(2);
+            }
         }
         "lex" if args.len() >= 3 => {
             let src = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
