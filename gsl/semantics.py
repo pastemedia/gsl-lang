@@ -9,8 +9,6 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from PIL import Image
-
 from .ast_nodes import (
     ColorHexValue,
     Declaration,
@@ -28,7 +26,7 @@ from .ast_nodes import (
 from .color import GSLColor
 from .barcodes import validate_payload
 from .diagnostics import Diagnostic, ExitCode, GSLError, SourceSpan
-from .image_orientation import display_size
+from .image_resolution import effective_ppi, source_size
 from .text_layout import layout_text
 from .gir import (
     GIRBox,
@@ -316,20 +314,8 @@ class SemanticCompiler:
         if not img_path.exists():
             return
         try:
-            with Image.open(img_path) as im:
-                px_w, px_h = display_size(im)
-            node.source_px_size = (px_w, px_h)
-            if node.w_mm > 0 and node.h_mm > 0:
-                w_in = node.w_mm / 25.4
-                h_in = node.h_mm / 25.4
-                if node.fit == "cover":
-                    scale = max((w_in / px_w), (h_in / px_h))
-                    node.effective_ppi = 1.0 / scale if scale > 0 else 0.0
-                elif node.fit == "contain":
-                    scale = min((w_in / px_w), (h_in / px_h))
-                    node.effective_ppi = 1.0 / scale if scale > 0 else 0.0
-                else:
-                    node.effective_ppi = min(px_w / w_in, px_h / h_in)
+            node.source_px_size = source_size(img_path)
+            node.effective_ppi = effective_ppi(node, node.source_px_size)
         except Exception as exc:
             self._error("GSL-ASSET-002", f"Failed to decode raster asset '{node.src}': {exc}", node.source_span, node.id)
 

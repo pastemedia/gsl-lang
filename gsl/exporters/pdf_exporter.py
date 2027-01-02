@@ -35,10 +35,11 @@ from ..barcodes import symbol_rects
 from ..color import GSLColor
 from ..diagnostics import Diagnostic, ExitCode, GSLError
 from ..image_orientation import oriented_asset
+from ..image_resolution import DEFAULT_PRESS_PPI
 from ..gir import GIRDocument, GIRNode, GIRPage, GIRPlate
 from ..units import mm_to_pt
 from .raster_exporter import _PATH_TOKEN_RE
-from .image_render import has_image_filters, image_path, render_image
+from .image_render import EFFECT_PPI, has_image_filters, image_path, render_image
 
 _REGISTERED_FONTS: Dict[str, str] = {}
 
@@ -146,6 +147,7 @@ def _draw_node_pdf(
     plate_overprint: bool = False,
     spot_registry: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
     blend_registry: Optional[set] = None,
+    image_ppi: float = DEFAULT_PRESS_PPI,
 ) -> None:
     if not node.visible:
         return
@@ -384,7 +386,7 @@ def _draw_node_pdf(
     elif node.kind == "image" and node.src:
         img_path = image_path(base_dir, node)
         if has_image_filters(node):
-            reader = ImageReader(render_image(img_path, node))
+            reader = ImageReader(render_image(img_path, node, image_ppi, press=True))
             c.drawImage(reader, x_pt, y_top_pt - h_pt, width=w_pt, height=h_pt, mask="auto")
         else:
             reader = ImageReader(oriented_asset(img_path) or str(img_path))
@@ -458,7 +460,7 @@ def _draw_node_pdf(
                 plates=plates, alpha_shadings=alpha_shadings,
                 plate_ink=plate_ink, plate_overprint=plate_overprint,
                 spot_registry=spot_registry,
-                blend_registry=blend_registry,
+                blend_registry=blend_registry, image_ppi=image_ppi,
             )
 
     c.restoreState()
@@ -466,6 +468,8 @@ def _draw_node_pdf(
 
 def draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources):
     """Standalone pages and imposed placements use the same paints and resources."""
+    profile = gir.outputs.get("press") or next(iter(gir.outputs.values()), None)
+    image_ppi = max(EFFECT_PPI, profile.minimum_effective_ppi if profile else DEFAULT_PRESS_PPI)
     for layer in display_list(page):
         c.saveState()
         mode = _PDF_BLEND_MODES.get(layer.blend)
@@ -475,7 +479,7 @@ def draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources):
         for node in layer.nodes:
             _draw_node_pdf(c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
                            plates=gir.plates, alpha_shadings=resources.masks,
-                           spot_registry=resources.inks, blend_registry=resources.blends)
+                           spot_registry=resources.inks, blend_registry=resources.blends, image_ppi=image_ppi)
         c.restoreState()
 
 

@@ -1,4 +1,5 @@
 """Shared image sampling and effects for Python exporters."""
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
@@ -9,7 +10,7 @@ from ..gir import GIRNode
 from ..units import mm_to_px_float
 from .image_layout import alignment, placement
 
-# PDF and SVG bake only adjusted frames at the same physical resolution.
+# SVG sampling density and the minimum for adjusted PDF frames.
 EFFECT_PPI = 150.0
 
 
@@ -86,9 +87,11 @@ def _apply_image_adjustments(im: Image.Image, node: GIRNode, ppi: float) -> Imag
     return out
 
 
-def render_image(path: Path, node: GIRNode, ppi: float = EFFECT_PPI) -> Image.Image:
-    width = max(1, round(mm_to_px_float(node.w_mm, ppi)))
-    height = max(1, round(mm_to_px_float(node.h_mm, ppi)))
+def render_image(path: Path, node: GIRNode, ppi: float = EFFECT_PPI, *, press: bool = False) -> Image.Image:
+    # A fractional pixel rounded down would undershoot the press minimum.
+    pixels = math.ceil if press else round
+    width = max(1, pixels(mm_to_px_float(node.w_mm, ppi)))
+    height = max(1, pixels(mm_to_px_float(node.h_mm, ppi)))
     if Image.MAX_IMAGE_PIXELS and width * height > Image.MAX_IMAGE_PIXELS:
         raise GSLError(
             [Diagnostic("GSL-ASSET-004", "error", f"Image frame too large to rasterize ({width} x {height})",

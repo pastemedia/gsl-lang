@@ -136,3 +136,51 @@ class ImagePlacement(unittest.TestCase):
                     self.assertGreater(image.getpixel((75, 75))[0], 250)
                     self.assertGreater(image.getpixel((75, 225))[2], 250)
                     self.assertAlmostEqual(image.getpixel((225, 75))[2], 127, delta=2)
+
+    def test_preflight_rechecks_replaced_asset_for_each_placement(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            asset = root / "art.png"
+            Image.new("RGB", (600, 600), "red").save(asset)
+            path = root / "job.gsl"
+            path.write_text('''document d { size: 60mm 40mm; page p {
+                image a { size: 25.4mm 25.4mm; src: asset("art.png"); fit: cover; }
+                image b { at: 30mm 0mm; size: 25.4mm 25.4mm; src: asset("art.png"); fit: contain; }
+            } }''')
+            job = GSLProject.open(path)
+            self.assertTrue(job.preflight().passed)
+            Image.new("RGB", (600, 100), "blue").save(asset)
+            report = job.preflight()
+            self.assertEqual([(d.code, d.node_id) for d in report.errors], [("GSL-PRE-011", "a")])
+            self.assertIn("100.0 ppi", report.errors[0].message)
+            asset.write_bytes(asset.read_bytes()[:60])
+            self.assertEqual([d.code for d in job.preflight().errors], ["GSL-PRE-012"] * 2)
+            asset.rename(root / "old.png")
+            self.assertEqual([d.code for d in job.preflight().errors], ["GSL-PRE-010"] * 2)
+            Image.new("RGB", (300, 300), "green").save(asset)
+            self.assertTrue(job.preflight().passed)
+
+    def test_pdf_adjusted_frame_meets_press_minimum(self):
+        from pypdf import PdfReader
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            Image.new("RGB", (600, 600), "red").save(root / "art.png")
+            path = root / "job.gsl"
+            body = '''document d { size: 60mm 40mm; page p {
+                group g { size: 26mm 26mm;
+                    image a { size: 25.41mm 25.4mm; src: asset("art.png"); grayscale: true; }
+                }
+                image b { at: 30mm 0mm; size: 25.4mm 25.4mm; src: asset("art.png"); }
+            } '''
+            for minimum, expected in [(300, 300), (None, 250), (72, 150)]:
+                with self.subTest(minimum=minimum):
+                    profile = ('output press { format: pdf; minimum-effective-ppi: '
+                               f'{minimum}ppi; }}') if minimum else ''
+                    path.write_text(body + profile + '}')
+                    job = GSLProject.open(path)
+                    self.assertTrue(job.preflight().passed)
+                    pdf = job.export_pdf(root / "art.pdf", crop_marks=False)
+                    images = PdfReader(pdf).pages[0].images
+                    self.assertCountEqual([obj.image.size for obj in images],
+                                          [(expected + 1, expected), (600, 600)])

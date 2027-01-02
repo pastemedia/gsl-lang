@@ -7,9 +7,12 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from PIL import Image
+
 from .barcodes import module_size_mm
 from .color import contrast_ratio
 from .diagnostics import Diagnostic, ExitCode, GSLError
+from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi, source_size
 from .gir import GIRDocument, GIRNode, GIRPage
 
 
@@ -123,13 +126,15 @@ def run_preflight(
 
     press_prof = gir.outputs.get("press") or (next(iter(gir.outputs.values())) if gir.outputs else None)
     ppi_threshold = min_effective_ppi if min_effective_ppi is not None else (
-        press_prof.minimum_effective_ppi if press_prof else 250.0
+        press_prof.minimum_effective_ppi if press_prof else DEFAULT_PRESS_PPI
     )
     font_policy = press_prof.font_policy if press_prof else "allow-fallback"
     is_pdfx = bool(press_prof and press_prof.conformance and "PDF/X" in press_prof.conformance.upper())
     check_cmyk = require_cmyk or is_pdfx
 
-    base_dir = Path(gir.base_dir)
+    base_dir = Path(gir.base_dir).resolve()
+    # Share decoded dimensions across placements, never across preflight runs.
+    image_sizes: dict[Path, tuple[int, int] | None] = {}
 
     from .icc import profile, project_asset, output_profile
     if max_total_ink_coverage is None:
@@ -149,6 +154,30 @@ def run_preflight(
         except GSLError as exc:
             errors.extend(exc.diagnostics)
 
+    def inspect_image(node: GIRNode) -> None:
+        def reject(code: str, message: str) -> None:
+            errors.append(Diagnostic(code, "error", message, node.source_span, node.id))
+
+        try:
+            path = (base_dir / (node.src or "")).resolve()
+            if (not node.src or Path(node.src).is_absolute()
+                    or not path.is_relative_to(base_dir) or not path.is_file()):
+                reject("GSL-PRE-010", f"Missing or out-of-project raster asset '{node.src}'")
+                return
+            if path not in image_sizes:
+                image_sizes[path] = None
+                image_sizes[path] = source_size(path, decode=True)
+            size = image_sizes[path]
+        except (OSError, RuntimeError, ValueError, SyntaxError, Image.DecompressionBombError):
+            size = None
+        if size is None:
+            reject("GSL-PRE-012", f"Unreadable image '{node.src}'")
+            return
+        density = effective_ppi(node, size)
+        if density is not None and density < ppi_threshold:
+            reject("GSL-PRE-011",
+                   f"Effective image resolution {density:.1f} ppi is below required {ppi_threshold:.0f} ppi")
+
     def inspect_node(node: GIRNode, page_w: float, page_h: float, bleed: float) -> None:
         nonlocal checks
         if not node.visible:
@@ -167,22 +196,7 @@ def run_preflight(
         # 1. Image asset existence & effective PPI
         if node.kind == "image":
             checks += 1
-            if not node.src or not (base_dir / node.src).exists():
-                errors.append(
-                    Diagnostic("GSL-PRE-010", "error", f"Missing raster asset '{node.src}'", node.source_span, node.id)
-                )
-            elif node.source_px_size is None:
-                errors.append(Diagnostic("GSL-PRE-012", "error", f"Unreadable image '{node.src}'", node.source_span, node.id))
-            elif node.effective_ppi is not None and node.effective_ppi < ppi_threshold:
-                errors.append(
-                    Diagnostic(
-                        "GSL-PRE-011",
-                        "error",
-                        f"Effective image resolution {node.effective_ppi:.1f} ppi is below required {ppi_threshold:.0f} ppi",
-                        node.source_span,
-                        node.id,
-                    )
-                )
+            inspect_image(node)
 
         # 2. Text overflow & font policy
         if node.kind == "text":
