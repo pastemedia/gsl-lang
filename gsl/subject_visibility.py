@@ -59,9 +59,11 @@ class Visibility:
             return np.asarray(image.getchannel("A"))
 
         self.aperture = alpha(_aperture(page, node))
-        self.overlay = alpha(_later(page, node))
+        self.base_dir = base_dir
+        self.later = _later(page, node)
+        self.overlay = alpha(self.later)
 
-    def measure(self, subjects, fit, anchor, move=0j):
+    def measure(self, subjects, fit, anchor, move=0j, samples=None):
         node = self.node
         x, y, w, h = placement(node.source_px_size, node.w_mm, node.h_mm, fit, anchor)
         start = self.corner + self.parent_axis * move
@@ -88,6 +90,46 @@ class Visibility:
                 valid &= dx*dx + dy*dy <= radius*radius
             i, j = i[valid], j[valid]
             open_area = self.aperture[j, i] / 255.
+            if samples is not None:
+                inside = open_area > 0
+                samples.append((i[inside], j[inside]))
             clear = open_area * (1 - self.overlay[j, i] / 255.)
             result.append((float(open_area.sum()/valid.size), float(clear.sum()/valid.size)))
         return result
+
+    def covering_objects(self, samples):
+        """Attribute covered samples to later paint, including matching colors."""
+        from .display import node_frames
+
+        result = []
+        if not samples:
+            return result
+        xs = np.concatenate([x for x, y in samples])
+        ys = np.concatenate([y for x, y in samples])
+        if not xs.size:
+            return result
+        for layer in self.later.layers:
+            if not layer.visible or layer.opacity <= 0:
+                continue
+            for item, _, _ in node_frames(layer.nodes):
+                if item.children:
+                    continue
+                image = page_image(_isolated_page(self.later, item), self.base_dir,
+                                   self.scale*25.4, transparent=True)
+                alpha = np.asarray(image.getchannel("A"))
+                covered = int(np.count_nonzero(alpha[ys, xs]))
+                if not covered:
+                    continue
+                entry = {"node_id": item.id, "covered_samples": covered, "locked": layer.locked}
+                if (not layer.locked and item.kind in {"rect", "image", "text", "ellipse"}
+                        and any(item is n for n in layer.nodes)):
+                    left, top, right, bottom = image.getchannel("A").getbbox()
+                    pad = max(2, self.scale)
+                    offsets = [(xs.min()-right-pad, 0), (xs.max()-left+pad, 0),
+                               (0, ys.min()-bottom-pad), (0, ys.max()-top+pad)]
+                    height, width = alpha.shape
+                    entry["moves_mm"] = [[round(float(dx/self.scale), 6), round(float(dy/self.scale), 6)]
+                                         for dx, dy in sorted(offsets, key=lambda pair: sum(map(abs, pair)))
+                                         if left+dx >= 0 and top+dy >= 0 and right+dx <= width and bottom+dy <= height]
+                result.append(entry)
+        return sorted(result, key=lambda item: -item["covered_samples"])

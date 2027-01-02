@@ -143,7 +143,8 @@ def inspect_crops(gir, rules, automatic, suggestions, measurements):
                     continue
                 coverage = _fractions(node, subjects, node.crop_anchor)
                 visibility = Visibility(page, node, corner, axis, gir.base_dir)
-                measured = visibility.measure(subjects, node.fit, node.crop_anchor)
+                samples = []
+                measured = visibility.measure(subjects, node.fit, node.crop_anchor, samples=samples)
                 clear = []
                 for subject, fraction, (aperture, visible) in zip(subjects, coverage, measured):
                     clear.append(round(fraction * visible, 6))
@@ -151,6 +152,10 @@ def inspect_crops(gir, rules, automatic, suggestions, measurements):
                                          "clipped": round(fraction * (1 - aperture), 6),
                                          "obscured": round(fraction * (aperture - visible), 6),
                                          "visible": clear[-1]})
+                if any(f*(a-v) > .01 for f, (a, v) in zip(coverage, measured)):
+                    covers = visibility.covering_objects(samples)
+                    for item in measurements[-len(subjects):]:
+                        item["frame_obstructions"] = covers
                 if any(f - v > 1 - _MIN_CLEAR for f, v in zip(coverage, clear)):
                     yield Diagnostic("GSL-CROP-003", "error" if required else "warning",
                                      f"Mask, trim or artwork obscures a subject on {page.id}",

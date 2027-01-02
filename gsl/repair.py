@@ -165,16 +165,41 @@ def _edits(project, report):
     return source, changes
 
 
+def _safe_cover_move(page, paint, move, inset):
+    from .auto_layout import Box, _fits
+    from .display import node_frames
+    from .spacing import Frame
+
+    margin = max(page.safe_inset_mm, inset)
+    safe = Box(margin, margin, page.trim_box.w_mm-margin, page.trim_box.h_mm-margin)
+    points = Frame.measure(*next(node_frames([paint]))).corners()
+    xs, ys = [p.real for p in points], [p.imag for p in points]
+    box = Box(min(xs), min(ys), max(xs), max(ys))
+    return _fits(box.shift(*move), (), safe)
+
+
 def _joint_repair(project, report, brief, profile, seen):
     """Apply a coordinated plan atomically and reject regressive candidates."""
     from .reflow import _apply, _errors, _replacement, _review
 
     pairs = [d["overlap"] for d in report["diagnostics"] if d.get("overlap", {}).get("joint_plans")]
+    covered = set()
+    for subject in report["subjects"]:
+        key = subject["page"], subject["node_id"]
+        if not subject["required"] or subject["obscured"] <= .01 or key in covered:
+            continue
+        covered.add(key)
+        moves = [[{"node_id": cover["node_id"], "move_mm": delta}]
+                 for cover in subject.get("frame_obstructions", []) for delta in cover.get("moves_mm", [])]
+        if moves:
+            pairs.append({"page": key[0], "target": key[1], "group_path": [], "joint_plans": moves[:8]})
     if not pairs:
         return None
     targets, _ = _targets(project)
     starts = [0] + [i + 1 for i, ch in enumerate(project.source) if ch == "\n"]
     errors = _errors(report)
+    from .brief import read_brief
+    inset = read_brief(Path(brief)).inset if covered and brief else 0.
     for pair in pairs[:6]:
         for plan in pair["joint_plans"]:
             patches, changes = [], []
@@ -194,7 +219,13 @@ def _joint_repair(project, report, brief, profile, seen):
                 if not patch:
                     break
                 patches.append(patch)
-                changes.append({**move, "page": key[0], "group_path": list(parents), "reason": "joint-overlap"})
+                if "target" in pair:
+                    page = next(p for p in project.gir.pages if p.id == key[0])
+                    if not _safe_cover_move(page, paint, move["move_mm"], inset):
+                        break
+                    changes.append({**move, "page": key[0], "reason": "uncover-subject", "target": pair["target"]})
+                else:
+                    changes.append({**move, "page": key[0], "group_path": list(parents), "reason": "joint-overlap"})
             else:
                 checked = _review(project, _apply(project.source, *patches), brief, profile, seen)
                 if checked and _errors(checked[1]) < errors:

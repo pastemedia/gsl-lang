@@ -151,3 +151,26 @@ class SubjectCrops(unittest.TestCase):
             fixed, report = project.repair(auto_layout=True)
         self.assertTrue(report["passed"], report)
         self.assertIn("crop-anchor:", fixed.source)
+
+    def test_identify_and_move_cover_when_image_anchor_is_fixed(self):
+        bar = 'rect bar {at:37mm 13mm; size:6mm 6mm; fill:white;}'
+        project = self.framed(before="layer base {", after="}" + bar, image="crop-anchor:center;")
+        report = project.review(brief=self.brief, auto_layout=True)
+        cover, = report["subjects"][0]["frame_obstructions"]
+        self.assertEqual(cover["node_id"], "bar")
+        self.assertGreater(cover["covered_samples"], 0)
+        fixed, result = project.repair(brief=self.brief, auto_layout=True)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["attempted_changes"][0]["reason"], "uncover-subject")
+        self.assertEqual(project.source.split("rect bar")[0], fixed.source.split("rect bar")[0])
+        self.assertEqual(result["subjects"][0]["visible"], 1)
+
+    def test_locked_cover_identified_but_unchanged(self):
+        bar = 'layer locked {locked:true; rect bar {at:37mm 13mm;size:6mm 6mm;fill:white;}}'
+        project = self.framed(before="layer base {", after="}" + bar, image="crop-anchor:center;")
+        fixed, result = project.repair(brief=self.brief, auto_layout=True)
+        self.assertIsNone(fixed)
+        self.assertEqual(result["attempted_changes"], [])
+        cover, = result["subjects"][0]["frame_obstructions"]
+        self.assertTrue(cover["locked"])
+        self.assertNotIn("moves_mm", cover)
