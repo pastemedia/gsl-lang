@@ -178,6 +178,20 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
               "direction":get("direction").unwrap_or("auto"),"font_features":get("font-features").unwrap_or("").trim_matches('"'),
               "line_height":number(get("line-height"),1.25),"overflow":get("overflow").unwrap_or("visible"),
               "text_align":get("text-align").unwrap_or("left"),"text_decoration":get("text-decoration").unwrap_or("none")});
+            for (key, field) in [("@bookmark", "bookmark_level"), ("@link-page", "link_page")] {
+                if let Some(value) = get(key).and_then(|v| v.parse::<usize>().ok()) {
+                    result["text"][field] = json!(value);
+                }
+            }
+            if let Some(uri) = get("@uri") {
+                result["text"]["href"] = json!(uri);
+            }
+            if let Some(targets) = get("@link-pages") {
+                result["text"]["line_links"] = json!(targets
+                    .split_whitespace()
+                    .filter_map(|v| v.parse::<usize>().ok())
+                    .collect::<Vec<_>>());
+            }
         }
         "image" => {
             let factor = |key| match get(key) {

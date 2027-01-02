@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added numbered footnotes and endnotes, multi-page contents, nested PDF bookmarks and clickable text links to Rust and Python. Python interactive PDF export requires pypdf 4 or later.
+- Added the Reader example and Rust Studio controls for text, note text, hyperlinks, fill, opacity and rotation.
 - Added automatic tables of contents, final page numbering and page references in Rust and Python.
 - Added visual typography editing in Rust Studio and a Contents template.
 - Added parallel chunk rendering with `batch --jobs`, ordered filenames and staged output.

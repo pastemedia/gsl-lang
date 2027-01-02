@@ -168,12 +168,23 @@ pub(super) struct Batch {
     pub first: usize,
 }
 
-fn identify(nodes: &mut [NodeAst], number: usize) {
+fn identify(nodes: &mut [NodeAst], number: usize, offset: usize) {
     for n in nodes {
         if !n.id.is_empty() {
             n.id = format!("rec{number}__{}", n.id);
         }
-        identify(&mut n.children, number);
+        for prop in &mut n.props {
+            if matches!(prop.key.as_str(), "@link-page" | "@link-pages") {
+                prop.value = prop
+                    .value
+                    .split_whitespace()
+                    .filter_map(|v| v.parse::<usize>().ok())
+                    .map(|v| (v + offset).to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+            }
+        }
+        identify(&mut n.children, number, offset);
     }
 }
 
@@ -271,7 +282,11 @@ impl Batch {
                     if !layer.implicit {
                         layer.id = format!("rec{number}__{}", layer.id);
                     }
-                    identify(&mut layer.nodes, number);
+                    identify(
+                        &mut layer.nodes,
+                        number,
+                        combined.as_ref().map_or(0, |b| b.document.pages.len()),
+                    );
                 }
             }
             if let Some(job) = &mut combined {

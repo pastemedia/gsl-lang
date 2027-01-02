@@ -34,6 +34,49 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_reader_navigation(self):
+        src = ROOT / "examples/adaptive/reader.gsl"
+        pages = json.loads(native("gir", src))["document"]["pages"]
+        gir = GSLProject(src.read_text()).compile(True)
+        self.assertEqual([p["id"] for p in pages], ["contents", "contents__p2", "survey", "sources"])
+        for page, py in zip(pages, gir.pages, strict=True):
+            self.assertEqual([n["text"]["content"] for n in page["layers"][0]["nodes"]],
+                             [n.content for n in py.layers[0].nodes])
+        self.assertEqual(gir.pages[0].layers[0].nodes[1].line_links, [3, 3])
+        self.assertEqual(gir.pages[1].layers[0].nodes[-1].content, "2 / 4")
+        self.assertEqual(gir.pages[2].layers[0].nodes[-1].content, "[1] Measurements are taken at the pier.")
+        self.assertEqual(gir.pages[3].layers[0].nodes[1].content, "[1] See the seasonal observation log.")
+
+        def destination(page):
+            link = page.annotations[0].get_object()
+            return (link["/Dest"] if "/Dest" in link else link["/A"]["/D"])[0].idnum
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "reader.pdf"
+            for engine in ("native", "python"):
+                with self.subTest(engine=engine):
+                    if engine == "native":
+                        native("pdf", src, "--out", pdf)
+                    else:
+                        export_pdf(gir, pdf, interactive=True)
+                    reader = PdfReader(BytesIO(pdf.read_bytes()), strict=True)
+                    self.assertEqual(reader.outline[1][0].title, "Midday")
+                    self.assertEqual(reader.get_destination_page_number(reader.outline[-1]), 3)
+                    self.assertEqual([len(p.annotations or []) for p in reader.pages], [2, 1, 0, 2])
+                    self.assertEqual(destination(reader.pages[0]), reader.pages[2].indirect_reference.idnum)
+                    self.assertEqual(destination(reader.pages[1]), reader.pages[3].indirect_reference.idnum)
+                    self.assertEqual(reader.pages[3].annotations[0].get_object()["/A"]["/URI"],
+                                     "https://github.com/pastemedia/gsl-lang")
+            export_pdf(gir, pdf)
+            self.assertFalse(any(p.annotations for p in PdfReader(pdf).pages))
+            native("pdf", src, "--out", pdf, "--page", "sources")
+            self.assertEqual(len(PdfReader(pdf).pages[0].annotations), 1)
+            data = Path(tmp) / "data.csv"
+            data.write_text("name\nAlpha\nBeta\n")
+            native("batch", src, "--data", data, "--out", pdf)
+            reader = PdfReader(pdf, strict=True)
+            self.assertEqual(destination(reader.pages[4]), reader.pages[6].indirect_reference.idnum)
+
     def test_final_navigation_after_pagination(self):
         src = ROOT / "examples/adaptive/contents.gsl"
         doc = json.loads(native("gir", src))["document"]

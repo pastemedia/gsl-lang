@@ -141,6 +141,10 @@ class GIRNode:
     grayscale: bool = False
     blur_mm: float = 0.0
     clip_radius_mm: float = 0.0
+    bookmark_level: int = 0
+    href: str = ""
+    link_page: int = 0
+    line_links: List[int] = field(default_factory=list)
     # Hierarchy
     children: List["GIRNode"] = field(default_factory=list)
     source_span: Optional[SourceSpan] = None
@@ -215,6 +219,9 @@ class GIRNode:
                 "resolved_font_path": self.resolved_font_path,
                 "font_is_fallback": self.font_is_fallback,
             }
+            for key in ("bookmark_level", "href", "link_page", "line_links"):
+                if getattr(self, key):
+                    d["text"][key] = getattr(self, key)
         if self.kind == "image":
             d["image"] = {
                 "src": self.src,
@@ -286,6 +293,10 @@ class GIRNode:
             font_size_pt=text.get("font_size_pt", 12.0),
             font_weight=text.get("font_weight", 400),
             line_height=text.get("line_height", 1.25),
+            bookmark_level=text.get("bookmark_level", 0),
+            href=text.get("href", ""),
+            link_page=text.get("link_page", 0),
+            line_links=text.get("line_links", []),
             text_align=text.get("text_align", "left"),
             overflow=text.get("overflow", "visible"),
             letter_spacing_pt=float(text.get("letter_spacing_pt", 0.0)),

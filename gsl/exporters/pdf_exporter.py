@@ -439,12 +439,15 @@ def export_pdf(
     include_bleed: bool = True,
     crop_marks: Optional[bool] = None,
     validator: Optional[str] = None,
-    *, strict: bool = False,
+    *, strict: bool = False, interactive: bool = False,
 ) -> Path:
     from ..icc import output_profile
     from ..preflight import enforce_output
     gir.page_at(0)
-    icc_path, _ = output_profile(gir)
+    if interactive and validator:
+        raise GSLError([Diagnostic("GSL-EXP-002", "error", "Interactive PDF cannot use PDF/X validation")])
+    if not interactive:
+        icc_path, _ = output_profile(gir)
     enforce_output(gir, strict=strict or bool(validator))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -510,7 +513,10 @@ def export_pdf(
             added_page = writer.add_page(p)
             resources.attach(writer, added_page)
 
-        _attach_pdfx4_output_intent(writer, icc_path=icc_path)
+        from .pdf_navigation import attach_navigation
+        attach_navigation(writer, gir.pages, page_box_specs, interactive)
+        if not interactive:
+            _attach_pdfx4_output_intent(writer, icc_path=icc_path)
 
         # Stage on the destination filesystem so rejection leaves prior artwork intact.
         with tempfile.TemporaryDirectory(dir=out.parent) as stage:

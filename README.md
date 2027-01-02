@@ -71,6 +71,17 @@ rust-core/target/debug/gsl-cli pdf examples/adaptive/contents.gsl --out guide.pd
 
 Mark headings with `heading-level: 1;` through `6` and add an empty text frame with `toc: true;`. Use `page-number: both;` for the current page and total. Use `page-ref: dawn;` to append the final page number of the object named `dawn`. See [publishing fields](spec/gsl-0.8.md#contents-and-page-references).
 
+### Reader PDFs and notes
+
+Open **Reader** in Rust Studio to try the [lake fieldbook](examples/adaptive/reader.gsl). Its two contents pages link to the final page numbers. Headings become nested PDF bookmarks. Select **reading** on page 3 to edit the text and footnote, or **project** on page 4 to change the web address. **Apply** updates the source and preview together.
+
+```sh
+rust-core/target/debug/gsl-cli pdf examples/adaptive/reader.gsl --out reader.pdf
+python3 -m gsl export examples/adaptive/reader.gsl --format pdf --interactive --out reader-python.pdf
+```
+
+Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnotes: true;` in a separate frame on each page with notes and `endnotes: true;` in a single frame for the document. See [notes and PDF links](spec/gsl-0.8.md#notes-and-pdf-links) for the syntax and print behavior.
+
 ## Native variable-data printing
 
 Build one PDF with a personalized copy of every template page for each CSV or JSON record.

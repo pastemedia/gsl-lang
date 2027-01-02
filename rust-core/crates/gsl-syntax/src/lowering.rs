@@ -243,6 +243,15 @@ fn scope_references(nodes: &mut [NodeAst], id: &str) -> Result<(), String> {
     let names: HashSet<_> = nodes.iter().map(|n| n.id.clone()).collect();
     for n in nodes {
         for p in &mut n.props {
+            if p.key == "href" {
+                if let Some(target) = crate::string_content(&p.value)
+                    .strip_prefix('#')
+                    .filter(|t| names.contains(*t))
+                {
+                    p.value = format!("\"#{id}__{target}\"");
+                }
+                continue;
+            }
             if matches!(p.key.as_str(), "next-frame" | "page-ref") && names.contains(&p.value) {
                 p.value = format!("{id}__{}", p.value);
                 continue;

@@ -1,0 +1,22 @@
+@version 0.8;
+document fieldbook {
+  size: 120mm 100mm;
+  page contents {
+    text cover { at: 10mm 8mm; size: 100mm 14mm; font-size: 23pt; font-weight: 700; fill: #126459; content: "Lake fieldbook"; }
+    text entries { at: 10mm 32mm; size: 100mm 17mm; font-size: 14pt; line-height: 1.5; toc: true; paginate: true; }
+    text index_number { at: 10mm 85mm; size: 100mm 8mm; text-align: right; page-number: both; }
+  }
+  page survey {
+    text dawn { at: 10mm 9mm; size: 100mm 10mm; font-size: 17pt; fill: #126459; heading-level: 1; content: "First light"; }
+    text reading { at: 10mm 23mm; size: 100mm 16mm; content: "We measure the water at dawn."; footnote: "Measurements are taken at the pier."; }
+    text midday { at: 10mm 42mm; size: 100mm 10mm; font-size: 15pt; fill: #126459; heading-level: 2; content: "Midday"; }
+    text record { at: 10mm 55mm; size: 100mm 15mm; content: "We compare the two readings."; endnote: "See the seasonal observation log."; }
+    text below { at: 10mm 80mm; size: 100mm 14mm; font-size: 9pt; footnotes: true; }
+  }
+  page sources {
+    text closing { at: 10mm 9mm; size: 100mm 12mm; font-size: 17pt; fill: #126459; heading-level: 1; content: "Notes and sources"; }
+    text notes { at: 10mm 25mm; size: 100mm 22mm; endnotes: true; }
+    text project { at: 10mm 54mm; size: 85mm 9mm; fill: #1665aa; content: "Open the GSL repository"; href: "https://github.com/pastemedia/gsl-lang"; }
+    text back { at: 10mm 70mm; size: 85mm 9mm; fill: #1665aa; content: "Return to page "; page-ref: dawn; }
+  }
+}

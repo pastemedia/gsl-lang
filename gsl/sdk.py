@@ -77,10 +77,10 @@ class GSLProject:
         return export_svg(gir, out_path, page_index=page_index, include_bleed=include_bleed, strict=strict)
 
     def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None,
-                   *, validator: Optional[str] = None, strict: bool = False) -> Path:
+                   *, validator: Optional[str] = None, strict: bool = False, interactive: bool = False) -> Path:
         gir = self.compile(strict=True) if strict or validator else self.gir
         return export_pdf(gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks,
-                          validator=validator, strict=strict)
+                          validator=validator, strict=strict, interactive=interactive)
 
     def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False,
                    page_index: int = 0, *, strict_codes: bool = False, verify_codes: bool = False,

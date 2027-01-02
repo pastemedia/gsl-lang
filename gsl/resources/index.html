@@ -192,10 +192,13 @@
   #artboardControls { flex-wrap: wrap; gap: 6px; }
   .rust #btnFormat, .rust .toggle, .rust #aiTools,
   .rust [data-view="critique"], [hidden] { display: none !important; }
-  #objectPanel { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); font-size:12px; }
+  #objectPanel { max-height:38vh; overflow:auto; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); font-size:12px; }
   #objectPanel input { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; width:82px; padding:6px; }
   #objectList { max-width:180px; }
-  #typePanel { display:flex; flex:1 0 100%; gap:8px; align-items:center; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:8px; }
+  #objectPanel textarea { background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:5px;vertical-align:middle;resize:vertical;width:210px; }
+  #objectPanel input[data-key="href"] { width:180px; }
+  #objectPanel input[type="color"] { padding:2px;width:44px; }
+  #paintPanel, #typePanel { display:flex; flex:1 0 100%; gap:8px; align-items:center; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:8px; }
   #typePanel input { width:64px; }
   #typePanel #typeFamily { width:130px; }
   #typePanel :disabled { opacity:0.55; }
@@ -322,7 +325,16 @@
       </select>
       <button class="primary" id="moveObject">Apply</button>
       <output id="objectSize"></output>
+      <div id="paintPanel" role="group" aria-label="Appearance" hidden>
+        <label>Fill <input data-key="fill" type="color"></label>
+        <label>Opacity <input data-key="opacity" type="number" min="0" max="1" step="any" required></label>
+        <label>Rotation (°) <input data-key="rotate" type="number" min="-360" max="360" step="any" required></label>
+      </div>
       <div id="typePanel" role="group" aria-label="Typography" hidden>
+        <label>Text <textarea data-key="content" rows="2"></textarea></label>
+        <label>Link <input data-key="href" placeholder="#target or https://…"></label>
+        <label>Footnote <textarea data-key="footnote" rows="2" required></textarea></label>
+        <label>Endnote <textarea data-key="endnote" rows="2" required></textarea></label>
         <label>Family <input id="typeFamily" data-key="font-family" list="fontNames" required></label>
         <datalist id="fontNames"><option>Noto Sans</option><option>Noto Serif</option><option>DejaVu Sans</option><option>DejaVu Serif</option><option>Liberation Sans</option></datalist>
         <label>Size (pt) <input data-key="font-size" type="number" min="0.1" max="1000" step="any" required></label>
@@ -1274,7 +1286,7 @@ async function compileViaServerOrOffline() {
           page.layers.forEach(l => l.nodes.forEach(indexFrame));
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
-          if (nativeStudio) listObjects(page, j.resizable, j.typography);
+          if (nativeStudio) listObjects(page, j.resizable, j.typography, j.literals);
           girOut.textContent = JSON.stringify(j.gir, null, 2);
           const doc = j.gir && j.gir.document ? j.gir.document : null;
           if (doc && doc.size_mm) {
@@ -1494,22 +1506,26 @@ function resizeHandle(frame) {
   };
 }
 const typePanel = document.getElementById("typePanel");
-const typeFields = [...typePanel.querySelectorAll("[data-key]")];
-const textStyles = new Map();
+const paintPanel = document.getElementById("paintPanel");
+const typeFields = [...objectPanel.querySelectorAll("[data-key]")];
+const objectStyles = new Map();
 let typeKeys = {};
 function showType(id) {
-  const text = textStyles.get(id);
+  const style = objectStyles.get(id);
+  const text = style?.text;
   const keys = Object.hasOwn(typeKeys,id) ? typeKeys[id] : [];
   typePanel.hidden = !text;
+  paintPanel.hidden = !style || !keys.includes("opacity") && !keys.includes("fill") && !keys.includes("rotate");
   for (const input of typeFields) {
     const key = input.dataset.key;
-    input.disabled = !text || !keys.includes(key);
+    input.disabled = !style || !keys.includes(key);
+    if (["footnote","endnote","content","href"].includes(key)) input.parentElement.hidden = input.disabled;
     const prop = key.replace("-","_") + (["font-size","letter-spacing"].includes(key) ? "_pt" : "");
-    const value = text?.[prop];
+    const value = style?.[key] ?? text?.[prop];
     input.value = typeof value === "number" ? Number(value.toFixed(5)) : value ?? "";
     input.dataset.original = input.value;
   }
-  return !!text && keys.length > 0;
+  return !!style && keys.length > 0;
 }
 function inspectObject(id) {
   objectList.value = id;
@@ -1540,9 +1556,9 @@ alignPage.onchange = () => {
   objectPanel.oninput?.();
   objectPanel.requestSubmit();
 };
-function listObjects(page, sizes, typography) {
+function listObjects(page, sizes, typography, literals) {
   typeKeys = typography;
-  textStyles.clear();
+  objectStyles.clear();
   trimBox = page.trim_box;
   topLevel = new Set(page.layers.flatMap(l => l.nodes.map(n => n.id)));
   resizable = new Set(sizes);
@@ -1552,7 +1568,10 @@ function listObjects(page, sizes, typography) {
     const group = document.createElement("optgroup");
     group.label = layer.id || "Page";
     function add(node, prefix) {
-      if (node.id && node.text) textStyles.set(node.id,node.text);
+      if (node.id) {
+        const fill = node.fill?.space === "rgb" ? "#" + node.fill.channels.map(c => Math.round(c).toString(16).padStart(2,"0")).join("") : "#000000";
+        objectStyles.set(node.id,{ text:node.text, fill, opacity:node.opacity, rotate:node.rotate_deg, ...literals?.[node.id] });
+      }
       if (node.id) group.append(new Option(prefix + node.id, node.id));
       for (const child of node.children || []) add(child, prefix + "↳ ");
     }
@@ -1577,7 +1596,7 @@ objectPanel.onsubmit = event => {
   for (const input of typeFields) {
     if (input.disabled || input.value === input.dataset.original) continue;
     const key = input.dataset.key;
-    changes[key] = input.value + (["font-size","letter-spacing"].includes(key) ? "pt" : "");
+    changes[key] = input.value + (key === "rotate" ? "deg" : ["font-size","letter-spacing"].includes(key) ? "pt" : "");
   }
   if (Object.keys(changes).length)
     editFrame({id, request:previewRequest, source:renderedSource, revision:renderedRevision}, changes);

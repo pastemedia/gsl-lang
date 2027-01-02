@@ -1131,6 +1131,51 @@
       "min": 1,
       "description": "Minimum lines reserved after a paragraph split in linked text."
     },
+    "footnote": {
+      "type": "string",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Page-local note on a text frame"
+    },
+    "endnote": {
+      "type": "string",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Document note on a text frame"
+    },
+    "footnotes": {
+      "type": "boolean",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Collect numbered notes on this page"
+    },
+    "endnotes": {
+      "type": "boolean",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Collect document notes in order"
+    },
+    "href": {
+      "type": "string",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Web URL or internal #target for text"
+    },
     "heading-level": {
       "type": "number",
       "min": 1,

@@ -12,8 +12,7 @@ use std::time::SystemTime;
 pub(super) fn setup(
     pdf: &mut Pdf,
     alloc: &mut Ref,
-    catalog: Ref,
-    pages: Ref,
+    (catalog, pages, outlines): (Ref, Ref, Option<Ref>),
     profiles: &Profiles,
     title: &str,
     layout: Option<&super::impose::Plan>,
@@ -63,6 +62,9 @@ pub(super) fn setup(
     });
     let mut cat = pdf.catalog(catalog);
     cat.pages(pages);
+    if let Some(root) = outlines {
+        cat.outlines(root);
+    }
     if let Some(plan) = layout {
         plan.preferences(&mut cat, profiles.pdfx);
     }

@@ -81,6 +81,8 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         "resizable":positions.iter().filter_map(|(id,g)|g.size.is_some().then_some(id)).collect::<Vec<_>>(),"gir":gir});
     if patch {
         result["source"] = json!(source)
+    } else {
+        result["literals"] = json!(edits::literals(source, &positions));
     }
     Ok(result)
 }
@@ -209,7 +211,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
             _ => return Err(format!("Unexpected Studio option {arg}").into()),
         }
     }
-    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
+    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Reader":include_str!("../../../../examples/adaptive/reader.gsl"),"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
         "Workshop pass":include_str!("../../../../examples/vdp_certificates/pass.gsl"),
         "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
@@ -282,6 +284,38 @@ mod tests {
             body["patches"][0]["property"] = json!(key);
             body["patches"][0]["value"] = json!(value);
             assert!(compile(&body, true, None).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn edit_reader_uses_authored_text_and_validates_appearance() {
+        let src = include_str!("../../../../examples/adaptive/reader.gsl");
+        let initial = compile(&json!({"source":src,"page":2}), false, None).unwrap();
+        assert_eq!(
+            initial["literals"]["reading"]["content"],
+            "We measure the water at dawn."
+        );
+        let mut body = json!({"source":src,"page":2,"expected_revision":initial["revision"],"patches":[
+            {"op":"set-prop","node_id":"reading","property":"content","value":"Water"},
+            {"op":"set-prop","node_id":"reading","property":"fill","value":"#1280af"},
+            {"op":"set-prop","node_id":"reading","property":"rotate","value":"5deg"},
+            {"op":"set-prop","node_id":"reading","property":"opacity","value":"0.6"},
+            {"op":"set-prop","node_id":"reading","property":"href","value":"#sources"}]});
+        let result = compile(&body, true, None).unwrap();
+        let node = &result["gir"]["document"]["pages"][2]["layers"][0]["nodes"][1];
+        assert_eq!(node["text"]["content"], "Water [1]");
+        assert_eq!(node["text"]["link_page"], 4);
+        assert_eq!(node["fill"]["channels"], json!([18, 128, 175]));
+        assert_eq!(node["rotate_deg"], 5.);
+        assert_eq!(node["opacity"], 0.6);
+        for (index, value) in ["bad\";", "#abc", "infdeg", "2", "file:///etc"]
+            .iter()
+            .enumerate()
+        {
+            let original = body["patches"][index]["value"].take();
+            body["patches"][index]["value"] = json!(value);
+            assert!(compile(&body, true, None).is_err());
+            body["patches"][index]["value"] = original;
         }
     }
 

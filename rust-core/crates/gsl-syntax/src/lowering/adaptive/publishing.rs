@@ -1,6 +1,8 @@
 //! Measure in a 128-unit em, matching the SVG outline renderer. Line offsets
 //! are UTF-8 byte indices into the original story, including paragraph breaks.
+mod contents;
 pub(super) mod navigation;
+mod notes;
 use super::{get, length, pair, set, DocumentAst, NodeAst};
 use cosmic_text::{
     Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
@@ -406,6 +408,9 @@ impl Composer {
                         );
                     }
                     found = true;
+                    if get(&n.props, "toc").is_some() {
+                        continue;
+                    }
                     n.props.retain(|p| p.key != "paginate");
                     let [w, h] = dimensions(n)?;
                     let capacity = (h / metrics(n)?.1 + 1e-8) as usize;
@@ -469,7 +474,9 @@ impl Composer {
     }
 
     pub(super) fn stories(&mut self, doc: &mut DocumentAst) -> Result<(), String> {
+        notes::resolve(doc)?;
         self.paginate(doc)?;
+        contents::expand(doc, self)?;
         navigation::resolve(doc)?;
         let mut frames = HashMap::new();
         let mut links = HashMap::new();
@@ -552,6 +559,17 @@ impl Composer {
             resize(n, w, height)
         }
         let lines = layout.lines(&transformed(n));
+        if get(&n.props, "@toc").is_some() {
+            let mut pages = vec![];
+            for entry in transformed(n).lines() {
+                let (_, target) = entry
+                    .rsplit_once('·')
+                    .ok_or("Missing contents destination")?;
+                let rows = self.layout(n, entry, w)?.starts.len();
+                pages.extend(std::iter::repeat_n(target.trim().to_owned(), rows));
+            }
+            set(&mut n.props, "@link-pages", pages.join(" "));
+        }
         n.props.retain(|p| {
             !matches!(
                 p.key.as_str(),

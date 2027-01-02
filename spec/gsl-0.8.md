@@ -141,11 +141,31 @@ text pointer { size: 80mm 8mm; content: "See page "; page-ref: chapter_title; }
 ```
 
 - `heading-level` accepts integers 1 through 6 on nonempty plain text. The contents list follows document order. Each deeper level adds two spaces of indentation.
-- `toc: true` generates one line per heading with its final page number. Use an empty frame with enough room or automatic height. A long list may wrap. The list itself does not create pages.
+- `toc: true` generates one line per heading with its final page number. Use an empty frame with enough room or automatic height. A long entry may wrap.
+- For multi-page contents, use `toc: true; paginate: true;` in one named top-level text frame with a fixed size. The compiler keeps each entry together, repeats page numbering and recalculates destinations as pages are inserted. An entry taller than the frame causes an error. Only one contents frame per document may paginate.
 - `page-number` accepts `current`, `total` or `both` (for example, `3 / 4`). A top-level numbering frame repeats on the automatic continuation pages of its source page. Add a numbering frame to each authored page that needs one, directly or through a master. The legacy `{{page_number}}` placeholder still uses the authored page index.
 - `page-ref` takes a page or object identifier. Forward references work. Unknown targets fail compilation. Both numbering and references append the number to any existing text, including any space at the end of the prefix.
 
-Use one field per plain text frame. Keep these frames separate from spans, columns, linked frames and the paginating story. The compiler emits resolved text into GIR. References are printed page numbers and do not create PDF links.
+Use one publishing field per plain text frame. Keep these frames separate from spans, columns, linked frames and the paginating story. The compiler emits resolved text and navigation data into GIR.
+
+## Notes and PDF links
+
+The [Reader example](../examples/adaptive/reader.gsl) combines both kinds of notes with a two-page contents list.
+
+```gsl
+text reading { at: 10mm 10mm; size: 90mm 12mm; content: "Water level"; footnote: "Measured at the pier."; }
+text summary { at: 10mm 25mm; size: 90mm 12mm; content: "Seasonal trend"; endnote: "Based on the annual log."; }
+text back { at: 10mm 40mm; size: 90mm 10mm; content: "Return to water level"; href: "#reading"; }
+text web { at: 10mm 55mm; size: 90mm 10mm; content: "Project"; href: "https://github.com/pastemedia/gsl-lang"; }
+text below { at: 10mm 75mm; size: 90mm 12mm; footnotes: true; }
+text notes { at: 10mm 90mm; size: 90mm 12mm; endnotes: true; }
+```
+
+Each quoted note appends a marker like `[1]` to the end of the source text frame. Footnotes restart at 1 on each page. Endnotes count across the document. Place one empty top-level footnotes frame on each page that needs one and one empty top-level endnotes frame anywhere in the document if it has endnotes. These frames control placement and typography. Endnotes support `paginate: true;`. Missing or duplicate collection frames are errors.
+
+Ordinary native PDF export creates nested bookmarks from heading levels and clickable destinations for contents entries and page references. Use a quoted `href` for an HTTP or HTTPS URL or a page or object ID prefixed with `#`. Internal links open the containing page. Give linked text a positive width and height. The whole frame is clickable, except that contents entries link by line. A single-page export omits destinations outside the selection. Batch links stay inside each record.
+
+Python uses `gsl export --format pdf --interactive` or `GSLProject.export_pdf(path, interactive=True)` for these links. This mode omits PDF/X metadata and cannot be combined with PDF/X validation. Print PDFs retain the printed references. PDF/X and imposed sheets omit clickable annotations.
 
 ## Vector geometry and masks
 
@@ -194,6 +214,7 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 - Choose **Poster** and select the `square` variant to see the grid reflow. Clear the variant to return to the base design.
 - Choose **Motion** and press **Play**, pause or scrub the ten-second timeline. The gold band crosses the center at one second.
+- Choose **Reader** to edit literal text, existing footnotes or endnotes, and text links. Studio displays the authored text before generated numbers and markers. The appearance controls for text and vector shapes accept a solid RGB fill, opacity between 0 and 1, and rotation from −360° to 360°. Choose **Apply** to commit multiple changes as one undo step.
 - Choose **Contents** and select a text frame under **Layers** to edit typography. Family takes one font name. Size and tracking use points, weight uses 100–900, and line height is a multiplier from 0.5 to 5. Select left, center or right alignment. **Apply** commits the changed fields together, and **Undo** restores the previous source. Missing properties are inserted into the text block. Computed expressions, generated copies, variants and timeline samples are read-only.
 - Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Use **Layers** to select a named object on the current page and inspect its dimensions. Enter X and Y in millimetres and choose **Apply** to place it precisely. Both dragging and numeric edits update the source and share its undo history. For literal `size` pairs, edit W and H in millimetres. A blue corner handle on eligible top-level frames snaps to 0.5 mm during resizing. **Align to page** aligns the unrotated frame to the trim edges or centers it on one axis. Alignment applies pending size and position edits together. Undo restores both. Edit computed positions and managed children in the source pane.
 

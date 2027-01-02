@@ -87,6 +87,32 @@ class Layout(unittest.TestCase):
 
 
 class Publishing(unittest.TestCase):
+    def test_reader_notes_and_links(self):
+        source = """@version 0.8; document d {size:100mm 100mm;
+        page p {text a {size:60mm 10mm;content:"A";footnote:"First";}
+                text b {size:60mm 10mm;content:"B";footnote:"Second";}
+                text c {size:60mm 10mm;content:"C";endnote:"One";}
+                text x {size:60mm 20mm;footnotes:true;}}
+        page q {text e {size:60mm 10mm;content:"E";footnote:"Third";href:"#a";}
+                text f {size:60mm 10mm;content:"F";endnote:"Two";}
+                text y {size:60mm 10mm;footnotes:true;}
+                text z {size:60mm 6mm;endnotes:true;paginate:true;}}
+        }"""
+        doc = GIRDocument.from_json(GSLProject(source).compile(True).to_json())
+        self.assertEqual(len(doc.pages), 3)
+        self.assertEqual(doc.pages[0].layers[0].nodes[-1].content, "[1] First\n[2] Second")
+        nodes = doc.pages[1].layers[0].nodes
+        self.assertEqual(nodes[0].link_page, 1)
+        self.assertEqual([n.content for n in nodes], ["E [1]", "F [2]", "[1] Third", "[1] One"])
+        self.assertEqual(doc.pages[2].layers[0].nodes[0].content, "[2] Two")
+
+    def test_reader_invalid_fields(self):
+        for setting in ('footnote: "missing";', 'endnote: "missing";', 'href: "#missing";',
+                        'href: "javascript:alert(1)";', 'href: "https://";', 'footnotes: false;',
+                        'toc: true; href: "#p";', 'footnotes: true; endnotes: true;'):
+            with self.subTest(setting=setting), self.assertRaises(GSLError):
+                compile_nodes(f"text t {{ size: 45mm 20mm; {setting} }}")
+
     def test_navigation_validation(self):
         for setting in ("page-ref: missing;", "heading-level: 0;", "page-number: odd;",
                         "page-number: both; paginate: true;", 'toc: true; content: "manual";'):

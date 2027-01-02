@@ -4,10 +4,15 @@ from dataclasses import replace
 import math
 import re
 
-from .ast_nodes import IdentValue, NumberValue
+from .ast_nodes import IdentValue, NumberValue, StringValue
 from .diagnostics import Diagnostic, GSLError
 from .layout import keyword
 from .typography import layout, wrap
+
+
+def valid_web_link(url):
+    return (isinstance(url, str) and url.isascii() and url.isprintable() and "\\" not in url
+            and re.fullmatch(r"https?://[^/?#\s]+[^\s]*", url) is not None)
 
 
 def reject(node, message):
@@ -76,10 +81,132 @@ def repeat_numbers(page, layers, suffix, compiler):
                 layer.nodes.extend(copies)
 
 
+def collect_notes(pages, compiler):
+    ends, end_frame = [], None
+    for page in pages:
+        feet, foot_frame = [], None
+        top = [n for layer in page.layers for n in layer.nodes]
+        local = {id(n) for n in top}
+        stack = top[::-1]
+        while stack:
+            node = stack.pop()
+            stack.extend(reversed(node.children))
+            fields = compiler.layout_fields.get(id(node), {})
+            keys = fields.keys() & {"footnote", "endnote", "footnotes", "endnotes"}
+            if not keys:
+                continue
+            key = keys.pop()
+            if (keys or fields.keys() & {"heading-level", "toc", "page-number", "page-ref",
+                                        "columns", "next-frame"} or node.kind != "text"
+                    or (key != "endnotes" and keyword(fields, "paginate", "false", ("true", "false")) == "true")):
+                reject(node, "Use a plain text frame for notes")
+            values = fields[key].values
+            if key in ("footnote", "endnote"):
+                if len(values) != 1 or not isinstance(values[0], StringValue) or not values[0].value.strip():
+                    reject(node, f"Expected a quoted {key}")
+                notes = feet if key == "footnote" else ends
+                number = len(notes) + 1
+                notes.append(f"[{number}] {values[0].value}")
+                node.content += f" [{number}]"
+                compiler.remeasure(node, final=True)
+            else:
+                if id(node) not in local or node.content or keyword(fields, key, "", ("true",)) != "true":
+                    reject(node, "Use an empty top-level note collection frame")
+                if key == "footnotes":
+                    if foot_frame:
+                        reject(node, "Duplicate footnotes frame")
+                    foot_frame = node
+                else:
+                    if end_frame:
+                        reject(node, "Duplicate endnotes frame")
+                    end_frame = node
+        if feet and not foot_frame:
+            reject(top[0], "Missing footnotes frame")
+        if foot_frame:
+            foot_frame.content = "\n".join(feet)
+            compiler.remeasure(foot_frame, final=True)
+    if ends and not end_frame:
+        reject(node, "Missing endnotes frame")
+    if end_frame:
+        end_frame.content = "\n".join(ends)
+        compiler.remeasure(end_frame)
+
+
+def contents_text(node, lines, compiler):
+    node.content = "\n".join(lines)
+    node.font_features = node.font_features or "kern=1"
+    node.line_links = []
+    for line in lines:
+        target = int(line.rsplit("·", 1)[1])
+        node.line_links.extend([target] * len(wrap(replace(node, content=line))))
+    compiler.remeasure(node, final=True)
+
+
+def expand_contents(pages, compiler):
+    frames = []
+    headings = []
+    for i, page in enumerate(pages):
+        for layer in page.layers:
+            stack = layer.nodes[::-1]
+            while stack:
+                node = stack.pop()
+                stack.extend(reversed(node.children))
+                fields = compiler.layout_fields.get(id(node), {})
+                if "toc" in fields and keyword(fields, "paginate", "false", ("true", "false")) == "true":
+                    if (node.content or node.kind != "text" or node not in layer.nodes or
+                            keyword(fields, "toc", "", ("true",)) != "true" or
+                            fields.keys() & {"heading-level", "page-number", "page-ref", "next-frame", "columns"}):
+                        reject(node, "Use one empty top-level contents frame")
+                    frames.append((i, page, layer, node))
+                if "heading-level" in fields:
+                    values = fields["heading-level"].values
+                    if (len(values) != 1 or not isinstance(values[0], NumberValue)
+                            or values[0].raw not in ("1", "2", "3", "4", "5", "6")):
+                        reject(node, "Invalid heading level")
+                    headings.append(("  " * (int(values[0].value)-1) + " ".join(node.content.split()), i))
+    if not frames:
+        return
+    index, page, layer, frame = frames[0]
+    if len(frames) != 1 or frame.w_mm <= 0 or line_mm(frame) <= 0 or frame.h_mm < line_mm(frame):
+        reject(frame, "Use one fixed contents frame that fits at least one line")
+    capacity = math.floor(frame.h_mm / line_mm(frame) + 1e-8)
+    shift = 0
+    frame.font_features = frame.font_features or "kern=1"
+    for _ in range(16):
+        chunks, used = [[]], 0
+        for title, i in headings:
+            line = f"{title}  ·  {i + 1 + (shift if i > index else 0)}"
+            rows = len(wrap(replace(frame, content=line)))
+            if rows > capacity:
+                reject(frame, "A contents entry exceeds the frame")
+            if used + rows > capacity:
+                chunks.append([])
+                used = 0
+            chunks[-1].append(line)
+            used += rows
+        if len(chunks) == shift + 1:
+            break
+        shift = len(chunks) - 1
+    else:
+        reject(frame, "Contents page count did not stabilize")
+    for j, entries in enumerate(chunks):
+        node = frame
+        if j:
+            suffix = f"__p{j+1}"
+            if any(p.id == page.id + suffix for p in pages):
+                reject(frame, "Duplicate generated page ID")
+            node = replace(frame, id=frame.id + suffix)
+            layers = [replace(layer, id=layer.id if layer.id == "default" else layer.id + suffix, nodes=[node])]
+            repeat_numbers(page, layers, suffix, compiler)
+            pages.insert(index+j, replace(page, id=page.id + suffix, layers=layers, master=None))
+        contents_text(node, entries, compiler)
+
+
 def resolve_navigation(pages, compiler):
     """Collect anchors in reading order, then resolve forward references."""
     targets, headings, generated = {}, [], []
     ambiguous = set()
+    links = []
     for number, page in enumerate(pages, 1):
         if page.id in targets:
             ambiguous.add(page.id)
@@ -92,6 +219,14 @@ def resolve_navigation(pages, compiler):
                 ambiguous.add(node.id)
             targets[node.id] = number
             fields = compiler.layout_fields.get(id(node), {})
+            if "href" in fields:
+                values = fields["href"].values
+                if (node.kind != "text" or "page-ref" in fields or "toc" in fields or len(values) != 1
+                        or not isinstance(values[0], StringValue)):
+                    reject(node, "Use a quoted href on text without page-ref or toc")
+                links.append((node, values[0].value))
+            if "toc" in fields and keyword(fields, "paginate", "false", ("true", "false")) == "true":
+                continue
             keys = fields.keys() & {"heading-level", "toc", "page-number", "page-ref"}
             if not keys:
                 continue
@@ -107,21 +242,30 @@ def resolve_navigation(pages, compiler):
                 if (not isinstance(level, NumberValue) or level.unit or level.raw not in
                         ("1", "2", "3", "4", "5", "6") or not node.content.strip()):
                     reject(node, "Expected heading-level 1 through 6 and a title")
+                node.bookmark_level = int(level.value)
                 title = " ".join(node.content.split())
                 headings.append("  " * (int(level.value) - 1) + f"{title}  ·  {number}")
             else:
                 if not isinstance(values[0], IdentValue):
                     reject(node, f"Expected identifier for {key}")
                 generated.append((node, number, key, values[0].name))
-    contents = "\n".join(headings)
+    for node, url in links:
+        if url.startswith("#") and url[1:] in targets and url[1:] not in ambiguous:
+            node.link_page = targets[url[1:]]
+        elif valid_web_link(url):
+            node.href = url
+        else:
+            reject(node, "Expected an HTTP or HTTPS link or a known #target")
     for node, number, key, value in generated:
         if key == "toc":
             if value != "true" or node.content:
                 reject(node, "Use toc: true on an empty frame")
-            node.content = contents
+            contents_text(node, headings, compiler)
+            continue
         elif key == "page-ref":
             if value not in targets or value in ambiguous:
                 reject(node, f"Unknown or ambiguous page-ref target '{value}'")
+            node.link_page = targets[value]
             node.content += str(targets[value])
         else:
             formats = {"current": str(number), "total": str(len(pages)), "both": f"{number} / {len(pages)}"}
@@ -142,12 +286,16 @@ def paginate(pages, compiler):
                 fields = compiler.layout_fields.get(id(frame), {})
                 if keyword(fields, "paginate", "false", ("true", "false")) != "true":
                     continue
+                if found:
+                    reject(frame, "Use one paginated text frame per page")
+                found = True
+                if "toc" in fields:
+                    continue
                 if fields.keys() & {"heading-level", "toc", "page-number", "page-ref"}:
                     reject(frame, "Generated fields cannot paginate")
-                if (found or frame.kind != "text" or not frame.id or "next-frame" in fields
+                if (frame.kind != "text" or not frame.id or "next-frame" in fields
                         or "columns" in fields or frame.w_mm <= 0 or line_mm(frame) <= 0):
                     reject(frame, "Use one fixed plain paginated text frame per page")
-                found = True
                 capacity = math.floor(frame.h_mm / line_mm(frame) + 1e-8)
                 if capacity < 1:
                     reject(frame, "Paginated frame is shorter than one line")
@@ -187,7 +335,9 @@ def paginate(pages, compiler):
 
 
 def thread_frames(pages, compiler):
+    collect_notes(pages, compiler)
     paginate(pages, compiler)
+    expand_contents(pages, compiler)
     resolve_navigation(pages, compiler)
     frames = {}
     links = {}

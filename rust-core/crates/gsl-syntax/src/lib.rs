@@ -564,6 +564,13 @@ fn parse_document_inner(
     Err("No @doc block found in GSL source".into())
 }
 
+/// Only web URLs may become external PDF actions, including from imported GIR.
+pub fn valid_web_link(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("https://").or_else(|| value.strip_prefix("http://")) else { return false };
+    !rest.split(['/', '?', '#']).next().unwrap_or("").is_empty()
+        && value.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

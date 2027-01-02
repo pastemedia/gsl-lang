@@ -3,6 +3,7 @@ mod batch;
 mod color;
 mod impose;
 mod managed;
+mod navigation;
 use moxcms::RenderingIntent;
 mod press;
 mod separate;
@@ -53,13 +54,28 @@ impl Job<'_> {
         let mut alloc = Ref::new(1);
         let catalog = alloc.bump();
         let pages = alloc.bump();
+        let interactive = self.layout.is_none() && !self.profiles.is_some_and(|p| p.pdfx);
+        let page_refs: Vec<_> = (0..self.doc.pages.len())
+            .map(|i| {
+                (self.layout.is_none() && selected.is_none_or(|s| s == i)).then(|| alloc.bump())
+            })
+            .collect();
+        let outlines = if self.layout.is_none() {
+            navigation::outline(
+                &mut pdf,
+                &mut alloc,
+                &self.gir["document"]["pages"],
+                &page_refs,
+            )
+        } else {
+            None
+        };
         let mut registry = press::Registry::default();
         if let Some(profiles) = self.profiles {
             managed::setup(
                 &mut pdf,
                 &mut alloc,
-                catalog,
-                pages,
+                (catalog, pages, outlines),
                 profiles,
                 self.gir["document"]["id"].as_str().unwrap_or("GSL"),
                 self.layout,
@@ -77,6 +93,9 @@ impl Job<'_> {
         } else {
             let mut cat = pdf.catalog(catalog);
             cat.pages(pages);
+            if let Some(root) = outlines {
+                cat.outlines(root);
+            }
             if let Some(plan) = self.layout {
                 plan.preferences(&mut cat, false);
             }
@@ -87,7 +106,7 @@ impl Job<'_> {
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         let mut fonts_loaded = false;
         let mut shaping_fonts = None;
-        for i in 0..self.doc.pages.len() {
+        for (i, page_ref) in page_refs.iter().enumerate() {
             if selected
                 .is_some_and(|j| i != j && !(self.layout.is_some_and(|l| l.duplex) && i == j + 1))
             {
@@ -137,7 +156,12 @@ impl Job<'_> {
                 forms.insert(i, (artwork, bleed));
                 continue;
             }
-            let page_id = alloc.bump();
+            let page_id = page_ref.ok_or("Missing PDF page")?;
+            let links = if interactive {
+                navigation::links(&mut pdf, &mut alloc, p, &page_refs, inset, h)?
+            } else {
+                vec![]
+            };
             let content_id = alloc.bump();
             kids.push(page_id);
             let mut page = pdf.page(page_id);
@@ -146,6 +170,9 @@ impl Job<'_> {
                 .media_box(Rect::new(0., 0., w, h))
                 .bleed_box(Rect::new(margin, margin, w - margin, h - margin))
                 .trim_box(Rect::new(inset, inset, w - inset, h - inset));
+            if !links.is_empty() {
+                page.annotations(links);
+            }
             let name = Name(b"Artwork");
             page.resources().x_objects().pair(name, artwork);
             page.finish();

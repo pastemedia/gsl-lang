@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from .ast_nodes import (Declaration, Directive, FunctionValue, IdentValue, Node,
-                        NumberValue, ReferenceValue, Rule)
+                        NumberValue, ReferenceValue, Rule, StringValue)
 from .expressions import resolve_math
 from .diagnostics import Diagnostic, ExitCode, GSLError
 
@@ -164,6 +164,10 @@ def lower(module, compiler):
                         if isinstance(d, Declaration):
                             if d.name in ("next-frame", "page-ref") and isinstance(d.values[0], IdentValue):
                                 d.values[0].name = names.get(d.values[0].name, d.values[0].name)
+                            if d.name == "href" and isinstance(d.values[0], StringValue):
+                                target = d.values[0].value
+                                if target.startswith("#") and target[1:] in names:
+                                    d.values[0].value = "#" + names[target[1:]]
                             pending = list(d.values)
                             while pending:
                                 v = pending.pop()
