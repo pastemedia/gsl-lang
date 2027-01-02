@@ -100,3 +100,28 @@ The request includes `protocol` (`gsl-critic-1`), `proof_id`, `intent`, `layout`
 Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center or one edge), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). The agent cannot replace copy or assets through this protocol.
 
 For each layout, GSL evaluates up to three proofs. It applies the edits as one patch to a copy, checks the result against the brief, profile, image insets and overlap rules, and requests a fresh assessment. A rejected patch leaves the prior proof eligible. The highest visually scored eligible revision represents its layout. The final ranking averages technical and visual scores equally. Inspect `visual_reviews` and `selected_review` in the report for snapshots and decisions. When no layout passes, the command returns failing JSON and publishes no directory.
+
+## Adaptive print and screen campaigns
+
+Run `gsl create examples/briefs/campaign.gsldesign --out launch` to compose a [poster, story and banner](../examples/briefs/campaign.gsldesign) from the same approved content.
+
+```gsl
+@version 0.9;
+@campaign "Opening week" {
+    output: poster 210mm 297mm 3mm;
+    output: story 1080px 1920px;
+    output: banner 1200px 628px;
+    theme: midnight;
+    headline: title "AFTER HOURS";
+    body: details "14 September";
+    action: admission "FREE ENTRY";
+}
+```
+
+Use one to sixteen uniquely named outputs. The optional fourth argument specifies print bleed in millimetres. Both dimensions must use the same unit. Each print job produces a checked PDF. Each pixel job produces an exact-size PNG without bleed. Digital dimensions use whole pixels, up to 8192 per side and 24 million pixels total. A standalone `@design` can also request `size: 1080px 1920px;`. Use an asset subdirectory for input files named `design.png`.
+
+The compiler maps screen dimensions at 96 pixels per inch. Physical constraints such as safe insets and minimum point sizes retain their units. The default screen profile checks for 96 effective ppi. A supplied brand profile takes precedence across every output. Use the generated `screen.json` during subsequent reviews of default screen jobs.
+
+Each output solves all three layouts independently. Wide formats prefer split, tall formats prefer feature and near-square formats prefer stack. A shared `prefer` overrides those preferences. Headline type uses available track width and height. Body copy, roles and subject rules remain shared. All selected layouts must pass before the campaign directory is published. On failure the returned JSON includes the results of each job.
+
+Open `campaign.json` for the selected layouts, measurements, paths and feedback. Each named subdirectory contains the corresponding proofs, report, checks, assets, resolved source and a standalone `source.gsldesign` for reproducing that format. Supply the same profile and critic settings when reproducing a job.

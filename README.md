@@ -10,6 +10,8 @@ Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose t
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
+[Compose an entire campaign](spec/gsl-0.9.md#adaptive-print-and-screen-campaigns) from one brief with independently verified print PDFs and screen PNGs.
+
 [Connect a visual critic](spec/gsl-0.9.md#visual-feedback-and-verified-corrections) with `--feedback`, a Python callback or a trusted local adapter to review proofs and request verified corrections.
 
 ## Design with an AI assistant

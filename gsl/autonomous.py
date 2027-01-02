@@ -82,6 +82,14 @@ def parse_design(source, filename="<design>"):
         elif key in ("size", "bleed", "safe-inset", "min-font-size", "contrast-all", "protect-subject"):
             if any(not isinstance(v, (StringValue, IdentValue, NumberValue)) for v in values):
                 fail("Expected simple constraint values", field)
+            if key == "size" and len(values) == 2 and all(isinstance(v, NumberValue) and v.unit == "px" for v in values):
+                w, h = values
+                if (not all(v.value.is_integer() and 1 <= v.value <= 8192 for v in values)
+                        or w.value*h.value > 24_000_000):
+                    fail("Use positive integer screen dimensions up to 8192px per side and 24 MP", field)
+                options["pixels"] = (int(w.value), int(h.value))
+                rules.append(f"size: {w.value*25.4/96:.9f}mm {h.value*25.4/96:.9f}mm;")
+                continue
             tokens = [quote(v.value) if isinstance(v, StringValue) else
                       v.name if isinstance(v, IdentValue) else v.raw + (v.unit or "") for v in values]
             rules.append(f"{key}: {' '.join(tokens)};")
@@ -96,7 +104,10 @@ def parse_design(source, filename="<design>"):
     if copy:
         rules.append("copy: " + " ".join(copy) + ";")
     brief = '@brief ' + quote(block.args[0].value) + ' {\n  ' + '\n  '.join(rules) + '\n}\n'
-    return elements, options, brief, parse_brief(brief)
+    spec = parse_brief(brief)
+    if "pixels" in options and spec.bleed:
+        fail("Screen artwork cannot specify bleed", block)
+    return elements, options, brief, spec
 
 
 def frames(items, layout, spec):
@@ -131,7 +142,7 @@ def compose(items, spec, theme, layout, sizes=None, scales=None):
     bg, ink, accent = THEMES[theme]
     boxes = frames(items, layout, spec)
     bleed = spec.bleed
-    size = f"{spec.width:g}mm {spec.height:g}mm"
+    size = f"{spec.width:.9f}mm {spec.height:.9f}mm"
     lines = ["@version 0.8;", f"document art {{ size:{size}; bleed:{bleed:g}mm;", " page front {",
              f"  rect paper {{ at:{-bleed:g}mm {-bleed:g}mm; size:{spec.width+2*bleed:g}mm {spec.height+2*bleed:g}mm; fill:{bg}; }}"]
     for e in items:
@@ -148,6 +159,9 @@ def compose(items, spec, theme, layout, sizes=None, scales=None):
         else:
             ratio = TEXT[e.role][0]
             pt = max(spec.minimum, min(spec.width, spec.height) * .108 * ratio)
+            if e.role == "headline":
+                # Use the actual track width to avoid undersized display type in tall formats.
+                pt = max(pt, min(w * .55, h * .94, min(spec.width, spec.height) * .62))
             pt = (sizes or {}).get(e.name, pt)
             weight = 700 if ratio > 1 else 400
             color = accent if e.role in ("action", "offer", "price") else ink
@@ -206,72 +220,94 @@ def create(path, out, profile=None, *, critic=None):
         if out.exists() or out.is_symlink():
             fail("Choose a new output directory")
         source = path.read_text(encoding="utf-8")
-        items, options, brief, spec = parse_design(source, str(path))
-        profile = Path(profile) if profile else None
-        ppi = read_profile(profile).get("minimum_effective_ppi", DEFAULT_PRESS_PPI) if profile else DEFAULT_PRESS_PPI
-        with TemporaryDirectory(dir=out.parent) as temp:
-            root = Path(temp) / "package"
-            root.mkdir()
-            rules = root / "checks.gslbrief"
-            rules.write_text(brief, encoding="utf-8")
-            refs = [e.value for e in items if e.role in IMAGES] + [s.reference for s in spec.subjects if s.reference]
-            for ref in refs:
-                asset = (path.parent / ref).resolve()
-                if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
-                        or not asset.is_file() or asset.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif"}):
-                    fail(f"Expected project-local raster asset {ref}")
-                (root / ref).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(asset, root / ref)
-            roles = {e.name: e.role for e in items}
-            reports, best = [], None
-            for layout in ("stack", "split", "feature"):
-                entry = {"layout": layout, "passed": False}
-                reports.append(entry)
-                try:
-                    project, changes = typeset(items, spec, options.get("theme", "paper"), layout, root, ppi)
-                    fixed, result = project.repair(brief=rules, profile=profile, auto_layout=True)
-                    entry.update(diagnostics=result["diagnostics"], history=result["history"],
-                                 changes=changes + result["attempted_changes"])
-                    if not fixed:
-                        continue
-                    report = fixed.review(brief=rules, profile=profile, auto_layout=True, previews=root / layout)
-                    if not report["passed"]:
-                        entry.update(diagnostics=report["diagnostics"])
-                        continue
-                    if critic is not None:
-                        fixed, report = refine(fixed, report, entry, critic, roles, rules, profile, spec)
-                    nodes = {n.id: n for n in fixed.gir.pages[0].layers[0].nodes}
-                    fonts = {e.name: nodes[e.name].font_size_pt for e in items if e.role in TEXT}
-                    ratios = [min(1., fonts[e.name]/max(spec.minimum, min(spec.width, spec.height)*.108*TEXT[e.role][0]))
-                              for e in items if e.role in TEXT]
-                    fidelity = sum(ratios)/len(ratios) if ratios else 1.
-                    visibility = min((s["visible"] for s in report["subjects"]), default=1.)
-                    breaks = sum(broken_words(nodes[name]) for name in fonts)
-                    score = round(max(0, 70*fidelity + 25*visibility + 5*(layout == options.get("prefer"))
-                                      - 10*breaks), 3)
-                    entry.update(word_breaks=breaks, type_fidelity=round(fidelity, 4),
-                                 minimum_subject_visibility=visibility)
-                    proof = Path(report["pages"][0]["preview"])
-                    entry["technical_score"] = score
-                    if critic is not None:
-                        score = round((score + entry["visual_score"])/2, 3)
-                    entry.update(passed=True, score=score, fonts_pt=fonts, subjects=report["subjects"],
-                                 revision=report["revision"], preview=str(proof.relative_to(root)),
-                                 proof_id=proof_id(fixed, proof.read_bytes()))
-                    (root / f"{layout}.gsl").write_text(fixed.source, encoding="utf-8")
-                    if best is None or score > best[0]:
-                        best = (score, layout, fixed)
-                except GSLError as exc:
-                    entry.update(diagnostics=[d.to_dict() for d in exc.diagnostics])
-            summary = {"passed": bool(best), "intent": spec.intent, "concepts": reports,
-                       "roles": roles}
-            if best:
-                _, layout, winner = best
-                summary["selected"] = layout
-                winner.export_pdf(root / "design.pdf", brief=rules, profile=profile)
-                (root / "design.gsl").write_text(winner.source, encoding="utf-8")
-                (root / "report.json").write_text(dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-                root.rename(out)
-            return summary
+        module = parse_source(source, str(path))
+        if any(isinstance(d, Directive) and d.name == "campaign" for d in module.items):
+            from .campaign import campaign
+            return campaign(module, path, out, profile, critic)
+        return _create(source, path, out, profile, critic)
     except (OSError, UnicodeError) as exc:
         fail(str(exc))
+
+
+def _create(source, path, out, profile, critic):
+    items, options, brief, spec = parse_design(source, str(path))
+    pixels = options.get("pixels")
+    profile = Path(profile) if profile else None
+    ppi = read_profile(profile).get("minimum_effective_ppi", DEFAULT_PRESS_PPI) if profile else DEFAULT_PRESS_PPI
+    with TemporaryDirectory(dir=out.parent) as temp:
+        root = Path(temp) / "package"
+        root.mkdir()
+        if pixels and not profile:
+            profile = root / "screen.json"
+            profile.write_text(dumps({"name": "screen", "minimum_effective_ppi": 96}), encoding="utf-8")
+            ppi = 96
+        rules = root / "checks.gslbrief"
+        rules.write_text(brief, encoding="utf-8")
+        refs = [e.value for e in items if e.role in IMAGES] + [s.reference for s in spec.subjects if s.reference]
+        for ref in refs:
+            if pixels and Path(ref).as_posix().casefold() == "design.png":
+                fail("Move design.png into an asset subdirectory to avoid replacing it")
+            asset = (path.parent / ref).resolve()
+            if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
+                    or not asset.is_file() or asset.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif"}):
+                fail(f"Expected project-local raster asset {ref}")
+            (root / ref).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(asset, root / ref)
+        roles = {e.name: e.role for e in items}
+        reports, best = [], None
+        for layout in ("stack", "split", "feature"):
+            entry = {"layout": layout, "passed": False}
+            reports.append(entry)
+            try:
+                project, changes = typeset(items, spec, options.get("theme", "paper"), layout, root, ppi)
+                fixed, result = project.repair(brief=rules, profile=profile, auto_layout=True)
+                entry.update(diagnostics=result["diagnostics"], history=result["history"],
+                             changes=changes + result["attempted_changes"])
+                if not fixed:
+                    continue
+                report = fixed.review(brief=rules, profile=profile, auto_layout=True, previews=root / layout)
+                if not report["passed"]:
+                    entry.update(diagnostics=report["diagnostics"])
+                    continue
+                if critic is not None:
+                    fixed, report = refine(fixed, report, entry, critic, roles, rules, profile, spec)
+                nodes = {n.id: n for n in fixed.gir.pages[0].layers[0].nodes}
+                fonts = {e.name: nodes[e.name].font_size_pt for e in items if e.role in TEXT}
+                ratios = [min(1., fonts[e.name]/max(spec.minimum, min(spec.width, spec.height)*.108*TEXT[e.role][0]))
+                          for e in items if e.role in TEXT]
+                fidelity = sum(ratios)/len(ratios) if ratios else 1.
+                visibility = min((s["visible"] for s in report["subjects"]), default=1.)
+                breaks = sum(broken_words(nodes[name]) for name in fonts)
+                score = round(max(0, 70*fidelity + 25*visibility + 5*(layout == options.get("prefer"))
+                                  - 10*breaks), 3)
+                entry.update(word_breaks=breaks, type_fidelity=round(fidelity, 4),
+                             minimum_subject_visibility=visibility)
+                proof = Path(report["pages"][0]["preview"])
+                entry["technical_score"] = score
+                if critic is not None:
+                    score = round((score + entry["visual_score"])/2, 3)
+                entry.update(passed=True, score=score, fonts_pt=fonts, subjects=report["subjects"],
+                             revision=report["revision"], preview=str(proof.relative_to(root)),
+                             proof_id=proof_id(fixed, proof.read_bytes()))
+                (root / f"{layout}.gsl").write_text(fixed.source, encoding="utf-8")
+                if best is None or score > best[0]:
+                    best = (score, layout, fixed)
+            except GSLError as exc:
+                entry.update(diagnostics=[d.to_dict() for d in exc.diagnostics])
+        summary = {"passed": bool(best), "intent": spec.intent, "concepts": reports,
+                   "roles": roles}
+        if best:
+            _, layout, winner = best
+            summary["selected"] = layout
+            if pixels:
+                from .exporters.raster_exporter import render_raster
+                _, actual = render_raster(winner.gir, root / "design.png", ppi=96)
+                if tuple(actual) != pixels:
+                    fail("Rendered dimensions do not match requested pixel output")
+                summary["pixels"] = list(pixels)
+            else:
+                winner.export_pdf(root / "design.pdf", brief=rules, profile=profile)
+            (root / "design.gsl").write_text(winner.source, encoding="utf-8")
+            (root / "report.json").write_text(dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+            root.rename(out)
+        return summary

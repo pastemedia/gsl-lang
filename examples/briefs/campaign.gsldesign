@@ -1,0 +1,13 @@
+@version 0.9;
+@campaign "After Hours opening" {
+    output: poster 210mm 297mm 3mm;
+    output: story 1080px 1920px;
+    output: banner 1200px 628px;
+    safe-inset: 12mm;
+    theme: midnight;
+    headline: title "AFTER HOURS";
+    subheadline: subtitle "An evening of independent printmaking";
+    body: details "14 September  •  6–9 pm";
+    action: admission "FREE ENTRY";
+    contact: venue "North Gallery, 12 River Street";
+}
