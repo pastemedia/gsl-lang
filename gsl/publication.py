@@ -12,7 +12,7 @@ from .art_direction import direction
 from .ast_nodes import Declaration, Directive, IdentValue, StringValue
 from .autonomous import THEMES, fail, parse_design, quote, stage_assets
 from .brand import read_profile
-from .design_critic import review_pages
+from .page_review import refine_pages
 from .color import contrast_ratio
 from .diagnostics import GSLError
 from .formatter import format_module
@@ -409,19 +409,21 @@ def publish(module, path, out, profile, critic):
                 break
         else:
             return summary
-        report = project.review(brief=checks, profile=profile, previews=root/"proof", auto_layout=True)
+        report = project.review(brief=checks, profile=profile, previews=root/("proof-0" if critic is not None else "proof"), auto_layout=True)
         if not report["passed"]:
             summary["diagnostics"] = report["diagnostics"]
             return summary
+        selected = refine_pages(project, report, summary, critic, spec, checks, profile)
+        if selected is None:
+            return summary
+        project, report = selected
+        summary["chapter_pages"] = pages
         if images:
             summary["illustrations"] = _placements(project.gir, images, chapters)
-        summary.update(pages=report["pages"], chapter_pages=pages, revision=report["revision"])
-        if not review_pages(project, report, root, critic, spec.intent):
-            return summary
         project.export_pdf(root/"design.pdf", brief=checks, profile=profile, title=spec.intent,
                            interactive=True, language=language, tagged=True)
         project.export_epub(root/"design.epub", title=spec.intent, language=language, strict=True)
-        (root/"design.gsl").write_text(source, encoding="utf-8")
+        (root/"design.gsl").write_text(project.source, encoding="utf-8")
         summary["passed"] = True
         (root/"report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         root.rename(out)

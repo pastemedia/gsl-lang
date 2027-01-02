@@ -16,6 +16,9 @@ def _proofs(report):
         if "pages" in result:
             for page in result["pages"]:
                 yield job, page["id"], page["proof_id"], base/page["preview"], base/"design.gsl"
+        for revision in result.get("review_rounds", []):
+            for page in revision["pages"]:
+                yield job, page["id"], page["proof_id"], base/page["preview"], base/revision["source"]
         for concept in result.get("concepts", []):
             if not concept["passed"]:
                 continue
@@ -85,7 +88,7 @@ def make_creation_server(design, profile=None, destination=None):
         Each review echoes proof_id and provides issues, edits and either score or ratings.
         Rate hierarchy, legibility, composition, typography and brand_fit from 0 to 100.
         Issues contain target, severity (minor, major or critical) and problem.
-        Edits contain target, property and value. Use empty edits for publication pages.
+        Edits contain target, property and value. Only edit IDs present on the reviewed page. Rescore all pages after edits.
         """
         with lock:
             if inputs()["revision"] != expected_revision:

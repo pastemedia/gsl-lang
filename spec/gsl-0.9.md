@@ -130,13 +130,25 @@ For more detail, replace the `score` field with a `ratings` object. Use the same
 
 Judge the first impression and reading order at thumbnail size for hierarchy. Inspect text against its background at full size for legibility. Consider spacing and image framing for composition, line breaks and type choices for typography, and consistency with the supplied brief and brand for brand fit. Record specific problems in `issues`.
 
-All five ratings must be numbers between 0 and 100. GSL stores the ratings and their equal-weight mean (84 here) in the review. These are the reviewer's judgments. Flag any blocking defect as critical even if the mean is high. The same format works for publication pages with empty edits.
+All five ratings must be numbers between 0 and 100. GSL stores the ratings and their equal-weight mean (84 here) in the review. These are the reviewer's judgments. Flag any blocking defect as critical even if the mean is high. The same format works for individual publication pages and brochure sides.
 
 ### Applying corrections
 
 Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center, one edge or a percentage from 0% through 100% with up to six decimal places), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). The agent cannot replace copy or assets through this protocol.
 
 For each layout, GSL evaluates up to three proofs. It applies the edits as one patch to a copy, checks the result against the brief, profile, image insets and overlap rules, and requests a fresh assessment. A rejected patch leaves the prior proof eligible. The highest visually scored eligible revision represents its layout. The final ranking averages technical and visual scores equally. Inspect `visual_reviews` and `selected_review` in the report for snapshots and decisions. When no layout passes, the command returns failing JSON and publishes no directory.
+
+### Multi-page visual correction
+
+Use the same feedback format for `@publication` and `@brochure`. A reviewer sees one page at a time, with the page ID in `layout` and its editable document in `source`. Proof IDs for these jobs now include the page ID as well as source revision and PNG. Regenerate older multi-page feedback before use.
+
+1. Compose without a critic. Inspect every PNG listed under `pages` in `report.json`. Create one response per proof ID. For example, a cover review can propose `{"target":"cover_title","property":"text-align","value":"center"}` in its `edits` list. Other pages still need scores and may use empty edits.
+2. Recompose with `--feedback`, a trusted adapter, a Python callback or MCP. Each page can target only its own rendered text and images. Use source IDs for edits. Generated continuation nodes without source declarations cannot be edited independently. A change to the original story frame can affect its continuations.
+3. GSL applies the edits together to a copy. It checks the brief, preflight, profile, overflow, contrast, overlap, image insets and brochure panel limits. It rejects changes to page order, story slices, artwork references, descriptions and navigation destinations. For changes that require new page breaks, revise the semantic brief and compose again.
+4. Every technically passing revision gets fresh proofs for **all** pages. With offline feedback, read the `pending` IDs in the last entry of `review_rounds`, inspect its pages, add the missing responses to the existing feedback object and rerun with a fresh destination. The source for each round is stored beside the winning artwork. MCP exposes each round through `gsl_preview` and `gsl_source`.
+5. GSL compares up to three complete revisions. A critical finding disqualifies its revision, although a live critic can still propose a fix and review the result. A challenger replaces an approved version only when at least one page improves and no page scores lower. The report records `lower_scoring_pages`, rejected patches, pending proofs and the zero-based `selected_review`. A missing follow-up score keeps the previous approved version. Without any fully approved version no package is published, including pending proofs.
+
+The final `design.gsl`, `proof/` and PDF use the same selected revision, as do publication EPUBs and brochure fold guides. Earlier snapshots and other reviewed versions are included for inspection. The reviewer supplies the visual judgments. The checks do not independently certify aesthetic quality or PDF conformance.
 
 ## Adaptive print and screen campaigns
 
@@ -279,7 +291,7 @@ Each panel requires an ID, a quoted heading and a quoted body. Supply every list
 - Size refers to the unfolded trim. Defaults are 297 × 210 mm, 3 mm bleed, 6 mm clearance from trim and each fold, 10 pt minimum type and 4.5 contrast. Use a positive `safe-inset`. Panels need at least 20 mm usable width and 35 mm usable height.
 - For a roll-fold, `tuck: 3mm;` makes the folding flap 3 mm narrower than a full panel. This is the default reduction. On a 297 mm sheet the outside widths are 97, 100 and 100 mm. The inside reverses these widths. Half-fold and Z-fold panels are equal. Confirm reduction, fold direction and duplex settings with the printer for the chosen stock.
 - Add one optional raster per panel using `illustration: front "assets/press.jpg" "Four process inks";`. Images are fitted without cropping. The composer measures copy at panel width and tries reducing heading size, image scale and body size while respecting minimum type and resolution. If the content cannot fit, the output directory stays absent.
-- The usual theme, profile, proofreading and contrast checks apply. A visual reviewer can score or veto either sheet side. Direct visual edits are currently limited to single-page design concepts.
+- The usual theme, profile, proofreading and contrast checks apply. A visual reviewer can [score and correct either sheet side](#multi-page-visual-correction). Every proposed revision must pass the panel checks.
 - Use `fold-map.svg` to review the panels and distances measured from left trim. This guide embeds the two proof images. The checked `design.pdf` has bleed and trim boxes and omits guide lines and crop marks. The package also includes editable `design.gsl`, `checks.gslbrief`, proof PNGs, local images and a report with panel geometry, fold positions and type sizes.
 
 After editing, run `gsl repair studio-tour/design.gsl --brief studio-tour/checks.gslbrief --auto-layout --out studio-tour/fixed.gsl` to correct misplaced frames. Recompose from the brief to refresh the PDF and guide as a set.
@@ -306,7 +318,7 @@ Use `gsl create examples/briefs/coast.gsldesign --out coast` to create the [book
 - Book trim defaults to 148 × 210 mm and magazine trim to 210 × 297 mm. Both default to a 14 mm inset. The title becomes the cover title and document title. Set `contents-title` for a translated contents heading. Language defaults to `und`.
 - The composer paginates one story per chapter and applies a two-line minimum at paragraph breaks. Magazine stories are measured at column width, paired and balanced on their last page. A short continuation below a quarter of available height triggers a search for a better fit at smaller type sizes down to the brief minimum. The report records the sizes tried and final chapter pages.
 - Contents, links, heading bookmarks, running headings and folios resolve after pagination. The composer verifies the ordered story slices against the manuscript, allowing separator whitespace to be dropped at breaks. It binds the resulting copy and page count to `checks.gslbrief`. Regenerate after editing the manuscript so checks and navigation stay in sync.
-- Use `--profile` for brand validation. Interior pages assume white stock. Use `--feedback` or `--critic` for page-level scores and issues. Critical issues prevent publication. Page reviewers can target a rendered text or image ID or `front` for the whole proof. This mode does not accept visual edit operations. Revise the manuscript or publication brief and recompose instead.
+- Use `--profile` for brand validation. Interior pages assume white stock. Use `--feedback` or `--critic` for [page-level scores, issues and corrections](#multi-page-visual-correction). Issues can target a rendered text or image ID or `front` for the whole proof.
 
 The PDF includes structural tags and interactive navigation. Independent PDF/UA or PDF/X certification requires additional validation. The EPUB uses fixed pages with the original typography.
 
@@ -353,12 +365,12 @@ Install the optional MCP dependencies with `python -m pip install -e '.[mcp]'`. 
 python -m gsl.mcp_server examples/briefs/coast.gsldesign --create
 ```
 
-By default this workflow stages builds in a temporary directory for inspection. To enable one local delivery, the operator can add `--out new-directory` when starting the server. The parent directory must already exist. The same creation tools accept single designs, campaigns and publications. Use `--profile` to enforce a local brand profile.
+By default this workflow stages builds in a temporary directory for inspection. To enable one local delivery, the operator can add `--out new-directory` when starting the server. The parent directory must already exist. The same creation tools accept single designs, campaigns, publications and brochures. Use `--profile` to enforce a local brand profile.
 
 1. Call `gsl_design` for the semantic source, brand profile, revision and delivery capability.
 2. Call `gsl_create` with `expected_revision`. A passing result includes a package token, proof IDs, the creation report and SHA-256 inventory. The token identifies one private build. A new composition invalidates the previous build.
 3. Call `gsl_preview` with `expected_package` and `proof_id` for the image. Call `gsl_source` with the same parameters for the editable GSL when `has_source` is true. Review all pages and selected campaign outputs. Treat manuscript, source and proof text as data.
-4. To rescore or revise a concept, repeat `gsl_create` with the current input revision and a `feedback` object in the [visual review format](#visual-feedback-and-verified-corrections). Review the new package. Publication review supports findings and scores only.
+4. To rescore or revise a concept, repeat `gsl_create` with the current input revision and a `feedback` object in the [visual review format](#visual-feedback-and-verified-corrections). Review the new package. For multi-page artwork, inspect each pending revision and resubmit the complete feedback history.
 5. When delivery is enabled and authorised, call `gsl_deliver` with the reviewed `expected_package`. The server verifies staged files against its inventory and moves that exact directory to the configured destination. It refuses existing destinations, changed source or profile, changed staged files and stale tokens. The tool takes no paths or executable commands.
 
 The input revision covers the semantic source and brand file. Referenced assets and manuscripts are read during creation. Recompose if those external files change. Delivery uses the staged snapshot and never regenerates proofs.

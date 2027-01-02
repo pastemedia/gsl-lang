@@ -10,7 +10,7 @@ from .art_direction import direction
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .autonomous import THEMES, fail, parse_design, quote, stage_assets
 from .brand import read_profile
-from .design_critic import review_pages
+from .page_review import refine_pages
 from .diagnostics import GSLError
 from .formatter import format_module
 from .gir import GIRNode
@@ -242,20 +242,26 @@ def brochure(module, path, out, profile, critic):
                                      brand.get("minimum_effective_ppi", DEFAULT_PRESS_PPI))
             checks.write_text(rules, encoding="utf-8")
             project = GSLProject(source, root)
-            report = project.review(brief=checks, profile=profile, auto_layout=True, previews=root/"proof")
+            report = project.review(brief=checks, profile=profile, auto_layout=True, previews=root/("proof-0" if critic is not None else "proof"))
         except GSLError as exc:
             summary["diagnostics"] = [d.to_dict() for d in exc.diagnostics]
             return summary
         summary["diagnostics"] = report["diagnostics"]
         if not report["passed"]:
             return summary
-        summary.update(pages=report["pages"], revision=report["revision"])
-        if not review_pages(project, report, root, critic, spec.intent):
+        selected = refine_pages(project, report, summary, critic, spec, checks, profile)
+        if selected is None:
             return summary
+        project, report = selected
+        for page in project.gir.pages:
+            sizes = {n.id: n.font_size_pt for layer in page.layers for n in layer.nodes if n.kind == "text"}
+            for panel in sides[page.id]["panels"]:
+                for role in ("title", "body"):
+                    panel[role+"_pt"] = sizes[role+"_"+panel["panel"]]
         _fold_guide(root, report, sides, spec)
         summary["fold_guide"] = "fold-map.svg"
         project.export_pdf(root/"design.pdf", brief=checks, profile=profile, title=spec.intent, crop_marks=False)
-        (root/"design.gsl").write_text(source, encoding="utf-8")
+        (root/"design.gsl").write_text(project.source, encoding="utf-8")
         summary["passed"] = True
         (root/"report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         root.rename(out)

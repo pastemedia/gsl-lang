@@ -18,7 +18,7 @@ gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 
 [Compose an entire campaign](spec/gsl-0.9.md#adaptive-print-and-screen-campaigns) from one brief with independently verified print PDFs and screen PNGs.
 
-[Connect a visual critic](spec/gsl-0.9.md#visual-feedback-and-verified-corrections) with `--feedback`, a Python callback or a trusted local adapter to review proofs and request verified corrections.
+[Connect a visual critic](spec/gsl-0.9.md#visual-feedback-and-verified-corrections) with `--feedback`, a Python callback or a trusted local adapter to review proofs and request verified corrections. [Multi-page corrections](spec/gsl-0.9.md#multi-page-visual-correction) recheck the entire book, magazine or brochure and keep the last approved revision if any page scores lower.
 
 ## Design with an AI assistant
 

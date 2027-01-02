@@ -42,16 +42,18 @@ def file_critic(path):
     return lambda request: responses.get(request["proof_id"])
 
 
-def proof_id(project, png):
-    return sha256(project.revision.encode() + png).hexdigest()
+def proof_id(project, png, *, page_id=None):
+    # Distinguish identical-looking pages with different edit targets.
+    scope = b"" if page_id is None else page_id.encode()+b"\0"
+    return sha256(project.revision.encode() + scope + png).hexdigest()
 
 
-def _request(project, png, roles, layout, intent):
+def _request(project, png, roles, layout, intent, *, page_id=None):
     with Image.open(BytesIO(png)) as image:
         image.thumbnail((240, 240), Image.Resampling.LANCZOS)
         stream = BytesIO()
         image.save(stream, format="PNG")
-    return {"protocol": "gsl-critic-1", "proof_id": proof_id(project, png),
+    return {"protocol": "gsl-critic-1", "proof_id": proof_id(project, png, page_id=page_id),
             "layout": layout, "intent": intent, "roles": dict(roles), "source": project.source,
             "preview_png": b64encode(png).decode(), "thumbnail_png": b64encode(stream.getvalue()).decode()}
 
@@ -70,7 +72,7 @@ def scored(response):
     return {**response, "score": round(sum(ratings[k] for k in DIMENSIONS)/len(DIMENSIONS), 3)}
 
 
-def validate(response, expected_id, roles):
+def validate(response, expected_id, roles, *, image_ids=None):
     response = scored(response)
     if (not isinstance(response, dict) or set(response) - {"ratings"} != {"proof_id", "score", "issues", "edits"}
             or response["proof_id"] != expected_id):
@@ -97,7 +99,8 @@ def validate(response, expected_id, roles):
                 or (target, prop) in seen or len(value) > 64):
             reject("Invalid or duplicate visual edit target")
         seen.add((target, prop))
-        image = roles[target] in ("hero", "product", "supporting", "logo")
+        image = (target in image_ids if image_ids is not None else
+                 roles[target] in ("hero", "product", "supporting", "logo"))
         valid = False
         if prop == "at":
             valid = re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,6})?mm [0-9]{1,5}(?:\.[0-9]{1,6})?mm", value)
@@ -167,23 +170,3 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
     score, index, project, report = best
     entry.update(visual_score=score, selected_review=index)
     return project, report
-
-
-def review_pages(project, report, root, critic, intent):
-    """Identify page proofs and let an optional visual reviewer veto delivery."""
-    for page in report["pages"]:
-        file = Path(page["preview"])
-        png = file.read_bytes()
-        page["preview"] = str(file.relative_to(root))
-        page["proof_id"] = proof_id(project, png)
-        if critic is not None:
-            roles = {n.id: n.id.split("_")[0] for p in project.gir.pages if p.id == page["id"]
-                     for layer in p.layers for n in layer.nodes if n.kind in ("text", "image")}
-            request = _request(project, png, roles, page["id"], intent)
-            response = critic(request)
-            response, edits = validate(response, request["proof_id"], roles)
-            if edits:
-                reject("Page review accepts scores and findings only")
-            page["review"] = response
-    return not any(issue["severity"] == "critical" for page in report["pages"]
-                   for issue in page.get("review", {}).get("issues", []))
