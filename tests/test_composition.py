@@ -19,6 +19,21 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_styled_link_keeps_short_paragraph_and_rejects_invalid_targets(self):
+        story = ('text a {size:60mm 18mm; baseline-grid:9mm; next-frame:b; '
+                 'orphans:2; widows:2; span lead {content:"One\u2028Two\u2028Three";}}')
+        target = 'text b {width:80mm; height:auto;}'
+        a, b = project(story + target).compile(True).pages[0].layers[0].nodes
+        self.assertFalse(a.children)
+        self.assertEqual([part.content for part in b.children], ["One", "Two", "Three"])
+        self.assertEqual(b.h_mm, 27)
+        for invalid in (story, story + 'text b {content:"busy";}', story.replace("18mm", "1mm") + target,
+                        story + 'text b {size:60mm 10mm; overflow:error;}',
+                        story + 'text b {size:50mm 18mm; next-frame:a;}',
+                        story.replace("next-frame:b;", "next-frame:b; paginate:true;") + target):
+            with self.subTest(invalid=invalid), self.assertRaises(GSLError):
+                project(invalid).compile(True)
+
     def test_styled_pagination_limits(self):
         story = ('text t { size:60mm 18mm; baseline-grid:9mm; paginate:true; '
                  'orphans:2; widows:2; span lead {content:"One\u2028Two\u2028Three";} }')

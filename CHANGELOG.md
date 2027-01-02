@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Unified styled word wrapping across single frames, columns, automatic pagination and linked frames. Linked stories now reflow to different widths in both engines and support automatic final height.
+- Added the Thread example and Studio fixes for language, contrast and font findings on spans continued into another frame on the same page.
 - Added automatic pagination to styled stories with one or more columns, including direction and indent continuity across pages.
 - Balanced multilingual styled spans across columns in Rust and Python. Studio now edits the count and gap while preserving widow and orphan limits.
 - Matched ambiguous cursive strokes across adjacent glyphs in Rust and Python and added direction-aware `hanging-indent` for plain and styled text.

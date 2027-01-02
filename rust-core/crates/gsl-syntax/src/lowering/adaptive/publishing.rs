@@ -367,23 +367,24 @@ impl Composer {
         }
         let columns = get(&n.props, "columns");
         if (linked || paginate)
-            && (auto(n)
-                || n.id.is_empty()
-                || (n.children.is_empty() && columns.is_some())
-                || (linked && !n.children.is_empty()))
+            && (auto(n) || n.id.is_empty() || (n.children.is_empty() && columns.is_some()))
         {
-            return Err("Links require named, fixed plain text frames".into());
+            return Err("Use named fixed frames and put columns on a styled story or an unlinked plain frame".into());
         }
         if !n.children.is_empty() {
             if !content(n).is_empty()
-                || linked
                 || n.props
                     .iter()
                     .any(|p| matches!(p.key.as_str(), "hyphens" | "wrap-around" | "wrap-gap"))
             {
-                return Err("Cannot combine spans with content, linked frames, hyphenation or shape wrapping".into());
+                return Err(
+                    "Cannot combine spans with content, hyphenation or shape wrapping".into(),
+                );
             }
-            return self.inline(n);
+            if linked {
+                return Ok(());
+            }
+            return self.inline(n, &mut []);
         }
         if let Some(raw) = columns {
             let count = raw
@@ -613,13 +614,35 @@ impl Composer {
             }
         }
         for target in &incoming {
-            if !frames.get(target).is_some_and(|n| content(n).is_empty()) {
+            if !frames
+                .get(target)
+                .is_some_and(|n| content(n).is_empty() && n.children.is_empty())
+            {
                 return Err(format!("Expected empty text frame {target}"));
             }
         }
         let mut visited = 0;
         for head in links.keys().filter(|name| !incoming.contains(*name)) {
             let mut name = head;
+            if !frames[name].children.is_empty() {
+                let source = frames.remove(name).unwrap();
+                let mut targets = Vec::new();
+                while let Some(next) = links.get(name) {
+                    targets.push(frames.remove(next).ok_or("Unknown linked frame")?);
+                    name = next;
+                    visited += 1;
+                }
+                self.inline(source, &mut targets)?;
+                for frame in std::iter::once(source).chain(targets) {
+                    frame
+                        .props
+                        .retain(|p| !matches!(p.key.as_str(), "next-frame" | "orphans" | "widows"));
+                    for part in &mut frame.children {
+                        self.finish(part)?;
+                    }
+                }
+                continue;
+            }
             let story = content(frames[name]).to_owned();
             let mut rest = story.as_str();
             while let Some(next) = links.get(name) {
@@ -749,6 +772,27 @@ mod tests {
             "@version 0.8; document d {{ page p {{ {body} }} }}"
         ))
     }
+    #[test]
+    fn styled_links_keep_short_paragraphs_and_validate_targets() {
+        let story = r#"text a {size:60mm 18mm; baseline-grid:9mm; next-frame:b;
+            orphans:2; widows:2; span lead {content:"One Two Three";}}"#;
+        let target = "text b {width:80mm; height:auto;}";
+        let doc = compile(&format!("{story}{target}")).unwrap();
+        let frames = &doc.pages[0].layers[0].nodes;
+        assert!(frames[0].children.is_empty());
+        assert_eq!(frames[1].children.len(), 3);
+        assert_eq!(dimensions(&frames[1]).unwrap()[1], 27.);
+        for bad in [
+            "",
+            r#"text b {content:"busy";}"#,
+            "text b {size:60mm 10mm; overflow:error;}",
+            "text b {size:50mm 18mm;next-frame:a;}",
+        ] {
+            assert!(compile(&format!("{story}{bad}")).is_err());
+        }
+        assert!(compile(&format!("{}{target}", story.replace("18mm", "1mm"))).is_err());
+    }
+
     #[test]
     fn styled_pagination_respects_minima() {
         let story = r#"text story {size:60mm 18mm; baseline-grid:9mm; paginate:true;

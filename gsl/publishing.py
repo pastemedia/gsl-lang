@@ -1,6 +1,7 @@
 """Compose linked text frames and inline runs into self-contained GIR nodes."""
 from bisect import bisect_left, bisect_right
 from dataclasses import replace
+from typing import NamedTuple
 import math
 import re
 
@@ -500,11 +501,19 @@ def thread_frames(pages, compiler, numbered=False):
         links[frame.id] = target
 
     for source, target in links.items():
-        if target not in frames or frames[target].content:
+        if target not in frames or frames[target].content or id(frames[target]) in compiler.linked_spans:
             reject(frames[source], f"Expected empty text frame {target}")
     visited = set()
     for head in links.keys() - incoming:
         name = head
+        if id(frames[head]) in compiler.linked_spans:
+            targets = []
+            while name in links:
+                visited.add(name)
+                name = links[name]
+                targets.append(frames[name])
+            inline(frames[head], compiler.linked_spans[id(frames[head])], compiler, targets)
+            continue
         remaining = frames[name].content
         while name in links:
             frame = frames[name]
@@ -767,7 +776,82 @@ def _column_starts(steps, paragraphs, gap, count, orphans=1, widows=1, page_heig
     return pack(high)
 
 
-def inline(node, runs, compiler):
+class _Word(NamedTuple):
+    end: int
+    width: float
+    space: float
+    step: float
+    hard: bool
+    base: bool | None
+
+
+def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid, gap):
+    """Wrap measured, indivisible words at the width of each destination."""
+    default_step = line_mm(node)
+    words, pieces = [], []
+    for i, line in enumerate(hard_lines):
+        first = len(pieces)
+        pieces.extend(line)
+        cuts = [first] + [k for k in range(first + 1, len(pieces)) if k in breaks] + [len(pieces)]
+        for a, b in zip(cuts, cuts[1:]):
+            group = pieces[a:b]
+            space = group[0][2] if group else 0.
+            words.append(_Word(b, sum(r[2] + r[3] for r in group) - space, space,
+                              grid or max((line_mm(r[0]) for r in group), default=default_step),
+                              a == first, bases.get(i) if a == first else None))
+
+    def row(start, width):
+        word = words[start]
+        available = width - (indent if word.base is not None else hanging)
+        used, step, end = word.width + (word.space if word.hard else 0.), word.step, start + 1
+        while end < len(words) and not words[end].hard:
+            nxt = words[end]
+            if used + nxt.space + nxt.width > available:
+                break
+            used += nxt.space + nxt.width
+            step = max(step, nxt.step)
+            end += 1
+        return end, step
+
+    lines, paragraphs, wrapped, owners = [], {}, set(), []
+    start = 0
+    for owner, (width, height, minima) in enumerate(regions):
+        pos, used, rows = start, 0., []
+        while pos < len(words):
+            end, step = row(pos, width)
+            used += step + (gap if rows and words[pos].base is not None else 0.)
+            if height is not None and used > height + 1e-9:
+                if not rows:
+                    reject(node, "Linked frame is shorter than one styled line")
+                break
+            rows.append((pos, end))
+            pos = end
+        if pos < len(words) and words[pos].base is None and rows:
+            # Count widow lines at the outgoing measure, as for plain links.
+            need = minima.get("widows", 1)
+            while need and pos < len(words) and words[pos].base is None:
+                pos, _ = row(pos, width)
+                need -= 1
+            first = len(rows) - 1
+            while first and words[rows[first][0]].base is None:
+                first -= 1
+            keep = len(rows) - first - need
+            del rows[first + (keep if keep >= minima.get("orphans", 1) else 0):]
+        for a, b in rows:
+            if words[a].base is not None:
+                paragraphs[len(lines)] = words[a].base
+            if b < len(words) and not words[b].hard:
+                wrapped.add(len(lines))
+            line = pieces[words[a-1].end if a else 0:words[b-1].end]
+            if line and not words[a].hard:
+                line[0] = (*line[0][:2], 0., *line[0][3:])
+            lines.append(line)
+            owners.append(owner)
+            start = b
+    return lines, paragraphs, wrapped, owners
+
+
+def inline(node, runs, compiler, targets=()):
     """Lay out styled fragments on common baselines, preserving logical order."""
     from .typography import is_rtl
     if node.content:
@@ -824,10 +908,9 @@ def inline(node, runs, compiler):
     offset = context_bytes = logical_end = 0
     node.inline_direction = "rtl" if rtl else "ltr"
     lines = [[]]
-    used = space = 0.
+    space = 0.
     pending = ""
-    wrapped = set()
-    word_start = 0
+    word_breaks = set()
     for run in runs:
         if run.font_size_pt <= 0:
             reject(run, "Span font size must be positive")
@@ -845,9 +928,8 @@ def inline(node, runs, compiler):
                 if word != "\u2028":
                     paragraph_lines[len(lines)] = is_rtl(node.direction, paragraphs[len(paragraph_lines)])
                 lines.append([])
-                used = space = 0.
+                space = 0.
                 pending += word
-                word_start = 0
                 continue
             if start == left:
                 dy = 0.
@@ -876,45 +958,66 @@ def inline(node, runs, compiler):
                 pending += word
                 continue
             if space or start in breaks:
-                word_start = len(lines[-1])
-            inset = indent if len(lines) - 1 in paragraph_lines else hanging
-            if measure and word_start and used + space + width > measure - inset:
-                # A change of style inside a word does not create a break.
-                wrapped.add(len(lines) - 1)
-                carry = lines[-1][word_start:]
-                del lines[-1][word_start:]
-                if carry:
-                    carry[0] = (*carry[0][:2], 0., *carry[0][3:])
-                lines.append(carry)
-                used = sum(part[3] for part in carry)
-                word_start = space = 0
+                word_breaks.add(len(shifts))
+            if len(shifts) >= 50000:
+                reject(node, "Too many inline fragments")
             shifts.append(dy)
             lines[-1].append((run, word, space, width, direction, pending + word, context))
-            used, space = used + space + width, 0.
+            space = 0.
             pending = ""
+    frames = [node, *targets]
+    if targets:
+        regions = []
+        for index, frame in enumerate(frames):
+            width = measure if not index else frame.w_mm
+            last = index == len(targets)
+            if width <= max(indent, hanging) or (not last and frame.h_mm <= 0):
+                reject(frame, "Linked frame must fit the story indents and have positive dimensions")
+            limits = paragraph_limits(frame, compiler)
+            regions.extend([(width, None if last else frame.h_mm, limits)] * (count if not index else 1))
+            frame.inline_direction = node.inline_direction
+            frame.kind, frame.fill = "group", None
+    else:
+        regions = [(measure or math.inf, None, {})]
+    lines, paragraph_lines, wrapped, owners = _wrap_inline(
+        node, lines, paragraph_lines, word_breaks, regions, indent, hanging, grid, paragraph_gap)
     node.kind, node.fill = "group", None
     steps = [grid or max((line_mm(r) for r, *_ in line), default=line_mm(node)) for line in lines]
     paginated = keyword(fields, "paginate", "false", ("true", "false")) == "true"
     if paginated and (not node.id or measure <= 0 or node.h_mm <= 0 or "auto-height" in fields):
         reject(node, "Pagination requires a named fixed text frame")
-    starts = _column_starts(steps, paragraph_lines, paragraph_gap, count,
-                            page_height=node.h_mm if paginated else None, **paragraph_limits(node, compiler))
+    if targets:
+        starts = [i for i, owner in enumerate(owners) if not i or owner != owners[i-1]]
+    else:
+        starts = _column_starts(steps, paragraph_lines, paragraph_gap, count,
+                                page_height=node.h_mm if paginated else None, **paragraph_limits(node, compiler))
     if not starts:
         reject(node, "Line height or paragraph minima prevent pagination")
     starts = set(starts)
     if paginated:
         compiler.inline_breaks[id(node)] = [0]
     column = -1
-    y = used_height = 0.
+    y = 0.
+    heights = [0.] * len(frames)
+    destination = fragment_index = 0
+    last_fragment = None
     paragraph_start = None
     for i, line in enumerate(lines):
         if i in starts:
             y = 0.
-            column = (column + 1) % count
-            if i and column == 0:
+            if targets:
+                owner = owners[i]
+                destination = max(0, owner - count + 1)
+                measure = regions[owner][0]
+                column = owner if not destination else 0
+                if destination:
+                    paragraph_start = "rtl" if rtl else "ltr"
+            else:
+                column = (column + 1) % count
+            if paginated and i and column == 0:
                 compiler.inline_breaks[id(node)].append(len(node.children))
                 paragraph_start = "rtl" if rtl else "ltr"
-            offset_x = (count - 1 - column if paragraph_lines[0] else column) * (measure + gutter)
+            offset_x = 0. if destination else (count - 1 - column if paragraph_lines[0] else column) * (measure + gutter)
         if i in paragraph_lines:
             if i not in starts:
                 y += paragraph_gap
@@ -934,22 +1037,24 @@ def inline(node, runs, compiler):
             shift += inset
         positions = _inline_positions(node, line, rtl)
         for (run, word, _, width, direction, reading, context), x in zip(line, positions):
-            if len(node.children) >= 50000:
-                reject(node, "Too many inline fragments")
-            fragment = replace(run, id=f"{run.id}__{len(node.children)}", content=word,
-                               x_mm=offset_x + x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[len(node.children)],
+            fragment = replace(run, id=f"{run.id}__{fragment_index}", content=word,
+                               x_mm=offset_x + x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[fragment_index],
                                w_mm=0., h_mm=0., text_align="left", reading_text=reading,
                                shape_context=context, paragraph_direction=paragraph_start,
                                direction="rtl" if is_rtl(direction, context["text"] if context else word) else "ltr")
             paragraph_start = None
             compiler._layout_text_node(fragment)
             fragment.w_mm = width
-            node.children.append(fragment)
+            frames[destination].children.append(fragment)
+            fragment_index += 1
+            last_fragment = fragment
         y += steps[i]
-        used_height = max(used_height, y)
-    if node.children:
-        node.children[-1].reading_text += pending
-    if node.h_mm and used_height > node.h_mm + 1e-9 and node.overflow == "error":
-        reject(node, "Styled text exceeds its frame")
-    if not node.h_mm:
-        node.h_mm = used_height
+        heights[destination] = max(heights[destination], y)
+    if last_fragment:
+        last_fragment.reading_text += pending
+    for frame, used_height in zip(frames, heights):
+        auto = keyword(compiler.layout_fields[id(frame)], "auto-height", "false", ("true", "false")) == "true"
+        if not auto and frame.h_mm and used_height > frame.h_mm + 1e-9 and frame.overflow == "error":
+            reject(frame, "Styled text exceeds its frame")
+        if auto or not frame.h_mm:
+            frame.h_mm = used_height

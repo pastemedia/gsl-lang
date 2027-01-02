@@ -245,6 +245,17 @@ def exercise(page):
     expect(page.locator("#accessReview .accessFix", has_text="Fix arabic language")).to_have_count(0)
     page.keyboard.press("Escape")
 
+    page.select_option("#templateSelect", "Thread")
+    page.locator("#canvasFrame #narrow").wait_for()
+    editor.fill(editor.input_value().replace('span lead { language: "en"', 'span lead { language: "und"')
+                .replace("#19365a", "#183d60"))
+    page.locator('#canvasFrame [id^="lead__"][fill="#183d60"]').first.wait_for()
+    page.click("#accessibility")
+    page.locator("#accessReview .accessFix", has_text="Fix lead language").click()
+    page.fill('[name="language"]', "en")
+    save()
+    assert 'span lead { language: "en"' in editor.input_value()
+
     page.select_option("#templateSelect", "Columns")
     page.locator("#canvasFrame #arabic__0").wait_for()
     page.select_option("#objectList", "programme")

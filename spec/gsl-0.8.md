@@ -150,7 +150,7 @@ text heading {
 }
 ```
 
-Use `next-frame` to pass remaining plain text into another named empty text frame, even on another page. Each nonterminal frame requires a positive width and enough fixed height for at least one line. The final frame can use automatic height or its own overflow policy. Cycles, duplicate incoming links and nonempty targets are errors.
+Use `next-frame` to pass remaining plain or styled text into another named empty text frame, even on another page. Each nonterminal frame requires a positive width and enough fixed height for at least one line. The final frame can use automatic height or its own overflow policy. Cycles, duplicate incoming links and nonempty targets are errors.
 
 ```gsl
 page first {
@@ -165,11 +165,15 @@ page second {
 }
 ```
 
+Open [Thread](../examples/adaptive/thread.gsl) in Studio to follow an Arabic and English story from two columns into a narrow frame and then a wider frame on the second page. Put the spans and paragraph settings on the first frame. In Story settings, select Linked and choose the next empty text frame. A styled first frame can have multiple columns. Subsequent frames take a single column each and supply their own position, width, height and overflow policy. Place the frames in reading order or set explicit reading positions within each page for tagged output.
+
+The composer measures styled words once, then wraps them to each available width. A word split across spans stays together. Each paragraph keeps its starting direction, language tags, baseline grid and indents when it crosses a frame boundary. A continuation line uses the hanging indent. The story fills columns before advancing to the next linked frame. An automatic final height follows the remaining measured lines. Use either `paginate` or `next-frame` for a story.
+
 Set `orphans: 2;` and `widows: 2;` on a frame with `next-frame` to keep at least two lines on either side of a paragraph split. Both properties accept positive integers and default to 1. Each explicit newline starts a paragraph. The composer moves the break earlier or passes the entire paragraph to the next frame if both minima cannot fit. It counts lines at the current frame width. A continuation with different metrics can rewrap those lines. Set the properties on each outgoing link where needed.
 
 **Automatic pagination.** Add `paginate: true;` to one named, top-level plain or styled text frame per source page. Give it a fixed width and height that fit at least one line. The compiler inserts continuation pages immediately after that page, before the next authored page. Each continuation keeps the original page geometry, the story layer and the frame's position and typography. Other artwork stays on the first page. Generated page, explicit layer and frame IDs use suffixes `__p2`, `__p3` and so on. Keep these IDs available. The original source remains unchanged.
 
-The same widow and orphan minima apply at each automatic break. A frame that cannot advance the story under those constraints raises an error. A paginated styled story fills each column to the available height before advancing to the next column or page. This includes the last page, which can have empty columns. The first paragraph sets the column order for the entire story. A paragraph continuing on a new page retains its direction and hanging indent. Page numbers repeat on continuation pages. Use a single column for plain automatic pagination and linked stories. The [pagination example](../examples/adaptive/paginate.gsl) demonstrates a cover rule and a continuing story.
+The same widow and orphan minima apply at each automatic break. A frame that cannot advance the story under those constraints raises an error. A paginated styled story fills each column to the available height before advancing to the next column or page. This includes the last page, which can have empty columns. The first paragraph sets the column order for the entire story. A paragraph continuing on a new page retains its direction and hanging indent. Page numbers repeat on continuation pages. Use a single column for plain automatic pagination and plain linked stories. The [pagination example](../examples/adaptive/paginate.gsl) demonstrates a cover rule and a continuing story.
 
 For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and specify a width. GSL 0.8 distributes measured lines across columns. Earlier documents retain the legacy word-count split. Styled frames support one to eight columns with a default gap of 4mm. The first paragraph determines column order. An RTL story begins on the right, even when later paragraphs switch to LTR. Each paragraph keeps its own alignment. The composer uses the tallest run on each line or the specified baseline grid, then finds the smallest column height that fits the story. A paragraph at the top of a column has no leading gap. In styled multi-column frames, `orphans` and `widows` set the minimum number of lines before and after a paragraph split. A short paragraph can move intact, leaving an unused column. Set `overflow: error;` to reject a result taller than the fixed frame.
 

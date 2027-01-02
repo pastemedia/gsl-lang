@@ -962,6 +962,8 @@ const advanced = (() => {
   }
   function accessibility(pages, page) {
     const issues = [], behind = [], ranks = new Set();
+    // A fragment in a linked destination still belongs to its original span.
+    const authoredSpans = new Map(blocks.filter(b => b.kind === "span" && b.id).map(b => [b.id, b]));
     const add = (n, text, fix, block = index.get(n.id)) => issues.push({ id: n.id, text, fix, block });
     const visible = (n) => n.visible !== false && n.opacity !== 0 && !n.is_plate;
     const nodes = (p) => p.layers.filter(visible).flatMap(l => l.nodes.filter(visible));
@@ -1066,7 +1068,7 @@ const advanced = (() => {
             behind.push(n);
             continue;
           }
-          const authored = new Map(children(frame).filter(b => b.kind === "span").map(b => [b.id, b]));
+          const authored = authoredSpans;
           const seen = new Set(), missing = new Set(), languages = new Set();
           for (const c of n.children) {
             const id = c.id.replace(/__\d+$/, "");

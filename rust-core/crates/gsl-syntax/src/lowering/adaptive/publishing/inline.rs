@@ -170,8 +170,14 @@ fn column_starts(
     pack(high).unwrap_or_else(|| vec![0])
 }
 
+mod flow;
+
 impl Composer {
-    pub(super) fn inline(&mut self, n: &mut NodeAst) -> Result<(), String> {
+    pub(super) fn inline(
+        &mut self,
+        n: &mut NodeAst,
+        targets: &mut [&mut NodeAst],
+    ) -> Result<(), String> {
         let [frame_width, h] = dimensions(n)?;
         let count = get(&n.props, "columns")
             .unwrap_or("1")
@@ -190,6 +196,7 @@ impl Composer {
         }
         if count == 1
             && !paginate
+            && targets.is_empty()
             && ["widows", "orphans"]
                 .iter()
                 .any(|k| get(&n.props, k).is_some())
@@ -208,8 +215,8 @@ impl Composer {
             return Err("Paragraph indents must fit the frame".into());
         }
         let mut lines: Vec<Vec<Piece>> = vec![Vec::new()];
-        let mut word_start = 0;
-        let (mut used, mut space) = (0., 0.);
+        let mut word_breaks = HashSet::new();
+        let mut space = 0.;
         let mut pending = String::new();
         let mut story = String::new();
         let mut wrapped = std::collections::HashSet::new();
@@ -321,9 +328,7 @@ impl Composer {
                         paragraph_lines.push((lines.len(), offset));
                     }
                     lines.push(vec![]);
-                    used = 0.;
                     space = 0.;
-                    word_start = 0;
                     pending.push_str(word);
                     continue;
                 }
@@ -394,24 +399,7 @@ impl Composer {
                     self.layout(&run, word, 0.)?.width
                 };
                 if space > 0. || breaks.contains(&start) {
-                    word_start = lines.last().unwrap().len();
-                }
-                let inset = if paragraph_lines.last().unwrap().0 == lines.len() - 1 {
-                    indent
-                } else {
-                    hanging
-                };
-                if w > 0. && word_start > 0 && used + space + width > w - inset {
-                    // Carry all adjacent styled fragments of the unbroken word.
-                    wrapped.insert(lines.len() - 1);
-                    let mut carry = lines.last_mut().unwrap().split_off(word_start);
-                    if let Some(first) = carry.first_mut() {
-                        first.gap = 0.;
-                    }
-                    used = carry.iter().map(|p| p.width).sum();
-                    lines.push(carry);
-                    word_start = 0;
-                    space = 0.;
+                    word_breaks.insert(index);
                 }
                 if index >= 50000 {
                     return Err("Too many inline fragments".into());
@@ -449,7 +437,6 @@ impl Composer {
                     size,
                     step,
                 });
-                used += space + width;
                 space = 0.;
             }
         }
@@ -460,6 +447,54 @@ impl Composer {
             paragraphs.insert(line, crate::is_rtl(direction, &story[start..end]));
         }
         let default_step = metrics(n)?.1;
+        let mut regions = vec![];
+        if targets.is_empty() {
+            regions.push(flow::Region {
+                width: if w > 0. { w } else { f64::INFINITY },
+                height: f64::INFINITY,
+                limits,
+            });
+        } else {
+            if w <= 0. || h <= 0. {
+                return Err("Invalid linked frame dimensions".into());
+            }
+            for _ in 0..count {
+                regions.push(flow::Region {
+                    width: w,
+                    height: h,
+                    limits,
+                });
+            }
+            for (i, target) in targets.iter().enumerate() {
+                let [width, height] = dimensions(target)?;
+                let last = i + 1 == targets.len();
+                if width <= indent.max(hanging) || (!last && height <= 0.) {
+                    return Err(
+                        "Linked frame must fit the story indents and have positive dimensions"
+                            .into(),
+                    );
+                }
+                regions.push(flow::Region {
+                    width,
+                    height: if last { f64::INFINITY } else { height },
+                    limits: minima(target)?,
+                });
+            }
+        }
+        let flow = flow::Flow {
+            indent,
+            hanging,
+            grid,
+            paragraph_gap,
+            default_step,
+        };
+        let owners = flow.wrap(
+            &mut lines,
+            &mut paragraphs,
+            &mut wrapped,
+            &word_breaks,
+            &regions,
+        )?;
         let steps: Vec<_> = lines
             .iter()
             .map(|line| {
@@ -471,19 +506,27 @@ impl Composer {
                 })
             })
             .collect();
-        let starts = column_starts(
-            &steps,
-            &paragraphs,
-            paragraph_gap,
-            count,
-            limits,
-            paginate.then_some(h),
-        );
+        let starts = if targets.is_empty() {
+            column_starts(
+                &steps,
+                &paragraphs,
+                paragraph_gap,
+                count,
+                limits,
+                paginate.then_some(h),
+            )
+        } else {
+            (0..owners.len())
+                .filter(|&i| i == 0 || owners[i] != owners[i - 1])
+                .collect()
+        };
         if starts.is_empty() {
             return Err("Line height or paragraph minima prevent pagination".into());
         }
         let mut page_ends = Vec::new();
-        let mut used_height = 0_f64;
+        let mut heights = vec![0_f64; targets.len() + 1];
+        let mut destination = 0;
+        let mut measure = w;
         let mut offset_x = 0.;
         let mut rtl = paragraphs[&0];
         let mut paragraph_start = None;
@@ -493,8 +536,18 @@ impl Composer {
             let new_column = starts.binary_search(&i);
             if let Ok(column) = new_column {
                 y = 0.;
-                let column = column % count;
-                if i > 0 && column == 0 {
+                let column = if targets.is_empty() {
+                    column % count
+                } else {
+                    let owner = owners[i];
+                    destination = (owner + 1).saturating_sub(count);
+                    measure = regions[owner].width;
+                    if destination > 0 {
+                        paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
+                    }
+                    owner % count
+                };
+                if paginate && i > 0 && column == 0 {
                     page_ends.push(n.children.len());
                     paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
                 }
@@ -503,7 +556,11 @@ impl Composer {
                 } else {
                     column
                 };
-                offset_x = physical as f64 * (w + gutter);
+                offset_x = if destination == 0 {
+                    physical as f64 * (w + gutter)
+                } else {
+                    0.
+                };
             }
             if let Some(&base) = paragraphs.get(&i) {
                 if new_column.is_err() {
@@ -529,7 +586,8 @@ impl Composer {
             } else {
                 line.iter().map(|r| r.size).fold(0., f64::max)
             };
-            let spare = (w - inset - line.iter().map(|r| r.gap + r.width).sum::<f64>()).max(0.);
+            let spare =
+                (measure - inset - line.iter().map(|r| r.gap + r.width).sum::<f64>()).max(0.);
             let gaps = line.iter().skip(1).filter(|r| r.gap > 0.).count();
             let shift = if justify && wrapped.contains(&i) && gaps > 0 {
                 for part in line.iter_mut().skip(1).filter(|r| r.gap > 0.) {
@@ -554,12 +612,21 @@ impl Composer {
                         y + (max - part.size) * 0.85 + part.dy
                     ),
                 );
-                n.children.push(part.node);
+                if destination == 0 {
+                    n.children.push(part.node);
+                } else {
+                    targets[destination - 1].children.push(part.node);
+                }
             }
             y += steps[i];
-            used_height = used_height.max(y);
+            heights[destination] = heights[destination].max(y);
         }
-        if let Some(last) = n.children.last_mut() {
+        if let Some(last) = targets
+            .iter_mut()
+            .rev()
+            .find_map(|t| t.children.last_mut())
+            .or_else(|| n.children.last_mut())
+        {
             let text = format!(
                 "{}{pending}",
                 get(&last.props, "@reading").unwrap_or_default()
@@ -570,7 +637,18 @@ impl Composer {
             page_ends.push(n.children.len());
             self.inline_breaks.insert(n.id.clone(), page_ends);
         }
+        let used_height = heights[0];
         check_height(n, h, used_height)?;
+        for (target, height) in targets.iter_mut().zip(&heights[1..]) {
+            let [tw, th] = dimensions(target)?;
+            check_height(target, th, *height)?;
+            set(
+                &mut target.props,
+                "@inline",
+                if paragraphs[&0] { "rtl" } else { "ltr" }.into(),
+            );
+            finish_group(target, tw, th, *height);
+        }
         n.props.retain(|p| {
             !matches!(
                 p.key.as_str(),

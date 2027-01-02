@@ -140,6 +140,10 @@ impl Composer {
         for i in 0..nodes.len() {
             let n = &nodes[i];
             let prop = |key| get(&n.props, key);
+            if n.kind == "text" && !n.children.is_empty() && prop("next-frame").is_some() {
+                // Resolve linked span geometry once the full chain is known.
+                continue;
+            }
             if prop("text-align") != Some("justify")
                 && ![
                     "hyphens",

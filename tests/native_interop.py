@@ -35,6 +35,33 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_styled_thread_reflows_with_reading_order(self):
+        import re
+        src = ROOT / "examples/adaptive/thread.gsl"
+        story = "".join(re.findall(r'content: "([^"]*)"', src.read_text()))
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "thread.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "en", "--out", str(out))
+                else:
+                    doc = GSLProject.open(src).gir
+                    export_pdf(doc, out, language="en", tagged=True, pdf_ua=bool(validator), ua_validator=validator)
+                frames = [n for p in doc.pages for layer in p.layers for n in layer.nodes]
+                self.assertEqual([n.id for n in frames], ["story", "narrow", "wide"])
+                parts = [c for n in frames for c in n.children]
+                self.assertEqual(len(parts), len({c.id for c in parts}))
+                self.assertEqual("".join(c.reading_text for c in parts), story)
+                self.assertEqual([n.children[0].paragraph_direction for n in frames], ["rtl", "ltr", "ltr"])
+                self.assertEqual([n.children[0].language for n in frames], ["ar", "en", "en"])
+                self.assertEqual(frames[-1].children[0].x_mm, 4)
+                self.assertGreater(max(c.x_mm for c in frames[-1].children), frames[1].w_mm)
+                self.assertAlmostEqual(frames[-1].h_mm, max(c.y_mm for c in frames[-1].children) + 9)
+                self.assertEqual(len(PdfReader(out).pages), 2)
+
     def test_styled_pagination(self):
         base = (ROOT / "examples/adaptive/columns.gsl").read_text()
         story = base.replace("128mm 48mm;", "128mm 18mm; paginate:true;").replace(
