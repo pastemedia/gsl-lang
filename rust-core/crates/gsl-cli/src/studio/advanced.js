@@ -645,7 +645,15 @@ const advanced = (() => {
     requireThat(!story.includes("\r"), "Use LF line endings for range editing.");
     requireThat(typeof Intl.Segmenter === "function", "This browser needs Unicode segmentation support.");
     const boundaries = new Set([story.length]);
-    for (const item of new Intl.Segmenter().segment(story)) boundaries.add(item.index);
+    // NFC can change UTF-16 length. Map only complete grapheme boundaries
+    // back to authored offsets so matches never split a combining sequence.
+    let normalized = "";
+    const offsets = new Map([[0, 0]]);
+    for (const {index, segment} of new Intl.Segmenter().segment(story)) {
+      boundaries.add(index);
+      normalized += segment.normalize();
+      offsets.set(normalized.length, index + segment.length);
+    }
     // Preview each grapheme in its first span's style. Keep the original
     // UTF-16 ranges for source edits and lock checks.
     let consumed = 0;
@@ -656,7 +664,7 @@ const advanced = (() => {
       return { b, start, end: consumed };
     }).filter(r => r.start < r.end);
 
-    let start, end;
+    let start, end, matches = [], current = -1;
     const fields = [
       ["storyRange", "Select text", "textarea", story],
       ["replacement", "Replace selection (uses first style, blank keeps text)", "textarea", ""],
@@ -667,10 +675,11 @@ const advanced = (() => {
     ];
     options("Edit text · " + frame.id, fields, v => {
       requireThat(snapshot === source, "Preview changed. Reopen the story.");
-      requireThat(end > start, "Select some text first.");
-      requireThat(boundaries.has(start) && boundaries.has(end), "Select complete characters, including combining marks.");
-      const touched = runs.filter(r => r.start < end && r.end > start && r.text.length);
-      requireThat(touched.every(r => !locked(r.b)), "Unlock the selected spans before editing.");
+      const all = applyAll.checked && matches.length > 0;
+      requireThat(!find.value || matches.length, "No matches in this story.");
+      const ranges = all ? matches : [{start, end}];
+      requireThat(all || end > start, "Select some text first.");
+      requireThat(all || (boundaries.has(start) && boundaries.has(end)), "Select complete characters, including combining marks.");
       const style = {};
       if (v.weight) style["font-weight"] = v.weight;
       if (v.ink) {
@@ -684,40 +693,63 @@ const advanced = (() => {
       if (v.locale) style.language = languageValue(v.locale);
       const styling = Object.keys(style).length > 0;
       requireThat(styling || v.replacement, "Enter replacement text or choose a style.");
-      const across = v.replacement && touched.length > 1;
-      if (across) {
-        requireThat(touched.every(({ b }) => !b.props.ruby && !b.props.href),
-          "Edit ruby bases and links separately to keep their annotations.");
-        requireThat(touched.slice(1).every(({ b, text, start: base }) =>
-          !b.props.footnote || text.slice(end - base).trim()),
-          "Keep some text for each footnote or edit its span separately.");
-      }
       requireThat(!v.replacement.includes("{{"), "Use literal replacement text.");
+      requireThat(ranges.length * v.replacement.length <= 5 * 1024 * 1024, "Replacement exceeds the Studio document limit.");
+      // Collect non-overlapping slices per source span. A single span can
+      // end one match and start another. Rewrite its declaration only once.
+      const affected = new Map();
+      let first = 0;
+      for (const range of ranges) {
+        while (runs[first].end <= range.start) first++;
+        const across = v.replacement && runs[first].end < range.end;
+        for (let i = first; i < runs.length && runs[i].start < range.end; i++) {
+          const r = runs[i];
+          if (!r.text) continue;
+          requireThat(!locked(r.b), "Unlock the selected spans before editing.");
+          if (across) requireThat(!r.b.props.ruby && !r.b.props.href,
+            "Edit ruby bases and links separately to keep their annotations.");
+          if (!affected.has(r)) affected.set(r, []);
+          affected.get(r).push({
+            from: Math.max(0, range.start - r.start),
+            to: Math.min(r.text.length, range.end - r.start),
+            insert: i === first,
+          });
+        }
+      }
       const used = names();
+      let runNumber = 0;
+      const nextRun = () => {
+        while (used.has("run_" + ++runNumber)) {}
+        return "run_" + runNumber;
+      };
       const edits = [];
-      for (const { b, text, start: base } of touched) {
-        const before = text.slice(0, Math.max(0, start - base));
-        const after = text.slice(end - base);
-        // Insert once in logical order. Preserve the last span's identity
-        // and metadata if it still owns a suffix after the selection.
-        if (across && b !== touched[0].b) {
-          edits.push(after ? prop(b, "content", quote(after)) : [b.start, b.end, ""]);
+      for (const [{b, text}, cuts] of affected) {
+        const pieces = [];
+        let cursor = 0;
+        for (const {from, to, insert} of cuts) {
+          if (from > cursor) pieces.push({value: text.slice(cursor, from)});
+          if (!v.replacement || insert)
+            pieces.push({value: v.replacement || text.slice(from, to), active: true});
+          cursor = to;
+        }
+        if (cursor < text.length) pieces.push({value: text.slice(cursor)});
+        const content = pieces.map(p => p.value).join("");
+        requireThat(!b.props.footnote || content.trim(), "Keep visible text for each footnote or edit its span separately.");
+        if (!content) {
+          edits.push([b.start, b.end, ""]);
           continue;
         }
-        const middle = v.replacement || text.slice(before.length, text.length - after.length);
-        if (v.replacement && !styling)
-          requireThat(!(before + middle + after).includes("{{"), "Use literal replacement text.");
-        if (!styling) {
-          edits.push(prop(b, "content", quote(before + middle + after)));
+        if (!styling || !pieces.some(p => p.active)) {
+          requireThat(!content.includes("{{"), "Use literal replacement text.");
+          edits.push(prop(b, "content", quote(content)));
           continue;
         }
-        if (plain && !before && !after) {
+        if (plain && pieces.length === 1) {
           for (const [key, val] of Object.entries(style)) edits.push(prop(b, key, val));
-          if (v.replacement) edits.push(prop(b, "content", quote(middle)));
+          if (v.replacement) edits.push(prop(b, "content", quote(content)));
           continue;
         }
-        requireThat(!b.props.ruby || (!before && !after), "Select the entire ruby base to style it.");
-        const pieces = [before, middle, after].map((value, i) => ({value, active: i === 1})).filter(p => p.value);
+        requireThat(!b.props.ruby || pieces.length === 1, "Select the entire ruby base to style it.");
         // A trailing space or hard break can become a separate span.
         // Keep the note on the last piece that still contains a word.
         const anchor = pieces.findLastIndex(p => p.value.trim());
@@ -730,10 +762,10 @@ const advanced = (() => {
           if (plain) {
             if (i === anchor && b.props.footnote) attrs.push(["footnote", raw(b, "footnote")]);
             const props = attrs.map(([k, val]) => k + ": " + val + "; ").join("");
-            return "span " + unique("run", used) + " { " + props + "content: " + quote(value) + "; }";
+            return "span " + nextRun() + " { " + props + "content: " + quote(value) + "; }";
           }
           const changes = [prop(b, "content", quote(value)), ...attrs.map(([k, val]) => prop(b, k, val))];
-          if (i) changes.push([b.name, b.nameEnd, unique("run", used)]);
+          if (i) changes.push([b.name, b.nameEnd, nextRun()]);
           if (i !== anchor && b.props.footnote) changes.push(prop(b, "footnote", null));
           return replace(nodeText(b), changes, b.start);
         }).join("\n" + source.slice(source.lastIndexOf("\n", b.start) + 1, b.start).match(/^[ \t]*/)[0]);
@@ -752,6 +784,20 @@ const advanced = (() => {
     expand.type = "button";
     expand.id = "expandRange";
     expand.textContent = "Expand to whole characters";
+    const search = document.createElement("div");
+    search.id = "storySearch";
+    search.innerHTML = `<input type="search" dir="auto" aria-label="Find in story" placeholder="Find in story · case-sensitive">
+      <button type="button" disabled>Previous</button><button type="button" disabled>Next</button>
+      <span role="status"></span><label><input type="checkbox" disabled> Apply to all matches</label>`;
+    const excerpt = document.createElement("div");
+    excerpt.id = "matchExcerpt";
+    excerpt.dir = area.dir;
+    excerpt.hidden = true;
+    area.parentElement.before(search, excerpt);
+    const find = search.querySelector("input");
+    const [prev, next] = search.querySelectorAll("button");
+    const status = search.querySelector("span");
+    const applyAll = search.querySelector('[type="checkbox"]');
     area.parentElement.after(expand, sample);
     const controls = dialog.querySelector("form").elements;
     const preview = () => {
@@ -774,6 +820,65 @@ const advanced = (() => {
       }
       if (!sample.childNodes.length) sample.textContent = "Select text above to preview formatting.";
     };
+    const navigate = step => {
+      if (!matches.length) return;
+      current = (current + step + matches.length) % matches.length;
+      const match = matches[current];
+      area.setSelectionRange(match.start, match.end);
+      // Inactive textareas hide their selection while the user types.
+      // Keep nearby graphemes visible without interpreting source as HTML.
+      let left = Math.max(0, match.start - 24);
+      let right = Math.min(story.length, match.end + 24);
+      while (!boundaries.has(left)) left++;
+      while (!boundaries.has(right)) right--;
+      const mark = document.createElement("mark");
+      mark.textContent = story.slice(match.start, match.end);
+      excerpt.replaceChildren(
+        (left ? "…" : "") + story.slice(left, match.start),
+        mark,
+        story.slice(match.end, right) + (right < story.length ? "…" : ""),
+      );
+      excerpt.hidden = false;
+      status.textContent = (current + 1) + " of " + matches.length;
+      preview();
+    };
+    find.oninput = () => {
+      const query = find.value.normalize();
+      matches = [];
+      current = -1;
+      for (let i = 0; query && (i = normalized.indexOf(query, i)) !== -1;) {
+        const limit = i + query.length;
+        if (offsets.has(i) && offsets.has(limit)) {
+          matches.push({start: offsets.get(i), end: offsets.get(limit)});
+          i = limit;
+        } else i++;
+      }
+      dialog.querySelector("output").textContent = "";
+      prev.disabled = next.disabled = matches.length < 2;
+      applyAll.checked = false;
+      applyAll.disabled = !matches.length;
+      if (matches.length) navigate(1);
+      else {
+        excerpt.hidden = true;
+        status.textContent = query ? "No matches" : "";
+        area.setSelectionRange(0, 0);
+        preview();
+      }
+    };
+    const searchKeys = e => {
+      if (e.isComposing) return;
+      if (e.key.toLowerCase() === "f" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        find.focus();
+        find.select();
+      } else if (e.target === find && e.key === "Enter") {
+        e.preventDefault();
+        navigate(e.shiftKey ? -1 : 1);
+      }
+    };
+    for (const el of dialog.querySelectorAll("section input, section textarea, section select")) el.onkeydown = searchKeys;
+    prev.onclick = () => navigate(-1);
+    next.onclick = () => navigate(1);
     expand.onclick = () => {
       while (start > 0 && !boundaries.has(start)) start--;
       while (end < story.length && !boundaries.has(end)) end++;
@@ -784,7 +889,15 @@ const advanced = (() => {
     };
     const initial = runs.find(r => r.b.id === hit);
     area.setSelectionRange(initial?.start ?? 0, initial?.end ?? story.length);
-    area.onselect = preview;
+    area.onselect = () => {
+      const match = matches[current];
+      if (match && (match.start !== area.selectionStart || match.end !== area.selectionEnd)) {
+        excerpt.hidden = true;
+        status.textContent = matches.length + (matches.length === 1 ? " match" : " matches");
+        applyAll.checked = false;
+      }
+      preview();
+    };
     for (const [key] of fields) controls[key].oninput = preview;
     preview();
   }

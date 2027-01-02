@@ -242,6 +242,14 @@
   #studioOptions:has(#rangeSample) { width:min(620px,90vw); }
   #studioOptions label:has([name="storyRange"]) { display:block; }
   #studioOptions [name="storyRange"] { min-height:7em; font:1.1rem/1.5 system-ui; margin-top:6px; }
+  #storySearch { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:12px; }
+  #studioOptions #storySearch input[type=search] { flex:1 1 50%; width:auto; }
+  #studioOptions #storySearch label { display:flex; gap:5px; margin:0 0 0 auto; }
+  #studioOptions #storySearch input[type=checkbox] { width:auto; }
+  #storySearch span { font-size:13px; }
+  #matchExcerpt { margin-bottom:12px; padding:8px 10px; background:var(--bg); border-radius:6px;
+    white-space:pre-wrap; overflow-wrap:anywhere; max-height:5em; overflow:auto; }
+  #matchExcerpt mark { background:#fde68a; color:#172945; border-radius:2px; }
   #rangeSample { background:white; color:#172945; padding:12px; border-radius:6px; margin-bottom:14px;
     overflow:auto; max-height:9em; white-space:pre-wrap; overflow-wrap:anywhere; }
   #studioOptions::backdrop { background:#02061799; }

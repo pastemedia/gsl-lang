@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added **Find in story** to Studio. Search across styled spans, navigate by keyboard and replace or format all matches with a single undo. Search recognizes equivalent Unicode spellings and skips partial characters.
 - Studio’s **Edit text** tool now replaces selections across styled spans in one undoable edit. The preview uses the first selected style and shows any formatting changes before you apply them.
 - Vertical and horizontal ruby grids now keep grapheme clusters together across spans. A split cluster uses the first span’s style and occupies a single grid cell. Ruby annotations must cover whole clusters.
 - Studio can expand a partial text selection to whole characters before styling or replacement.

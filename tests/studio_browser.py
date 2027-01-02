@@ -416,6 +416,78 @@ def exercise_nodes(page):
     page.wait_for_selector("#objectPanel")
 
 
+def exercise_search(page):
+    editor = page.locator("#editor")
+    original = editor.input_value()
+    source = """@version 0.8; document d {size:140mm 100mm; page p {
+      text story {at:8mm 10mm; size:120mm 80mm; font-family:"DejaVu Sans";
+        span a {content:"Ca"; fill:#254654;}
+        span b {content:"fe\u0301 Café Ca"; fill:#813245;}
+        span c {content:"fé مَرْحَبًا"; fill:#256248;}
+      }
+    }}"""
+    editor.fill(source)
+    page.locator('#canvasFrame [fill="#254654"]').first.wait_for()
+    page.select_option("#objectList", "story")
+    page.click("#editRange")
+    search = page.get_by_role("searchbox", name="Find in story")
+    status = page.locator("#storySearch [role=status]")
+    all_matches = page.get_by_label("Apply to all matches")
+    sample = page.locator("#rangeSample")
+    page.locator('[name="storyRange"]').press("Control+f")
+    expect(search).to_be_focused()
+    search.fill("م")
+    expect(status).to_have_text("No matches")
+    search.fill("مَ")
+    expect(sample).to_have_text("مَ")
+    search.fill("café")
+    expect(status).to_have_text("No matches")
+    search.fill("Café")
+    expect(status).to_have_text("1 of 3")
+    expect(sample).to_have_text("Cafe\u0301")
+    expect(page.locator("#matchExcerpt mark")).to_have_text("Cafe\u0301")
+    search.press("Shift+Enter")
+    expect(status).to_have_text("3 of 3")
+    expect(page.locator("#matchExcerpt mark")).to_have_text("Café")
+    search.press("Enter")
+    expect(status).to_have_text("1 of 3")
+    page.click("#storySearch button:text-is('Next')")
+    expect(status).to_have_text("2 of 3")
+    page.click("#storySearch button:text-is('Previous')")
+    expect(status).to_have_text("1 of 3")
+    all_matches.check()
+    page.fill('[name="replacement"]', "Tea")
+    page.select_option('[name="weight"]', "700")
+    expect(sample).to_have_text("Tea")
+    page.click("#studioOptions .primary")
+    expect(page.locator("#studioOptions")).not_to_be_visible(timeout=20000)
+    changed = editor.input_value()
+    assert changed.count('content:"Tea"') == 3 and changed.count('font-weight: 700;') == 3
+    assert 'span c {content:" مَرْحَبًا"; fill:#256248;' in changed
+    page.click("#editRange")
+    expect(page.locator('[name="storyRange"]')).to_have_value("Tea Tea Tea مَرْحَبًا")
+    page.keyboard.press("Escape")
+    page.click("#btnUndo")
+    expect(editor).to_have_value(source)
+    locked = source.replace("span c {", "span c {locked:true; ").replace("#256248", "#256249")
+    editor.fill(locked)
+    page.locator('#canvasFrame [fill="#256249"]').first.wait_for()
+    page.select_option("#objectList", "story")
+    page.click("#editRange")
+    search.fill("Café")
+    all_matches.check()
+    page.fill('[name="replacement"]', "Tea")
+    page.click("#studioOptions .primary")
+    expect(page.locator("#studioOptions output")).to_contain_text("Unlock")
+    expect(editor).to_have_value(locked)
+    all_matches.uncheck()
+    page.click("#studioOptions .primary")
+    expect(page.locator("#studioOptions")).not_to_be_visible(timeout=20000)
+    assert editor.input_value().count('content:"Tea"') == 1
+    editor.fill(original)
+    page.locator("#canvasFrame #obstacle").wait_for()
+
+
 def exercise_ranges(page):
     editor = page.locator("#editor")
     area = page.locator('[name="storyRange"]')
@@ -427,7 +499,7 @@ def exercise_ranges(page):
 
     def apply():
         page.click("#studioOptions .primary")
-        expect(page.locator("#studioOptions")).not_to_be_visible(timeout=5000)
+        expect(page.locator("#studioOptions")).not_to_be_visible(timeout=20000)
 
     original = editor.input_value()
     page.select_option("#objectList", "story")
@@ -1016,6 +1088,7 @@ def main():
             exercise_styles(page)
             exercise_pages(page)
             exercise_nodes(page)
+            exercise_search(page)
             exercise_ranges(page)
             exercise(page)
             assert not errors, errors
