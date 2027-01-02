@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from io import BytesIO
 import math
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Dict, List, Optional, Tuple
@@ -64,14 +65,37 @@ def resolve_sheet_size(sheet_spec: str) -> Tuple[float, float]:
     key = sheet_spec.strip().upper()
     if key in SHEET_PRESETS_MM:
         return SHEET_PRESETS_MM[key]
-    if "X" in key:
-        parts = key.replace("MM", "").split("X")
-        if len(parts) == 2:
-            return (float(parts[0]), float(parts[1]))
+    match = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)\s*(?:MM)?\s*X\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:MM)?", key)
+    if match:
+        width, height = map(float, match.groups())
+        if all(math.isfinite(v) and v > 0 for v in (width, height)):
+            return width, height
     raise GSLError(
         [Diagnostic("GSL-IMP-001", "error", f"Unknown sheet size '{sheet_spec}'. Use SRA3, A3, A4, or WxH (e.g. 320x450).")],
         ExitCode.SYNTAX_OR_TYPE_ERROR,
     )
+
+
+def _require_geometry(valid: bool, message: str) -> None:
+    if not valid:
+        raise GSLError([Diagnostic("GSL-IMP-005", "error", message)], ExitCode.SYNTAX_OR_TYPE_ERROR)
+
+
+def _common_trim(pages: List[GIRPage]) -> Tuple[float, float]:
+    first = pages[0].trim_box
+    for page in pages:
+        box = page.trim_box
+        _require_geometry(all(math.isfinite(v) and v > 0 for v in (box.w_mm, box.h_mm))
+                          and math.isfinite(page.bleed_mm) and page.bleed_mm >= 0,
+                          f"Page '{page.id}' requires positive trim dimensions and nonnegative bleed")
+        if not (math.isclose(box.w_mm, first.w_mm, abs_tol=1e-6)
+                and math.isclose(box.h_mm, first.h_mm, abs_tol=1e-6)):
+            raise GSLError([Diagnostic(
+                "GSL-IMP-006", "error",
+                f"Page '{page.id}' has trim {box.w_mm}x{box.h_mm}mm, expected "
+                f"{first.w_mm}x{first.h_mm}mm to match '{pages[0].id}'",
+                page.source_span, page.id)], ExitCode.SYNTAX_OR_TYPE_ERROR)
+    return first.w_mm, first.h_mm
 
 
 def _draw_registration_target(c: rl_canvas.Canvas, cx_pt: float, cy_pt: float) -> None:
@@ -141,6 +165,9 @@ def _draw_page_clipped(
     bleed_mm: float,
     font_policy: str,
     resources: PageResources,
+    *,
+    spine_x_pt: Optional[float] = None,
+    shift_x_pt: float = 0.0,
 ) -> None:
     trim_w_pt = mm_to_pt(page.trim_box.w_mm)
     trim_h_pt = mm_to_pt(page.trim_box.h_mm)
@@ -148,11 +175,19 @@ def _draw_page_clipped(
 
     c.saveState()
     p = c.beginPath()
-    p.rect(trim_x_pt - bleed_pt, trim_y_pt - bleed_pt, trim_w_pt + 2 * bleed_pt, trim_h_pt + 2 * bleed_pt)
+    left = trim_x_pt - bleed_pt
+    right = trim_x_pt + trim_w_pt + bleed_pt
+    if spine_x_pt is not None:
+        # The fold and trim stay fixed while creep shifts the artwork.
+        if trim_x_pt < spine_x_pt:
+            right = spine_x_pt
+        else:
+            left = spine_x_pt
+    p.rect(left, trim_y_pt - bleed_pt, right - left, trim_h_pt + 2 * bleed_pt)
     c.clipPath(p, stroke=0, fill=0)
 
     trim_top_y = trim_y_pt + trim_h_pt
-    draw_page(c, gir, page, trim_x_pt, trim_top_y, font_policy, resources)
+    draw_page(c, gir, page, trim_x_pt + shift_x_pt, trim_top_y, font_policy, resources)
     c.restoreState()
 
 
@@ -179,9 +214,10 @@ def impose_step_and_repeat(
             ExitCode.SYNTAX_OR_TYPE_ERROR,
         )
 
-    item_w = front_page.trim_box.w_mm
-    item_h = front_page.trim_box.h_mm
-    bleed = min(front_page.bleed_mm, gutter_mm / 2.0)
+    selected = [front_page] if back_page is None else [front_page, back_page]
+    item_w, item_h = _common_trim(selected)
+    _require_geometry(all(math.isfinite(v) and v >= 0 for v in (margin_mm, gutter_mm)),
+                      "Margin and gutter must be finite and nonnegative")
 
     usable_w = sheet_w - 2 * margin_mm
     usable_h = sheet_h - 2 * margin_mm - (8.0 if color_bar else 0.0)
@@ -194,13 +230,16 @@ def impose_step_and_repeat(
             ExitCode.SYNTAX_OR_TYPE_ERROR,
         )
 
-    selected = [front_page] if back_page is None else [front_page, back_page]
-    enforce_output(replace(gir, pages=selected), strict=strict)
-
     grid_w = cols * item_w + (cols - 1) * gutter_mm
     grid_h = rows * item_h + (rows - 1) * gutter_mm
     start_x = (sheet_w - grid_w) / 2.0
     start_y = (sheet_h - grid_h - (6.0 if color_bar else 0.0)) / 2.0
+
+    if duplex:
+        _require_geometry(0 <= start_x + back_offset_x_mm <= sheet_w - grid_w
+                          and 0 <= start_y + back_offset_y_mm <= sheet_h - grid_h,
+                          "Duplex offsets must keep the back trim grid on the sheet")
+    enforce_output(replace(gir, pages=selected), strict=strict)
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -218,6 +257,7 @@ def impose_step_and_repeat(
 
     for side_label, pg, off_x, off_y, mirror_cols in sides:
         sides_data.append(PageResources())
+        bleed = min(pg.bleed_mm, gutter_mm / 2.0)
         for r in range(rows):
             for col in range(cols):
                 target_col = (cols - 1 - col) if mirror_cols else col
@@ -288,8 +328,11 @@ def impose_saddle_stitch(
     *, strict: bool = False,
 ) -> ImpositionSummary:
     sheet_w, sheet_h = resolve_sheet_size(sheet)
-    page0 = gir.page_at(0)
-    pw, ph = page0.trim_box.w_mm, page0.trim_box.h_mm
+    gir.page_at(0)
+    pw, ph = _common_trim(gir.pages)
+    inner_sheet = (len(gir.pages) - 1) // 4
+    _require_geometry(math.isfinite(creep_per_sheet_mm) and abs(creep_per_sheet_mm) * inner_sheet < pw,
+                      "Creep must be finite and the total shift smaller than the page width")
     spread_w = pw * 2.0
     if spread_w > sheet_w or ph > sheet_h:
         raise GSLError(
@@ -318,18 +361,16 @@ def impose_saddle_stitch(
         side = "FRONT" if sp_idx % 2 == 0 else "BACK"
         creep_shift = sheet_num * creep_per_sheet_mm
 
-        left_x = base_left_x + creep_shift
-        right_x = base_left_x + pw - creep_shift
-
-        if left_idx is not None:
-            pg = gir.pages[left_idx]
-            _draw_page_clipped(c, gir, pg, mm_to_pt(left_x), mm_to_pt(base_y), pg.bleed_mm, font_policy, sides_data[-1])
-        if right_idx is not None:
-            pg = gir.pages[right_idx]
-            _draw_page_clipped(c, gir, pg, mm_to_pt(right_x), mm_to_pt(base_y), pg.bleed_mm, font_policy, sides_data[-1])
+        spine_x = mm_to_pt(sheet_w / 2)
+        for index, origin, shift in ((left_idx, mm_to_pt(base_left_x), creep_shift),
+                                     (right_idx, spine_x, -creep_shift)):
+            if index is not None:
+                pg = gir.pages[index]
+                _draw_page_clipped(c, gir, pg, origin, mm_to_pt(base_y), pg.bleed_mm,
+                                   font_policy, sides_data[-1], spine_x_pt=spine_x,
+                                   shift_x_pt=mm_to_pt(shift))
 
         _draw_crop_marks(c, mm_to_pt(base_left_x), mm_to_pt(base_y), mm_to_pt(spread_w), mm_to_pt(ph))
-        spine_x = mm_to_pt(base_left_x + pw)
         c.saveState()
         c.setStrokeColor(CMYKColor(0, 0, 0, 1))
         c.setDash(2, 2)

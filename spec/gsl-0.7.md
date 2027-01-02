@@ -52,6 +52,10 @@ Use quoted family names in fallback order, `direction: auto;` (or `ltr`, `rtl`) 
 
 Use `gsl impose job.gsl --mode step-and-repeat --duplex --strict --out sheets.pdf` to check both sides before printing. Strict compilation covers the source document. Step-and-repeat preflight checks only the selected page and its back when duplex is enabled. Saddle-stitch preflight checks every page. Both modes stage the finished PDF beside the destination and replace it only after a successful write.
 
+Duplex pairs and saddle-stitched booklets require matching trim dimensions across the imposed pages. Each duplex side uses its own bleed, capped at half the gutter. Back offsets are signed millimetres and must keep the trim grid on the sheet. Custom sheet sizes accept positive dimensions such as `320x450` or `320mm x 450mm`. Margins and gutters must be nonnegative.
+
+For saddle-stitch, `--creep 0.2` moves artwork toward the fold by an additional 0.2 mm per inner sheet. Negative values move artwork outward. The fold and crop marks stay fixed. Bleed stops at the fold so artwork cannot cover the facing page. Check outer bleed coverage when applying large shifts.
+
 The Python SDK accepts `strict=True` on `project.export_pdf`, `project.export_svg` and `project.impose`. Strict SDK calls recompile the project source and run preflight. Passing a PDF validator also enables strict checks. Direct GIR export functions can run strict preflight on compiled data without recompiling source.
 
 Use `gsl preflight file.gsl --ppi 300 --json` or `project.preflight(ppi=300)` to check QR and Code 128B sampling at the intended raster resolution. The check includes quiet zones, uses the shorter QR frame dimension and accounts for barcode height. Below one pixel per smallest feature, an explicit resolution fails preflight. From one to under two pixels, GSL warns. Without an explicit resolution, GSL uses the document preview PPI and issues only warnings for undersampling. Diagnostic `GSL-PRE-052` suggests a resolution for two pixels per feature. This estimate does not predict print quality or scanner performance. Image effective PPI remains a separate check.
