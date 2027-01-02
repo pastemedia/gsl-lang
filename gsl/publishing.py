@@ -623,10 +623,38 @@ def _font_edges(runs, story, graphemes, edges):
     return joins
 
 
+def _stroke_centres(ctx, line, pc, size_mm):
+    """Measure unambiguous joining strokes just inside the two advance edges."""
+    pc.layout_path(ctx, line)
+    width = line.get_size()[0] / 131072
+    baseline = line.get_baseline() / 131072
+    hits = [[], []]
+    first = previous = (0., 0.)
+    for op, points in ctx.copy_path_flat():
+        if op == 0:
+            first = previous = (points[0] / 128, points[1] / 128 - baseline)
+            continue
+        x, y = previous
+        u, v = first if op == 3 else (points[0] / 128, points[1] / 128 - baseline)
+        for side, at in enumerate((.012, width - .012)):
+            if (x <= at) != (u <= at):
+                hits[side].append(y + (v - y) * (at - x) / (u - x))
+        previous = u, v
+
+    def centre(ys):
+        if len(ys) == 2:
+            a, b = sorted(ys)
+            if -.35 <= a <= b <= .15 and b - a <= .24:
+                return (a + b) * .5 * size_mm
+        return None
+
+    return tuple(map(centre, hits))
+
+
 def _context_width(run, whole, start, end, direction):
     from .typography import is_rtl
     base = "rtl" if is_rtl(direction, whole) else "ltr"
-    _, line, p, _ = layout(replace(run, direction=base), whole)
+    ctx, line, p, pc = layout(replace(run, direction=base), whole)
     scale = run.font_size_pt * 25.4 / (72 * 131072)
     total = line.get_size()[0] * scale
     rect = p.ffi.new("PangoRectangle *")
@@ -640,7 +668,12 @@ def _context_width(run, whole, start, end, direction):
         return rect.x * scale
 
     a, b = edge(start), edge(end)
-    return abs(a - b), dict(text=whole, offset_mm=max(0., min(a, b)), width_mm=total)
+    anchors = (None, None)
+    if whole.startswith("\u200d") or whole.endswith("\u200d"):
+        anchors = _stroke_centres(ctx, line, pc, run.font_size_pt * 25.4 / 72)
+        if base == "rtl":
+            anchors = anchors[::-1]
+    return abs(a - b), dict(text=whole, offset_mm=max(0., min(a, b)), width_mm=total), anchors
 
 
 def inline(node, runs, compiler):
@@ -650,7 +683,12 @@ def inline(node, runs, compiler):
         reject(node, "Use spans in a single plain frame without content")
     import regex
     story = "".join(r.content for r in runs)
-    rtl = is_rtl(node.direction, story)
+    paragraphs = re.split(r"\r\n|[\r\n\x85\u2029]", story)
+    rtl = is_rtl(node.direction, paragraphs[0])
+    paragraph_lines = {0: rtl}
+    shifts = []
+    outgoing = None
+    dy = 0.
     # A style break must never detach a mark from the base grapheme.
     graphemes = [0] + [m.end() for m in regex.finditer(r"\X", story)]
     # A direction change ends a shaping run without allowing a line break.
@@ -690,11 +728,15 @@ def inline(node, runs, compiler):
             start, offset = offset, min(limit, right)
             word = story[start:offset]
             if word in ("\n", "\r", "\r\n", "\x85", "\u2028", "\u2029"):
+                if word != "\u2028":
+                    paragraph_lines[len(lines)] = is_rtl(node.direction, paragraphs[len(paragraph_lines)])
                 lines.append([])
                 used = space = 0.
                 pending += word
                 word_start = 0
                 continue
+            if start == left:
+                dy = 0.
             context = None
             if left < start or right > offset or left in joins or right in joins:
                 prefix = "\u200d" if left in joins else ""
@@ -708,7 +750,13 @@ def inline(node, runs, compiler):
                 # can assign them to the same cluster as a visible letter.
                 first = 0 if start == left else start - origin
                 last = len(whole) if offset == right else offset - origin
-                width, context = _context_width(run, whole, first, last, direction)
+                width, context, (entry, exit_y) = _context_width(run, whole, first, last, direction)
+                if start == left and left in joins and entry is not None and outgoing is not None:
+                    correction = outgoing - entry
+                    if abs(correction) <= .16 * run.font_size_pt * 25.4 / 72:
+                        dy = correction
+                if offset == right and right in joins:
+                    outgoing = None if exit_y is None else exit_y + dy
             else:
                 width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
             if word.isspace() and word[0] not in "\u00a0\u202f\u2007":
@@ -727,12 +775,17 @@ def inline(node, runs, compiler):
                 lines.append(carry)
                 used = sum(part[3] for part in carry)
                 word_start = space = 0
+            shifts.append(dy)
             lines[-1].append((run, word, space, width, direction, pending + word, context))
             used, space = used + space + width, 0.
             pending = ""
     node.kind, node.fill = "group", None
     y = 0.
+    paragraph_start = None
     for i, line in enumerate(lines):
+        if i in paragraph_lines:
+            rtl = paragraph_lines[i]
+            paragraph_start = "rtl" if rtl else "ltr"
         size = max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
         extent = sum(gap + width for _, _, gap, width, *_ in line)
         spare = max(0., node.w_mm - extent)
@@ -747,10 +800,11 @@ def inline(node, runs, compiler):
             if len(node.children) >= 50000:
                 reject(node, "Too many inline fragments")
             fragment = replace(run, id=f"{run.id}__{len(node.children)}", content=word,
-                               x_mm=x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72,
+                               x_mm=x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[len(node.children)],
                                w_mm=0., h_mm=0., text_align="left", reading_text=reading,
-                               shape_context=context,
+                               shape_context=context, paragraph_direction=paragraph_start,
                                direction="rtl" if is_rtl(direction, context["text"] if context else word) else "ltr")
+            paragraph_start = None
             compiler._layout_text_node(fragment)
             fragment.w_mm = width
             node.children.append(fragment)

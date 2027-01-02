@@ -1,5 +1,6 @@
 """Keep page-local marked content IDs in paint order and sort the logical children."""
 import re
+import regex
 from pypdf.generic import (
     ArrayObject as Array, BooleanObject, DictionaryObject as Dict,
     NameObject as Name, NumberObject as Num, TextStringObject as Text,
@@ -74,7 +75,7 @@ def _rtl_language(language):
 
 
 def _readable(text):
-    return bool(re.sub(r"[\s\x00-\x1f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", text))
+    return bool(regex.search(r"[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]", text))
 
 
 def _check_language(node):
@@ -100,6 +101,13 @@ def _check_controls(text, node):
             fail("Unbalanced bidi controls", node)
     if stack:
         fail("Unbalanced bidi controls", node)
+
+
+def _check_paragraph(parts, node):
+    reading = "".join(parts)
+    _check_controls(reading, node)
+    if not _readable(reading):
+        fail("Empty inline paragraph", node)
 
 
 def needs_anchor(node):
@@ -200,14 +208,19 @@ def attach(writer, records, language, title, pdf_ua=False):
                 fail("Tagged text contains missing glyphs", node.id)
             if role == "Span":
                 if inline_parent is not parent:
-                    inline_parent = parent
                     if pdf_ua:
                         _check_language(parent)
-                        reading = "".join(c.reading_text or c.content for c in parent.children)
-                        _check_controls(reading, parent.id)
-                        if not _readable(reading):
-                            fail("Empty inline paragraph", parent.id)
-                    mode = "/RlTb" if parent.inline_direction == "rtl" else "/LrTb"
+                        parts = []
+                        for c in parent.children:
+                            if c.paragraph_direction and parts:
+                                _check_paragraph(parts, parent.id)
+                                parts = []
+                            parts.append(c.reading_text or c.content)
+                        _check_paragraph(parts, parent.id)
+                if inline_parent is not parent or node.paragraph_direction:
+                    inline_parent = parent
+                    base = node.paragraph_direction or parent.inline_direction
+                    mode = "/RlTb" if base == "rtl" else "/LrTb"
                     paragraph = child(section, "P", Pg=pg, A=dictionary(O=Name("/Layout"), WritingMode=Name(mode)))
                     if parent.language:
                         paragraph.get_object()[Name("/Lang")] = Text(parent.language)
@@ -251,11 +264,11 @@ def attach(writer, records, language, title, pdf_ua=False):
         ordered.sort(key=lambda item: item[0] or 1000001)
         section.get_object()[Name("/K")] = Array([ref for _, ref, _ in ordered])
         if pdf_ua:
-            last = None
+            last = previous_node = None
             for rank, ref, node in ordered:
-                if rank is not None and rank == last:
+                if rank is not None and rank == last and previous_node is not node:
                     fail(f"Duplicate reading-order {rank} on page {index + 1}", node.id)
-                last = rank
+                last, previous_node = rank, node
                 role = ref.get_object()["/S"]
                 if role.startswith("/H") and role[2:].isdigit():
                     level = int(role[2:])

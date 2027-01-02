@@ -100,9 +100,11 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 ### Bidirectional text and accessibility
 
+Open [Crossings](examples/adaptive/crossings.gsl) to see cursive stroke alignment across three typefaces and automatic direction changes between English, Arabic and French paragraphs.
+
 Open [Faces](examples/adaptive/faces.gsl) in Studio to change fonts and weights inside Arabic and Latin words. Try [Context](examples/adaptive/context.gsl) for Arabic joining and Latin ligatures across colour changes, plus Japanese line wrapping.
 
-Open the [Inline example](examples/adaptive/inline.gsl) in native Studio to edit styled Arabic, Hebrew and English spans. **Edit span** controls language, direction, fonts, weight and OpenType features. **Accessibility** offers fixes for contrast, language and image descriptions. Tagged PDFs keep the spans in reading order under one paragraph per frame.
+Open the [Inline example](examples/adaptive/inline.gsl) in native Studio to edit styled Arabic, Hebrew and English spans. **Edit span** controls language, direction, fonts, weight and OpenType features. **Accessibility** offers fixes for contrast, language and image descriptions. Tagged PDFs keep spans in reading order and record each paragraph’s writing direction.
 
 Open [Bidi](examples/adaptive/bidi.gsl) in native Studio to see Arabic and Hebrew with Latin flight numbers, times and an English translation. Use **More options** on text to set direction, language and alignment. Choose **Accessibility** to inspect page findings, then select an object to edit it.
 

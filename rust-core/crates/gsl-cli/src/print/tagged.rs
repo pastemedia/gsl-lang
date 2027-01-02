@@ -304,13 +304,15 @@ impl Tags {
             }
         }
         let mut last = None;
+        let mut previous_source = None;
         for id in &section.children {
             let e = by_id[id];
-            if e.rank.is_some() && e.rank == last {
+            if e.rank.is_some() && e.rank == last && previous_source != Some(&e.source) {
                 return Err(
                     format!("Duplicate reading-order on page {page} in {}", e.source).into(),
                 );
             }
+            previous_source = Some(&e.source);
             last = e.rank;
             if let Some(level) = e.role.strip_prefix('H').and_then(|s| s.parse::<u8>().ok()) {
                 if level > *heading + 1 || !e.text.as_deref().is_some_and(readable) {
@@ -369,12 +371,13 @@ impl Tags {
         let mut spans = None;
         let role = if let Some(group) = paint.inline {
             let id = group["id"].as_str().ok_or("Missing inline frame ID")?;
-            if self.paragraph.as_ref().is_none_or(|(name, _)| name != id) {
+            let base = v["paragraph_direction"].as_str();
+            if base.is_some() || self.paragraph.as_ref().is_none_or(|(name, _)| name != id) {
                 let idx = self.child(alloc, 0, "P");
                 let item = &mut self.elements[idx];
                 item.rank = group["reading_order"].as_u64();
                 item.source = id.into();
-                item.rtl = group["inline_direction"] == "rtl";
+                item.rtl = base.map_or(group["inline_direction"] == "rtl", |d| d == "rtl");
                 item.language = group["language"].as_str().map(str::to_owned);
                 self.paragraph = Some((id.into(), idx));
             }
@@ -497,8 +500,19 @@ fn valid_language(lang: &str) -> bool {
 }
 
 fn readable(text: &str) -> bool {
-    text.chars().any(|c|!c.is_whitespace()&&!c.is_control()&&!matches!(c,
-        '\u{ad}'|'\u{61c}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'))
+    use icu_properties::{
+        props::{DefaultIgnorableCodePoint, GeneralCategory},
+        CodePointMapData, CodePointSetData,
+    };
+    let invisible = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    let category = CodePointMapData::<GeneralCategory>::new();
+    text.chars().any(|c| {
+        !c.is_whitespace()
+            && !c.is_control()
+            && c != '\u{2800}'
+            && !invisible.contains(c)
+            && category.get(c) != GeneralCategory::Format
+    })
 }
 
 fn balanced(text: &str) -> bool {

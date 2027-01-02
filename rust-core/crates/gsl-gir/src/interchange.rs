@@ -149,6 +149,9 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     if let Some(direction) = get("@inline") {
         result["inline_direction"] = json!(direction);
     }
+    if let Some(direction) = get("@paragraph-direction") {
+        result["paragraph_direction"] = json!(direction);
+    }
     if let Some(text) = get("@reading") {
         result["reading_text"] = json!(text);
     }

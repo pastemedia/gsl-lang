@@ -221,6 +221,15 @@ def exercise(page):
     save()
     assert 'content: "Office";' in editor.input_value()
 
+    editor.fill(editor.input_value().replace('content: "Office"', 'content: "Office\u2029\ufe0f\u2029End"')
+                .replace("#172945", "#153256"))
+    page.locator('#canvasFrame #first__0[fill="#153256"]').wait_for()
+    page.click("#accessibility")
+    page.locator("#accessReview .accessFix", has_text="Fix lead paragraph 1").click()
+    page.fill('[name="content"]', "Middle")
+    save()
+    assert 'content: "Office\u2029Middle\u2029End";' in editor.input_value()
+
 
 def main():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

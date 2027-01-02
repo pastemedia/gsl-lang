@@ -795,7 +795,7 @@ const advanced = (() => {
       fill: (r + .05) / .05 >= 1.05 / (r + .05) ? "#000000" : "#ffffff",
     };
   }
-  const readableLabel = text => /[^\s\p{Cc}\p{Cf}]/u.test(text || "");
+  const readableLabel = text => /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u.test(text || "");
   const literalText = b => b && /^"[^"]*"$/u.test(raw(b, "content")) && !raw(b, "content").includes("{{");
   // Only discard unmatched controls. Leave valid embedded runs and isolates
   // untouched, including matched pairs spanning adjacent styled fragments.
@@ -881,6 +881,16 @@ const advanced = (() => {
         return commit(edits, [b.id]);
       });
     }
+    if (fix.startsWith("paragraph ")) return options("Readable paragraph in " + b.id, [
+      ["content", "Paragraph text", "text", ""],
+    ], v => {
+      requireThat(readableLabel(v.content) && !repairBidi(v.content).includes(""), "Enter readable text with balanced controls.");
+      const parts = raw(b, "content").slice(1, -1).split(/(\r\n|[\r\n\x85\u2029])/u);
+      const pos = 2 * Number(fix.split(" ")[1]);
+      requireThat(pos < parts.length && !readableLabel(parts[pos]), "Reopen accessibility review.");
+      parts[pos] = v.content;
+      return save("content", quote(parts.join("")));
+    });
     if (fix === "label") return options("Readable label for " + b.id, [
       ["content", "Label", "textarea", ""],
     ], v => {
@@ -939,10 +949,44 @@ const advanced = (() => {
           add(n, "Provide a label for each table header.", "table");
         const reading = n.inline_direction ? n.children.map(c => c.reading_text).join("") :
           n.reading_text ?? n.text?.content ?? n.alt ?? "";
-        if (n.inline_direction && !readableLabel(reading)) {
+        if (n.inline_direction) {
           const frame = index.get(n.id);
-          const span = frame && children(frame).find(c => c.kind === "span" && literalText(c) && !locked(c));
-          add(n, "Provide readable text in the inline paragraph.", span ? "label" : null, span || frame);
+          const spans = new Map((frame ? children(frame) : []).filter(b => b.kind === "span").map(b => [b.id, b]));
+          // Locate fragments in literal spans in order. This disambiguates
+          // repeated invisible characters in neighbouring paragraphs.
+          const cursors = new Map();
+          const paragraphs = [];
+          for (const part of n.children) {
+            const span = spans.get(part.id.replace(/__\d+$/, ""));
+            if (!paragraphs.length || part.paragraph_direction)
+              paragraphs.push({ span, visible: false, fix: null });
+            const paragraph = paragraphs.at(-1);
+            paragraph.visible ||= readableLabel(part.reading_text);
+            if (!span || locked(span)) continue;
+            if (!cursors.has(span)) {
+              if (!literalText(span)) continue;
+              const text = raw(span, "content").slice(1, -1);
+              cursors.set(span, { text, parts: text.split(/\r\n|[\r\n\x85\u2029]/u), pos: 0, index: 0 });
+            }
+            const cursor = cursors.get(span);
+            if (!cursor) continue;
+            const word = part.text.content;
+            const start = cursor.text.indexOf(word, cursor.pos);
+            const gap = cursor.text.slice(cursor.pos, start);
+            if (start < 0 || gap.trim()) {
+              cursors.set(span, null);
+              continue;
+            }
+            cursor.pos = start + word.length;
+            cursor.index += gap.split(/\r\n|[\r\n\x85\u2029]/u).length - 1;
+            if (!paragraph.visible && !paragraph.fix && !readableLabel(cursor.parts[cursor.index])) {
+              paragraph.span = span;
+              paragraph.fix = cursor.parts.length === 1 ? "label" : "paragraph " + cursor.index;
+            }
+          }
+          paragraphs.forEach(({ span, visible, fix }, i) => {
+            if (!visible) add(n, "Provide readable text in paragraph " + (i + 1) + ".", fix, span || frame);
+          });
         }
         if (repairBidi(reading).includes("")) {
           const block = index.get(n.id);

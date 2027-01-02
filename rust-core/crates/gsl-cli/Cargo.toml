@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+icu_properties = "2.4"
 gsl-units = { path = "../gsl-units" }
 gsl-syntax = { path = "../gsl-syntax" }
 gsl-gir = { path = "../gsl-gir" }

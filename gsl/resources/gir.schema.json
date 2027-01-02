@@ -496,6 +496,7 @@
             "width_mm": {"type": "number", "minimum": 0}
           }
         },
+        "paragraph_direction": {"enum": ["ltr", "rtl"]},
         "inline_direction": {"enum": ["ltr", "rtl"]},
         "reading_text": {"type": "string"},
         "cell": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 1}},

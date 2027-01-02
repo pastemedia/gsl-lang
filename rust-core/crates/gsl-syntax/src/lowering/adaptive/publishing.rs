@@ -2,6 +2,7 @@
 //! are UTF-8 byte indices into the original story, including paragraph breaks.
 mod composition;
 mod contents;
+mod cursive;
 mod hyphenation;
 mod inline;
 pub(super) mod navigation;
@@ -69,6 +70,7 @@ fn check_height(n: &NodeAst, h: f64, used: f64) -> Result<(), String> {
 }
 
 struct Layout {
+    anchors: [Option<f64>; 2],
     missing_glyphs: usize,
     starts: Vec<usize>,
     width: f64,
@@ -144,6 +146,7 @@ impl Composer {
         let (size, _) = metrics(n)?;
         let scale = size / 128.;
         let mut result = Layout {
+            anchors: [None; 2],
             starts: vec![],
             width: 0.,
             missing_glyphs: 0,
@@ -214,6 +217,9 @@ impl Composer {
                     result.missing_glyphs += run.glyphs.iter().filter(|g| g.glyph_id == 0).count();
                     result.width = result.width.max(run.line_w as f64 * scale);
                     if let Some((slice, advances)) = range.as_mut() {
+                        if text.starts_with('\u{200d}') || text.ends_with('\u{200d}') {
+                            result.anchors = cursive::anchors(fonts, &run, size);
+                        }
                         for g in run.glyphs {
                             let start = g.start.saturating_sub(mark.len());
                             let end = g.end.saturating_sub(mark.len()).min(text.len());
@@ -834,6 +840,7 @@ B|3"; merge-cells:"{span}"; }}"#
     fn paragraph_minima_respect_utf8_boundaries() {
         let text = "É\n南 北 東 西";
         let layout = Layout {
+            anchors: [None; 2],
             starts: vec![0, 3, 7, 11, 15],
             missing_glyphs: 0,
             width: 1.,

@@ -46,6 +46,7 @@ struct Piece {
     span: usize,
     direction: String,
     gap: f64,
+    dy: f64,
     width: f64,
     size: f64,
     step: f64,
@@ -184,6 +185,9 @@ impl Composer {
         }
         let mut offset = 0;
         let mut context_bytes = 0;
+        let mut paragraph_lines = vec![(0, 0)];
+        let mut outgoing = None;
+        let mut dy = 0.;
         for (span_id, direction, run, size, step, limit) in runs {
             let end = *graphemes.range(limit..).next().unwrap();
             let mut rest = &story[offset..end];
@@ -199,6 +203,9 @@ impl Composer {
                     word,
                     "\n" | "\r" | "\r\n" | "\u{85}" | "\u{2028}" | "\u{2029}"
                 ) {
+                    if word != "\u{2028}" {
+                        paragraph_lines.push((lines.len(), offset));
+                    }
                     lines.push(vec![]);
                     used = 0.;
                     space = 0.;
@@ -210,6 +217,9 @@ impl Composer {
                     space += self.layout(&run, word, 0.)?.width;
                     pending.push_str(word);
                     continue;
+                }
+                if start == left {
+                    dy = 0.;
                 }
                 let mut context = None;
                 let width = if left < start
@@ -251,9 +261,22 @@ impl Composer {
                     } else {
                         offset - left + prefix.len()
                     };
-                    let full = self
-                        .measure_range(&style, &whole, 0., Some((&(first..last), &mut edges)))?
-                        .width;
+                    let measured =
+                        self.measure_range(&style, &whole, 0., Some((&(first..last), &mut edges)))?;
+                    let full = measured.width;
+                    if start == left && joins.contains(&left) {
+                        if let (Some(previous), Some(entry)) =
+                            (outgoing, measured.anchors[rtl as usize])
+                        {
+                            let correction: f64 = previous - entry;
+                            if correction.abs() <= size * 0.16 {
+                                dy = correction;
+                            }
+                        }
+                    }
+                    if offset == right && joins.contains(&right) {
+                        outgoing = measured.anchors[(!rtl) as usize].map(|exit| exit + dy);
+                    }
                     let x = if rtl { full - edges[1] } else { edges[0] };
                     context = Some((whole, x.max(0.), full, rtl));
                     (edges[1] - edges[0]).max(0.)
@@ -306,6 +329,7 @@ impl Composer {
                     span: span_id,
                     direction: direction.clone(),
                     gap: space,
+                    dy,
                     width,
                     size,
                     step,
@@ -314,17 +338,28 @@ impl Composer {
                 space = 0.;
             }
         }
-        let rtl = crate::is_rtl(get(&n.props, "direction").unwrap_or("auto"), &story);
-        let align = match get(&n.props, "text-align").unwrap_or("start") {
-            "center" => 0.5,
-            "right" => 1.,
-            "start" | "justify" if rtl => 1.,
-            "end" if !rtl => 1.,
-            _ => 0.,
-        };
+        let direction = get(&n.props, "direction").unwrap_or("auto");
+        let mut paragraphs = HashMap::new();
+        for (i, &(line, start)) in paragraph_lines.iter().enumerate() {
+            let end = paragraph_lines.get(i + 1).map_or(story.len(), |p| p.1);
+            paragraphs.insert(line, crate::is_rtl(direction, &story[start..end]));
+        }
+        let mut rtl = paragraphs[&0];
+        let mut paragraph_start = None;
         let mut y = 0.;
         let justify = get(&n.props, "text-align") == Some("justify");
         for (i, mut line) in lines.into_iter().enumerate() {
+            if let Some(&base) = paragraphs.get(&i) {
+                rtl = base;
+                paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
+            }
+            let align = match get(&n.props, "text-align").unwrap_or("start") {
+                "center" => 0.5,
+                "right" => 1.,
+                "start" | "justify" if rtl => 1.,
+                "end" if !rtl => 1.,
+                _ => 0.,
+            };
             let max = line.iter().map(|r| r.size).fold(0., f64::max);
             let height = line
                 .iter()
@@ -343,10 +378,17 @@ impl Composer {
             };
             let xs = positions(&line, rtl);
             for (mut part, x) in line.into_iter().zip(xs) {
+                if let Some(base) = paragraph_start.take() {
+                    set(&mut part.node.props, "@paragraph-direction", base.into());
+                }
                 set(
                     &mut part.node.props,
                     "at",
-                    format!("{}mm {}mm", x + shift, y + (max - part.size) * 0.85),
+                    format!(
+                        "{}mm {}mm",
+                        x + shift,
+                        y + (max - part.size) * 0.85 + part.dy
+                    ),
                 );
                 n.children.push(part.node);
             }
@@ -364,7 +406,7 @@ impl Composer {
         set(
             &mut n.props,
             "@inline",
-            if rtl { "rtl" } else { "ltr" }.into(),
+            if paragraphs[&0] { "rtl" } else { "ltr" }.into(),
         );
         finish_group(n, w, h, y);
         Ok(())

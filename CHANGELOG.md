@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Aligned connecting strokes across typefaces using glyph outlines in Rust and Python. Styled frames now resolve automatic direction per paragraph and preserve it in tagged PDFs.
+- Added Studio repairs for individual invisible paragraphs and stricter PDF/UA checks for text containing only invisible characters.
 - Added Unicode joining across font and weight changes, separate ligatures for different fonts and explicit Unicode line breaks in styled frames.
 - Added span weight editing, repairs for invisible paragraphs and direction controls in descriptions, plus stricter PDF/UA checks for inline paragraphs and document titles.
 - Preserved contextual shaping across styled spans in Python and Rust, kept grapheme clusters intact and added multilingual line breaks to inline frames.

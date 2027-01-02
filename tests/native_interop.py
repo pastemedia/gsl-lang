@@ -35,6 +35,49 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_multilingual_paragraphs_and_cursive_strokes(self):
+        src = ROOT / "examples/adaptive/crossings.gsl"
+        project = GSLProject.open(src)
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "crossings.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "ar", "--out", str(out))
+                else:
+                    doc = GIRDocument.from_json(project.gir.to_json())
+                    export_pdf(doc, out, language="ar", tagged=True, pdf_ua=bool(validator), ua_validator=validator)
+                word, board = doc.pages[0].layers[0].nodes
+                starts = [c for c in board.children if c.paragraph_direction]
+                self.assertEqual([c.paragraph_direction for c in starts], ["ltr", "rtl", "ltr"])
+                self.assertEqual([c.x_mm for c in starts[::2]], [0., 0.])
+                self.assertAlmostEqual(starts[1].x_mm + starts[1].w_mm, board.w_mm, places=4)
+                self.assertAlmostEqual(board.children[-2].x_mm + board.children[-2].w_mm, board.w_mm, places=4)
+                root = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]["/K"]
+                if isinstance(root, list):
+                    root = root[0].get_object()
+                paragraphs = [ref.get_object() for ref in root["/K"][0].get_object()["/K"]]
+                self.assertEqual([p["/A"]["/WritingMode"] for p in paragraphs],
+                                 ["/RlTb", "/LrTb", "/RlTb", "/LrTb"])
+                texts = ["".join(s.get_object()["/ActualText"] for s in p["/K"]) for p in paragraphs]
+                self.assertEqual(texts, ["مرحبا", "Welcome", "\u2029أهلا وسهلا\u2028بكم", "\u2029Bienvenue"])
+                if shutil.which("pdftoppm") and shutil.which("fc-match") and subprocess.check_output(
+                        ["fc-match", "-f", "%{family}", "Noto Naskh Arabic"], text=True) == "Noto Naskh Arabic":
+                    # At 40 pixels/mm the unmatched baselines differ by about ten pixels.
+                    raw = subprocess.check_output(["pdftoppm", "-r", "1016", "-H", "1400",
+                                                   "-singlefile", "-gray", str(out)])
+                    image = Image.open(BytesIO(raw))
+                    for c in word.children[:2]:
+                        seam = round((word.x_mm + c.x_mm) * 40)
+                        centres = []
+                        for x in (seam - 5, seam + 5):
+                            hits = [y for y in range(image.height) if image.getpixel((x, y)) < 160]
+                            self.assertTrue(hits)
+                            centres.append((min(hits) + max(hits)) / 2)
+                        self.assertLessEqual(abs(centres[0] - centres[1]), 3, engine)
+
     def test_contextual_font_changes(self):
         src = ROOT / "examples/adaptive/faces.gsl"
         project = GSLProject.open(src)
@@ -87,7 +130,8 @@ class NativeInterop(unittest.TestCase):
                 self.assertEqual(a.shape_context["text"], "مَ\u200d")
                 self.assertEqual(b.shape_context["text"], "\u200dرا")
                 self.assertIsNone(c.shape_context)
-                self.assertTrue(a.y_mm == b.y_mm == c.y_mm < first.y_mm < second.y_mm < third.y_mm)
+                self.assertLess(abs(a.y_mm - b.y_mm), .7)
+                self.assertTrue(a.y_mm == c.y_mm < first.y_mm < second.y_mm < third.y_mm)
                 self.assertEqual(first.reading_text + second.reading_text + third.reading_text,
                                  "\u2028First\u2029Second\u0085Third")
 
@@ -96,12 +140,12 @@ class NativeInterop(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             gir, out = Path(tmp) / "invalid.gir", Path(tmp) / "invalid.pdf"
             for title, error in [("Broken\u2067", "Unbalanced bidi controls"),
-                                 ("Office", "Empty inline paragraph"), ("Test", "Undetermined text language")]:
+                                 ("Office", "Empty inline paragraph"), ("Variation", "Empty inline paragraph"), ("Test", "Undetermined text language")]:
                 doc = GSLProject.open(src).compile(True)
                 office = doc.pages[0].layers[0].nodes[1]
-                if title == "Office":
+                if title in ("Office", "Variation"):
                     for part in office.children:
-                        part.content = part.reading_text = "\u200b"
+                        part.content = part.reading_text = "\u200b" if title == "Office" else "\ufe0f"
                         part.wrapped_lines = [part.content]
                 if title == "Test":
                     office.children[0].language = "und"
