@@ -153,6 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--variant")
     review.set_defaults(as_json=True)
 
+    assets = sub.add_parser("analyse-assets", help="Report image colors, dimensions, print sizes and duplicates")
+    assets.add_argument("directory", type=Path)
+
     create = sub.add_parser("create", help="Compose, repair and proof a semantic GSL design")
     create.add_argument("input", type=Path)
     create.add_argument("--out", type=Path, required=True)
@@ -337,6 +340,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(TEMPLATES[args.template], encoding="utf-8")
             print(f"Created {out} from template '{args.template}'")
+            return int(ExitCode.SUCCESS)
+
+        if args.command == "analyse-assets":
+            from .art_direction import analyse_directory
+            print(json.dumps(analyse_directory(args.directory), ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS)
 
         if args.command == "create":
@@ -621,7 +629,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return int(ExitCode.UNSUPPORTED_OUTPUT)
     except GSLError as exc:
-        if args.command in ("review", "repair", "create"):
+        if args.command in ("review", "repair", "create", "analyse-assets"):
             print(json.dumps({"passed": False, "pages": [], "diagnostics": [d.to_dict() for d in exc.diagnostics]}, ensure_ascii=False))
             return int(exc.exit_code)
         as_json = getattr(args, "as_json", False)

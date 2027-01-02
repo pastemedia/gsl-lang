@@ -125,3 +125,22 @@ The compiler maps screen dimensions at 96 pixels per inch. Physical constraints 
 Each output solves all three layouts independently. Wide formats prefer split, tall formats prefer feature and near-square formats prefer stack. A shared `prefer` overrides those preferences. Headline type uses available track width and height. Body copy, roles and subject rules remain shared. All selected layouts must pass before the campaign directory is published. On failure the returned JSON includes the results of each job.
 
 Open `campaign.json` for the selected layouts, measurements, paths and feedback. Each named subdirectory contains the corresponding proofs, report, checks, assets, resolved source and a standalone `source.gsldesign` for reproducing that format. Supply the same profile and critic settings when reproducing a job.
+
+## Analyse assets and compose with a brand
+
+Run `gsl analyse-assets assets/` to inventory local PNG, JPEG, WebP and TIFF files. The JSON reports oriented pixel dimensions, physical size at 250 ppi, file hashes, exact duplicate paths, color mode, EXIF orientation, approximate color shares and the fraction of thumbnail pixels with alpha at least 128. Warnings flag low color variation and images with no samples above the opacity threshold. These are screening hints. A single-color logo can legitimately have low variation. Creation also records measurements for the assets and subject references used in each job.
+
+```gsl
+@design "Motorcycle showcase" {
+    size: 840px 1100px;
+    theme: paper;
+    palette-from: bike;
+    hero: bike "assets/bike.png";
+    headline: title "ROAD SHOW";
+    action: here "SEE THE COLLECTION";
+}
+```
+
+`palette-from` takes the ID of an image role. GSL selects a colorful sample from up to six common colors, then adjusts its brightness to meet the contrast requirement against the theme background. With an approved palette, it chooses a readable approved color near the sample instead. Rendered contrast checks still apply.
+
+Use `gsl create examples/briefs/exhibition.gsldesign --profile examples/briefs/gallery.gslbrand --out gallery-proof` to compose with brand constraints. A supplied profile guides selection before preflight. Named `paper`, `stock` or `background` tokens specify the background. The composer prefers readable `ink` and `accent` tokens. Use string tokens `display` and `body` for different font families, or `typeface` for both. Otherwise GSL searches the approved families for an installed match. The report's `style` object describes the starting choices. Check the selected source and repair report for subsequent adjustments. An incompatible palette or production requirement can still cause every concept to fail.

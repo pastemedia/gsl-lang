@@ -8,6 +8,7 @@ import shutil
 
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .brief import parse_brief
+from .art_direction import RASTER, direction, inspect_assets
 from .brand import read_profile
 from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
 from .diagnostics import Diagnostic, GSLError
@@ -73,6 +74,10 @@ def parse_design(source, filename="<design>"):
                 fail(f"Duplicate or reserved ID {name}", field)
             names.add(name)
             elements.append(Element(key, name, values[1].value))
+        elif key == "palette-from":
+            if key in options or len(values) != 1 or not isinstance(values[0], IdentValue):
+                fail("Expected one image ID for palette-from", field)
+            options[key] = values[0].name
         elif key in ("theme", "prefer"):
             allowed = THEMES if key == "theme" else ("stack", "split", "feature")
             if (key in options or len(values) != 1 or not isinstance(values[0], IdentValue)
@@ -95,6 +100,8 @@ def parse_design(source, filename="<design>"):
             rules.append(f"{key}: {' '.join(tokens)};")
         else:
             fail(f"Unknown design property {key}", field)
+    if "palette-from" in options and options["palette-from"] not in {e.name for e in elements if e.role in IMAGES}:
+        fail("palette-from requires an image role in the design", block)
     if not 1 <= len(elements) <= 32:
         fail("Supply between one and 32 design elements", block)
     for key, value in (("min-font-size", "9pt"), ("contrast-all", "4.5"), ("safe-inset", "5mm")):
@@ -138,8 +145,8 @@ def frames(items, layout, spec):
     return boxes
 
 
-def compose(items, spec, theme, layout, sizes=None, scales=None):
-    bg, ink, accent = THEMES[theme]
+def compose(items, spec, style, layout, sizes=None, scales=None):
+    bg, ink, accent = style["paper"], style["ink"], style["accent"]
     boxes = frames(items, layout, spec)
     bleed = spec.bleed
     size = f"{spec.width:.9f}mm {spec.height:.9f}mm"
@@ -164,8 +171,9 @@ def compose(items, spec, theme, layout, sizes=None, scales=None):
                 pt = max(pt, min(w * .55, h * .94, min(spec.width, spec.height) * .62))
             pt = (sizes or {}).get(e.name, pt)
             weight = 700 if ratio > 1 else 400
+            family = style["display" if weight == 700 else "body"]
             color = accent if e.role in ("action", "offer", "price") else ink
-            lines.append(f'  text {e.name} {{ {box} content:{quote(e.value)}; font-family:"DejaVu Sans"; '
+            lines.append(f'  text {e.name} {{ {box} content:{quote(e.value)}; font-family:{quote(family)}; '
                          f'font-size:{pt:.4f}pt; fit-text:{spec.minimum:g}pt; font-weight:{weight}; '
                          f'fill:{color}; overflow:error; }}')
     return "\n".join(lines + [" }", "}", ""])
@@ -187,10 +195,10 @@ def broken_words(node):
     return count
 
 
-def typeset(items, spec, theme, layout, root, ppi):
+def typeset(items, spec, style, layout, root, ppi):
     sizes, scales, corrections = {}, {}, []
     for iteration in range(7):
-        project = GSLProject(compose(items, spec, theme, layout, sizes, scales), root)
+        project = GSLProject(compose(items, spec, style, layout, sizes, scales), root)
         gir = project._compile(True, review_overflow=True)
         if iteration == 6:
             break
@@ -233,7 +241,8 @@ def _create(source, path, out, profile, critic):
     items, options, brief, spec = parse_design(source, str(path))
     pixels = options.get("pixels")
     profile = Path(profile) if profile else None
-    ppi = read_profile(profile).get("minimum_effective_ppi", DEFAULT_PRESS_PPI) if profile else DEFAULT_PRESS_PPI
+    brand = read_profile(profile) if profile else {}
+    ppi = brand.get("minimum_effective_ppi", DEFAULT_PRESS_PPI)
     with TemporaryDirectory(dir=out.parent) as temp:
         root = Path(temp) / "package"
         root.mkdir()
@@ -249,17 +258,20 @@ def _create(source, path, out, profile, critic):
                 fail("Move design.png into an asset subdirectory to avoid replacing it")
             asset = (path.parent / ref).resolve()
             if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
-                    or not asset.is_file() or asset.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif"}):
+                    or not asset.is_file() or asset.suffix.lower() not in RASTER):
                 fail(f"Expected project-local raster asset {ref}")
             (root / ref).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(asset, root / ref)
+        assets = inspect_assets(root, refs)
+        reference = next((e.value for e in items if e.name == options.get("palette-from")), None)
+        style = direction(THEMES[options.get("theme", "paper")], brand, spec.contrast_all, assets, reference)
         roles = {e.name: e.role for e in items}
         reports, best = [], None
         for layout in ("stack", "split", "feature"):
             entry = {"layout": layout, "passed": False}
             reports.append(entry)
             try:
-                project, changes = typeset(items, spec, options.get("theme", "paper"), layout, root, ppi)
+                project, changes = typeset(items, spec, style, layout, root, ppi)
                 fixed, result = project.repair(brief=rules, profile=profile, auto_layout=True)
                 entry.update(diagnostics=result["diagnostics"], history=result["history"],
                              changes=changes + result["attempted_changes"])
@@ -295,7 +307,7 @@ def _create(source, path, out, profile, critic):
             except GSLError as exc:
                 entry.update(diagnostics=[d.to_dict() for d in exc.diagnostics])
         summary = {"passed": bool(best), "intent": spec.intent, "concepts": reports,
-                   "roles": roles}
+                   "roles": roles, "style": style, "assets": assets}
         if best:
             _, layout, winner = best
             summary["selected"] = layout
