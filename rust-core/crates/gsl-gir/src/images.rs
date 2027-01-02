@@ -47,7 +47,19 @@ pub(super) fn embed(
     };
     let mut ax = 1;
     let mut ay = 1;
-    for part in prop_val(node, "crop-anchor").unwrap_or("center").split('-') {
+    let anchor = prop_val(node, "crop-anchor").unwrap_or("center");
+    let position = anchor
+        .strip_suffix('%')
+        .map(|raw| {
+            raw.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|p| (0.0..=100.).contains(p))
+                .map(|p| p / 100.)
+                .ok_or_else(|| fail("invalid crop percentage"))
+        })
+        .transpose()?;
+    for part in anchor.split('-') {
         match part {
             "left" => ax = 0,
             "right" => ax = 2,
@@ -64,27 +76,29 @@ pub(super) fn embed(
     } else {
         format!("x{}Y{} {mode}", names[ax], names[ay])
     };
+    let sample = effects.active() || position.is_some();
+    let alignment = position.map_or((ax as f64 / 2., ay as f64 / 2.), |p| (p, p));
     let mut decoder = ImageReader::new(Cursor::new(bytes.as_slice()))
         .with_guessed_format()
         .map_err(|e| fail(&e.to_string()))?
         .into_decoder()
         .map_err(|e| fail(&e.to_string()))?;
     let orientation = decoder.orientation().map_err(|e| fail(&e.to_string()))?;
-    let (bytes, mime, aspect) = if effects.active() || orientation != Orientation::NoTransforms {
+    let (bytes, mime, aspect) = if sample || orientation != Orientation::NoTransforms {
         let (sw, sh) = decoder.dimensions();
         check_size(sw, sh).map_err(|e| fail(&e))?;
         let size = (
             (width * PX_PER_MM).round_ties_even().max(1.) as u32,
             (height * PX_PER_MM).round_ties_even().max(1.) as u32,
         );
-        if effects.active() {
+        if sample {
             check_size(size.0, size.1).map_err(|e| fail(&e))?;
         }
         let mut source = DynamicImage::from_decoder(decoder).map_err(|e| fail(&e.to_string()))?;
         source.apply_orientation(orientation);
-        let (frame, aspect) = if effects.active() {
+        let (frame, aspect) = if sample {
             let mut frame =
-                fitted(source.into_rgba8(), size, fit, (ax, ay)).map_err(|e| fail(&e))?;
+                fitted(source.into_rgba8(), size, fit, alignment).map_err(|e| fail(&e))?;
             effects.apply(&mut frame);
             (frame, "none".into())
         } else {
@@ -117,11 +131,10 @@ fn fitted(
     source: RgbaImage,
     (w, h): (u32, u32),
     fit: &str,
-    (ax, ay): (usize, usize),
+    (ax, ay): (f64, f64),
 ) -> Result<RgbaImage, String> {
     let (sw, sh) = source.dimensions();
-    let offset =
-        |space: u32, anchor: usize| (space as f64 * anchor as f64 / 2.).round_ties_even() as u32;
+    let offset = |space: u32, anchor: f64| (space as f64 * anchor).round_ties_even() as u32;
     let sx = w as f64 / sw as f64;
     let sy = h as f64 / sh as f64;
     // Crop before resizing to avoid allocating an oversized cover intermediate.

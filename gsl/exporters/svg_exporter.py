@@ -24,7 +24,7 @@ from ..units import Length
 
 def _embedded_image(base_dir: str, node: GIRNode) -> tuple[str, str]:
     path = image_path(base_dir, node)
-    if has_image_filters(node):
+    if has_image_filters(node) or node.crop_anchor.endswith("%"):
         buf = BytesIO()
         render_image(path, node).save(buf, format="PNG")
         # The frame already includes cropping and transparent padding.

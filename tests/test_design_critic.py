@@ -93,6 +93,16 @@ class VisualCritic(unittest.TestCase):
         with self.assertRaises(GSLError):
             validate(dict(good, score=100), "id", {})
 
+    def test_crop_percentage_edits(self):
+        for value in ("0%", "27.125%", "100%", "100.01%", "-1%", "20% 40%", "10%; fit:fill"):
+            review = reply("id", edits=[{"target": "pic", "property": "crop-anchor", "value": value}])
+            with self.subTest(value=value):
+                if value in ("0%", "27.125%", "100%"):
+                    self.assertEqual(validate(review, "id", {"pic": "hero"})[1][0]["value"], value)
+                else:
+                    with self.assertRaises(GSLError):
+                        validate(review, "id", {"pic": "hero"})
+
     def test_reject_untrusted_feedback(self):
         for data in (reply("old"), reply("id", True), reply("id", float("nan")),
                      reply("id", 101), reply("id", issues=[{}]), None,

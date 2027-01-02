@@ -102,7 +102,9 @@ def validate(response, expected_id, roles):
         if prop == "at":
             valid = re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,6})?mm [0-9]{1,5}(?:\.[0-9]{1,6})?mm", value)
         elif image:
-            valid = prop == "crop-anchor" and value in ("center", "left", "right", "top", "bottom")
+            valid = prop == "crop-anchor" and (
+                value in ("center", "left", "right", "top", "bottom")
+                or (re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,6})?%", value) and float(value[:-1]) <= 100))
         elif prop == "fill":
             valid = re.fullmatch(r"#[a-fA-F0-9]{6}", value)
         elif prop == "font-size":

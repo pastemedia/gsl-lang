@@ -489,7 +489,7 @@
       ],
       "inherited": false,
       "default": "center",
-      "description": "Anchor point when cropping with fit: cover."
+      "description": "Named anchor or 0% to 100% along the available travel for cover or contain."
     },
     "brightness": {
       "type": "number",

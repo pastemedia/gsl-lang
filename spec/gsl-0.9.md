@@ -60,6 +60,24 @@ When later paint hides more than 1% of a detected box, review lists `frame_obstr
 
 For required subjects, `repair --auto-layout` can move an overlay when reframing the photograph cannot solve the problem. This also works with an explicit image anchor. The search tries positions outside the sampled subjects, keeps the covering object's frame within safe margins and verifies each proposed source against the page checks. A successful edit records `uncover-subject`, the covering node ID and the target image ID. The search supports top-level text, rectangles, ellipses and images with literal millimetre coordinates. Nested and locked covers remain visible in the report. Use explicit contrast rules for copy that may move onto a different background.
 
+## Precise image framing
+
+The composer can emit a percentage anchor in editable artwork. For example, this square window on a 480 × 160 pixel panorama shows source columns 80 through 239.
+
+```gsl
+image launch {
+    src: asset("panorama.png");
+    at: 10mm 10mm;
+    size: 12mm 12mm;
+    fit: cover;
+    crop-anchor: 25%;
+}
+```
+
+With `cover`, the percentage controls how far the window travels from left to right or top to bottom. With `contain`, it distributes the unused space before and after the image. The range is 0% to 100%. At 50% the image is centered. An explicit value locks framing against automatic repair.
+
+If standard anchors cut off or obscure a protected subject, repair computes the range that retains all detected boxes. It tries the midpoint, then samples both sides of that interval for positions clear of masks and overlays. A successful crop keeps the frame and fit unchanged. The search is bounded and may miss narrow openings. The Python and Rust SVG exporters embed percentage-positioned frames as 150 ppi PNGs. Use the checked Python PDF export for print, which retains the original resolution for unfiltered images.
+
 ## Correction history
 
 The Python repair report and each reviewed concept in `gsl create` include a `history` object. Step zero records the initial revision. Each following step includes the source revision, cumulative edit count, error counts by code and minimum subject visibility. A value of 1 for visibility also covers designs without subject detections.
@@ -116,7 +134,7 @@ All five ratings must be numbers between 0 and 100. GSL stores the ratings and t
 
 ### Applying corrections
 
-Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center or one edge), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). The agent cannot replace copy or assets through this protocol.
+Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center, one edge or a percentage from 0% through 100% with up to six decimal places), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). The agent cannot replace copy or assets through this protocol.
 
 For each layout, GSL evaluates up to three proofs. It applies the edits as one patch to a copy, checks the result against the brief, profile, image insets and overlap rules, and requests a fresh assessment. A rejected patch leaves the prior proof eligible. The highest visually scored eligible revision represents its layout. The final ranking averages technical and visual scores equally. Inspect `visual_reviews` and `selected_review` in the report for snapshots and decisions. When no layout passes, the command returns failing JSON and publishes no directory.
 

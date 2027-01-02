@@ -52,6 +52,30 @@ class ImagePlacement(unittest.TestCase):
                         for actual, channel in zip(rgb.getpixel(point), expected):
                             self.assertAlmostEqual(actual, channel, delta=1, msg=str(point))
 
+    def test_percentage_crop_across_outputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stripe = Image.new("RGB", (480, 160), "white")
+            stripe.paste("red", (140, 0, 180, 160))
+            stripe.save(root / "stripe.png")
+            source = ('document d { size: 20mm 20mm; page p { image a { at: 5mm 5mm; '
+                      'size: 10mm 10mm; src: asset("stripe.png"); fit: cover; crop-anchor: 25%; } } }')
+            project = GSLProject(source, root)
+            element = ET.parse(project.export_svg(root/"art.svg")).find(".//{*}image")
+            with Image.open(BytesIO(base64.b64decode(element.get("href").split(",")[1]))) as im:
+                self.assertEqual(im.getpixel((im.width//2, im.height//2))[:3], (255, 0, 0))
+            project.render_png(root/"art.png", ppi=254)
+            pdf = project.export_pdf(root/"art.pdf", crop_marks=False)
+            subprocess.run(["pdftoppm", "-singlefile", "-png", "-r", "254", str(pdf),
+                            str(root/"proof")], check=True)
+            for name in ("art.png", "proof.png"):
+                with Image.open(root/name) as im:
+                    self.assertEqual(im.getpixel((100, 100))[:3], (255, 0, 0))
+                    self.assertEqual(im.getpixel((65, 100))[:3], (255, 255, 255))
+            for bad in ("101%", "-1%", "25mm", "25% 30%", "unknown"):
+                with self.subTest(anchor=bad), self.assertRaises(GSLError):
+                    GSLProject(source.replace("25%", bad), root).gir
+
     def test_adjusted_frame_across_outputs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

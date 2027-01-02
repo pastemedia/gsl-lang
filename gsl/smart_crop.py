@@ -1,4 +1,4 @@
-"""Compare standard cover anchors using the oriented image's visual detail."""
+"""Evaluate crop positions against protected subjects and oriented visual detail."""
 import numpy as np
 from PIL import Image
 
@@ -27,6 +27,10 @@ def _detail(path):
     return np.maximum(0., contrast - .04) + 3 * np.maximum(0., edges - .02)
 
 
+def _percent(fraction):
+    return f"{fraction * 100:.6f}".rstrip("0").rstrip(".") + "%"
+
+
 def _suggest(node, detail):
     sw, sh = node.source_px_size
     ratio = node.w_mm * sh / (node.h_mm * sw)
@@ -44,6 +48,21 @@ def _suggest(node, detail):
     scores = {name: float(profile[start:start + length].sum()) / total
               for name, start in zip(("center", *anchors), (end // 2, 0, end))}
     best = max(scores, key=scores.get)
+    # A narrow subject can fall between every named anchor. Require a
+    # clear improvement over all three and reject separated competing peaks.
+    if end > 1:
+        prefix = np.r_[0., np.cumsum(profile, dtype=float)]
+        windows = (prefix[length:] - prefix[:-length]) / total
+        peak = float(windows.max())
+        winners = np.flatnonzero(windows >= peak - .00001)
+        pos = int(round((winners[0] + winners[-1]) / 2))
+        if (peak >= scores[best] + .05 and peak >= scores["center"] + .15
+                and windows[winners[0]:winners[-1]+1].min() >= peak - .00001
+                and all(v < peak - .05 for i, v in enumerate(windows) if abs(i-pos) >= length)):
+            best = _percent(pos / end)
+            scores[best] = peak
+            return {"node_id": node.id, "anchor": best,
+                    "detail_fraction": {k: round(v, 4) for k, v in scores.items()}}
     # A strong gain and a unique winner avoid flipping balanced compositions.
     if scores[best] - scores["center"] < .15 or abs(scores[anchors[0]] - scores[anchors[1]]) < .05:
         return None
@@ -68,6 +87,30 @@ def _fractions(node, subjects, anchor):
 _MIN_CLEAR = .99
 
 
+def _positions(node, subjects, horizontal):
+    """Intersect the travel intervals that keep every box inside the frame."""
+    _, _, w, h = placement(node.source_px_size, node.w_mm, node.h_mm, node.fit, "center")
+    size, frame, axis = (w, node.w_mm, 0) if horizontal else (h, node.h_mm, 1)
+    if abs(size-frame) < 1e-9:
+        return
+    low, high = 0., 1.
+    if size > frame:
+        start = min(s["box"][axis] for s in subjects)
+        end = max(s["box"][axis+2] for s in subjects)
+        low = max(low, (end*size-frame)/(size-frame))
+        high = min(high, start*size/(size-frame))
+    if low > high:
+        return
+    # Start with equal breathing room. Search both sides for clear space
+    # behind masks and overlays, including the ends of the feasible range.
+    seen = {"0%", "50%", "100%"}
+    for offset in sorted(range(-8, 9), key=abs):
+        anchor = _percent(low + (high-low) * (8+offset)/16)
+        if anchor not in seen:
+            seen.add(anchor)
+            yield anchor
+
+
 def _subject_crop(node, subjects, required, visibility, coverage, clear):
     sw, sh = node.source_px_size
     horizontal = sw * node.h_mm > sh * node.w_mm
@@ -84,6 +127,14 @@ def _subject_crop(node, subjects, required, visibility, coverage, clear):
     eligible = [a for a in anchors if min(scores[a]) == 1 and min(visible[a]) >= _MIN_CLEAR]
     if eligible:
         return {**metrics, "anchor": max(eligible, key=lambda a: sum(visible[a]))}
+    for anchor in _positions(node, subjects, horizontal):
+        fractions = _fractions(node, subjects, anchor)
+        if min(fractions) < 1:
+            continue
+        scores[anchor] = fractions
+        visible[anchor] = [round(v, 6) for _, v in visibility.measure(subjects, node.fit, anchor)]
+        if min(visible[anchor]) >= _MIN_CLEAR:
+            return {**metrics, "anchor": anchor}
     if required and node.fit == "cover":
         contained = visibility.measure(subjects, "contain", "center")
         if all(v >= _MIN_CLEAR for _, v in contained):

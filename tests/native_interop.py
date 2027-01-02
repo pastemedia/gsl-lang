@@ -2277,6 +2277,25 @@ document notebook {
             self.assertAlmostEqual(float(tile.get("y")), 53.5)
             self.assertAlmostEqual(float(tile.get("width")), 60.5)
 
+    def test_native_percentage_crop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "art.gsl"
+            image = Image.new("RGB", (480, 160), "white")
+            image.paste("red", (140, 0, 180, 160))
+            image.save(path.with_name("photo.png"))
+            path.write_text('document d { size: 50mm 40mm; page p { image photo { '
+                            'src: asset("photo.png"); size: 25.4mm 25.4mm; fit: cover; '
+                            'crop-anchor: 25%; } } }')
+            gir = path.with_suffix(".gir")
+            gir.write_text(GSLProject.open(path).gir.to_json())
+            for input_path in (path, gir):
+                svg = ET.fromstring(native("svg", input_path))
+                element = svg.find(".//{*}image")
+                self.assertEqual(element.get("preserveAspectRatio"), "none")
+                with Image.open(BytesIO(base64.b64decode(element.get("href").split(",")[1]))) as im:
+                    self.assertEqual(im.getpixel((75, 75))[:3], (255, 0, 0))
+                    self.assertEqual(im.getpixel((10, 75))[:3], (255, 255, 255))
+
     def test_native_camera_orientation(self):
         def decode(element):
             return Image.open(BytesIO(base64.b64decode(element.get("href").split(",")[1])))

@@ -113,6 +113,15 @@ class ContentRepair(unittest.TestCase):
                     rgb = np.asarray(proof.convert("RGB"))
                     self.assertGreater(int(((rgb[:, :, 1] < 30) & (rgb[:, :, 0] > 200)).sum()), 500)
 
+    def test_vertical_detail_between_standard_anchors(self):
+        self.image((300, 1500), (80, 380, 220, 500))
+        fixed, report = art(PHOTO, self.root).repair(auto_layout=True)
+        self.assertTrue(report["passed"], report)
+        value = report["attempted_changes"][0]["value"]
+        self.assertTrue(value.endswith("%"))
+        self.assertAlmostEqual(float(value[:-1]), 24, delta=1)
+        self.assertIn("crop-anchor: " + value, fixed.source)
+
     def test_manual_anchors_locks_and_flat_content(self):
         self.image((900,300), (710,80,790,220))
         for body in (PHOTO.replace("fit:cover;", "fit:cover; crop-anchor:center;"),

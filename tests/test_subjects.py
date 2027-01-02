@@ -61,6 +61,35 @@ class SubjectCrops(unittest.TestCase):
         fixed.export_pdf(out, brief=self.brief)
         self.assertTrue(out.read_bytes().startswith(b"%PDF"))
 
+    def test_logo_between_standard_anchors(self):
+        image = Image.new("RGB", (480, 160), "white")
+        with Image.open(self.root / "mark.png") as logo:
+            image.paste(logo, (140, 60))
+        image.save(self.root / "photo.png")
+        project = GSLProject(self.source, self.root)
+        fixed, report = project.repair(brief=self.brief)
+        self.assertTrue(report["passed"], report)
+        self.assertIn("fit:cover", fixed.source)
+        value = report["attempted_changes"][0]["value"]
+        self.assertTrue(value.endswith("%"))
+        self.assertAlmostEqual(float(value[:-1]), 25, delta=1)
+        self.assertEqual(report["subjects"][0]["visible"], 1)
+        self.assertEqual(fixed.repair(brief=self.brief)[1]["passes"], 0)
+        manual = GSLProject(fixed.source.replace(value, "75%"), self.root)
+        self.assertIsNone(manual.repair(brief=self.brief)[0])
+
+    def test_percent_crop_avoids_overlay_and_preserves_cover(self):
+        self.rules("face")
+        bar = 'rect bar {at:15mm 10mm; size:2mm 12mm; fill:white;}'
+        source = self.source.replace('asset("photo.png");}', 'asset("photo.png");}' + bar)
+        with patch("gsl.subjects._faces", return_value=[("face", (.47, .2, .53, .6))]):
+            fixed, report = GSLProject(source, self.root).repair(brief=self.brief)
+        self.assertTrue(report["passed"], report)
+        self.assertIn(bar, fixed.source)
+        self.assertIn("fit:cover", fixed.source)
+        self.assertEqual(report["subjects"][0]["visible"], 1)
+        self.assertTrue(report["attempted_changes"][0]["value"].endswith("%"))
+
     def test_product_reference_and_multiple_subjects(self):
         self.rules('product "mark.png"', 'face')
         with patch("gsl.subjects._faces", return_value=[("face", (.05, .2, .15, .6))]) as detector:

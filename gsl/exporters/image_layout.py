@@ -2,6 +2,11 @@
 
 
 def alignment(anchor: str) -> tuple[float, float]:
+    if anchor.endswith("%"):
+        fraction = float(anchor[:-1]) / 100
+        if not 0 <= fraction <= 1:
+            raise ValueError("Invalid crop percentage")
+        return fraction, fraction
     parts = anchor.split("-")
     x = 0 if "left" in parts else 1 if "right" in parts else 0.5
     y = 0 if "top" in parts else 1 if "bottom" in parts else 0.5

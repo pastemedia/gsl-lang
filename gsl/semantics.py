@@ -896,9 +896,18 @@ class SemanticCompiler:
                 gn.src = self.eval_asset(decls["src"].values[0], ast_node.name, local_vars)
             if "fit" in decls and isinstance(decls["fit"].values[0], IdentValue):
                 gn.fit = decls["fit"].values[0].name
-            if "crop-anchor" in decls and isinstance(decls["crop-anchor"].values[0], IdentValue):
+            if "crop-anchor" in decls:
                 gn.crop_anchor_explicit = True
-                gn.crop_anchor = decls["crop-anchor"].values[0].name
+                decl = decls["crop-anchor"]
+                anchor = decl.values[0] if len(decl.values) == 1 else None
+                if isinstance(anchor, IdentValue) and anchor.name in self.registry["crop-anchor"]["values"]:
+                    gn.crop_anchor = anchor.name
+                elif isinstance(anchor, NumberValue) and anchor.unit == "%":
+                    self.eval_number(anchor, 0., 1., gn.id)
+                    gn.crop_anchor = anchor.raw + "%"
+                else:
+                    self._error("GSL-TYPE-006", "Expected a crop anchor or percentage from 0% to 100%",
+                                decl.span, gn.id)
             if "brightness" in decls:
                 gn.brightness = self.eval_number(decls["brightness"].values[0], 0.0, 3.0, ast_node.name)
             if "contrast" in decls:
