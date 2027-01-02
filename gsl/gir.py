@@ -152,6 +152,7 @@ class GIRNode:
     reading_text: Optional[str] = None
     bookmark_level: int = 0
     href: str = ""
+    link_description: str = ""
     link_page: int = 0
     line_links: List[int] = field(default_factory=list)
     # Hierarchy
@@ -232,7 +233,7 @@ class GIRNode:
                 "resolved_font_path": self.resolved_font_path,
                 "font_is_fallback": self.font_is_fallback,
             }
-            for key in ("bookmark_level", "href", "link_page", "line_links"):
+            for key in ("bookmark_level", "href", "link_description", "link_page", "line_links"):
                 if getattr(self, key):
                     d["text"][key] = getattr(self, key)
         if self.kind == "image":
@@ -327,6 +328,7 @@ class GIRNode:
             line_height=text.get("line_height", 1.25),
             bookmark_level=text.get("bookmark_level", 0),
             href=text.get("href", ""),
+            link_description=text.get("link_description", ""),
             link_page=text.get("link_page", 0),
             line_links=text.get("line_links", []),
             text_align=text.get("text_align", "left"),

@@ -102,12 +102,13 @@ impl Composer {
         let [w, h] = dimensions(n)?;
         let value = |key| composition::nonnegative(get(&n.props, key).unwrap_or("0mm"));
         let indent = value("first-line-indent")?;
+        let hanging = value("hanging-indent")?;
         let mut paragraph_gap = value("paragraph-gap")?;
         let grid = get(&n.props, "baseline-grid")
             .map(composition::nonnegative)
             .transpose()?;
-        if indent > 0. && indent >= w {
-            return Err("First-line indent must fit the frame".into());
+        if indent.max(hanging) > 0. && indent.max(hanging) >= w {
+            return Err("Paragraph indents must fit the frame".into());
         }
         let mut lines: Vec<Vec<Piece>> = vec![Vec::new()];
         let mut word_start = 0;
@@ -202,7 +203,7 @@ impl Composer {
         let mut offset = 0;
         let mut context_bytes = 0;
         let mut paragraph_lines = vec![(0, 0)];
-        let mut outgoing = None;
+        let mut outgoing = vec![];
         let mut dy = 0.;
         for (span_id, direction, run, size, step, limit) in runs {
             let end = *graphemes.range(limit..).next().unwrap();
@@ -281,17 +282,13 @@ impl Composer {
                         self.measure_range(&style, &whole, 0., Some((&(first..last), &mut edges)))?;
                     let full = measured.width;
                     if start == left && joins.contains(&left) {
-                        if let (Some(previous), Some(entry)) =
-                            (outgoing, measured.anchors[rtl as usize])
-                        {
-                            let correction: f64 = previous - entry;
-                            if correction.abs() <= size * 0.16 {
-                                dy = correction;
-                            }
-                        }
+                        dy = cursive::join_shift(&outgoing, &measured.anchors[rtl as usize], size);
                     }
                     if offset == right && joins.contains(&right) {
-                        outgoing = measured.anchors[(!rtl) as usize].map(|exit| exit + dy);
+                        outgoing.clone_from(&measured.anchors[(!rtl) as usize]);
+                        for stroke in &mut outgoing {
+                            stroke.y += dy;
+                        }
                     }
                     let x = if rtl { full - edges[1] } else { edges[0] };
                     context = Some((whole, x.max(0.), full, rtl));
@@ -305,7 +302,7 @@ impl Composer {
                 let inset = if paragraph_lines.last().unwrap().0 == lines.len() - 1 {
                     indent
                 } else {
-                    0.
+                    hanging
                 };
                 if w > 0. && word_start > 0 && used + space + width > w - inset {
                     // Carry all adjacent styled fragments of the unbroken word.
@@ -387,7 +384,7 @@ impl Composer {
             let inset = if paragraphs.contains_key(&i) {
                 indent
             } else {
-                0.
+                hanging
             };
             let max = if grid.is_some() {
                 largest
@@ -439,7 +436,11 @@ impl Composer {
         n.props.retain(|p| {
             !matches!(
                 p.key.as_str(),
-                "text-align" | "paragraph-gap" | "first-line-indent" | "baseline-grid"
+                "text-align"
+                    | "paragraph-gap"
+                    | "hanging-indent"
+                    | "first-line-indent"
+                    | "baseline-grid"
             )
         });
         set(

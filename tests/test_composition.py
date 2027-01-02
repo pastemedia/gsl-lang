@@ -20,13 +20,32 @@ def project(body):
 
 class CompositionTests(unittest.TestCase):
     def test_joining_stroke_with_overlapping_contours(self):
-        from gsl.publishing import _stroke_centre
+        from gsl.publishing import _stroke_candidates, _join_shift
         stroke = [(-.1, 1), (.02, -1)]
         overlap = stroke + [(-.6, 1), (-.5, -1), (-.03, 1), (0, -1)]
         counter = [(-.3, 1), (-.22, -1)] + stroke
-        self.assertAlmostEqual(_stroke_centre([stroke, overlap, []]), -.04)
-        self.assertAlmostEqual(_stroke_centre([stroke, counter, stroke]), -.04)
-        self.assertIsNone(_stroke_centre([counter] * 3))
+        single = list(_stroke_candidates([stroke, overlap, stroke], 1))
+        double = list(_stroke_candidates([counter] * 3, 1))
+        self.assertAlmostEqual(single[0][0], -.04)
+        self.assertEqual(len(double), 2)
+        self.assertEqual(_join_shift(double, double, 1), 0.)
+        self.assertAlmostEqual(_join_shift(double, [(-.08, .12, 2)], 1), .04)
+        self.assertAlmostEqual(_join_shift([(-.08, .12, 2)], double, 1), -.04)
+        self.assertEqual(_join_shift([(-.11, .1, 2), (-.05, .1, 2)], [(-.08, .1, 2)], 1), 0.)
+
+    def test_hanging_indent_and_description_constraints(self):
+        for invalid in ("hanging-indent:-1mm", "hanging-indent:60mm", 'link-description:"More"'):
+            with self.assertRaises(GSLError):
+                project(f'text t {{ size:60mm 40mm; {invalid}; content:"test"; }}').compile(True)
+        for body in ('content:"One two three four five six seven eight nine";',
+                     'span a { content:"One two three four five six seven eight nine"; }'):
+            doc = project('text t { size:40mm 80mm; font-size:12pt; hanging-indent:7mm; '
+                          'font-family:"DejaVu Sans"; ' + body + '}').compile(True)
+            lines = {}
+            for node in doc.pages[0].layers[0].nodes[0].children:
+                lines.setdefault(node.y_mm, node.x_mm)
+            self.assertGreater(len(lines), 1)
+            self.assertEqual(list(lines.values()), [0] + [7] * (len(lines) - 1))
 
     def test_styled_grid_and_indent_constraints(self):
         for setting in ("first-line-indent:40mm", "paragraph-gap:-1mm", "baseline-grid:5mm"):

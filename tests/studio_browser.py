@@ -245,6 +245,29 @@ def exercise(page):
     expect(page.locator("#accessReview .accessFix", has_text="Fix arabic language")).to_have_count(0)
     page.keyboard.press("Escape")
 
+    page.select_option("#templateSelect", "Guide")
+    page.locator("#canvasFrame #loop__1").wait_for()
+    page.select_option("#objectList", "hours")
+    page.click("#properties")
+    expect(page.locator('[name="hanging-indent"]')).to_have_value("8mm")
+    page.fill('[name="hanging-indent"]', "6mm")
+    save()
+    assert "hanging-indent: 6mm;" in editor.input_value()
+    editor.fill(editor.input_value().replace('content: "Library information"', 'content: "Read more"')
+                .replace('link-description: "Library information and seasonal opening hours";', '')
+                .replace("#a33c18", "#822511"))
+    page.locator('#canvasFrame #loop__1[fill="#822511"]').wait_for()
+    page.click("#accessibility")
+    page.locator("#accessReview .accessFix", has_text="Fix details link").click()
+    page.fill('[name="link-description"]', "Seasonal library hours")
+    save()
+    assert 'link-description: "Seasonal library hours";' in editor.input_value()
+    assert 'content: "Read more"' in editor.input_value()
+    assert 'href: "https://example.org/library"' in editor.input_value()
+    page.click("#accessibility")
+    expect(page.locator("#accessReview .accessFix", has_text="Fix details link")).to_have_count(0)
+    page.keyboard.press("Escape")
+
 
 def main():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

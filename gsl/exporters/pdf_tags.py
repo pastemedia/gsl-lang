@@ -261,12 +261,17 @@ def attach(writer, records, language, title, pdf_ua=False):
             kids = ref.get_object()["/K"]
             kids.append(Num(mcid))
             if role == "Link":
+                description = node.link_description or node.content
+                if pdf_ua and node.link_description:
+                    if not _readable(description):
+                        fail("Empty link description", node.id)
+                    _check_controls(description, node.id)
                 for _ in range(len(node.line_links) or 1):
                     annotation = next(annotations, None)
                     if annotation is None:
                         fail("Missing link annotation", node.id)
                     key = Num(len(records) + len(objects))
-                    annotation.get_object().update(dictionary(StructParent=key, Contents=Text(node.content)))
+                    annotation.get_object().update(dictionary(StructParent=key, Contents=Text(description)))
                     kids.append(dictionary(Type=Name("/OBJR"), Obj=annotation, Pg=pg))
                     objects.append((key, ref))
         ordered.sort(key=lambda item: item[0] or 1000001)

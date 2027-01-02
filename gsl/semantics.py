@@ -701,7 +701,7 @@ class SemanticCompiler:
             if "text-align" not in decls and self.gsl_version == "0.8":
                 gn.text_align = "start"
             composed = gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
-                       "wrap-gap", "first-line-indent", "paragraph-gap"} & decls.keys())
+                       "wrap-gap", "hanging-indent", "first-line-indent", "paragraph-gap"} & decls.keys())
             if not composed and not any(isinstance(s, Node) and s.kind == "span" for s in ast_node.body):
                 rtl = is_rtl(gn.direction, gn.content)
                 if rtl and self.gsl_version == "0.8":

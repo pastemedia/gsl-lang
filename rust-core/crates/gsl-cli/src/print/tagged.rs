@@ -658,6 +658,20 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         let mut stream = Content::new();
         for (k, paint) in paints.into_iter().enumerate() {
             if ua {
+                if let Some(description) = paint.data["text"]["link_description"].as_str() {
+                    if !readable(description) {
+                        return Err(
+                            format!("Empty link description in {}", paint.data["id"]).into()
+                        );
+                    }
+                    if !balanced(description) {
+                        return Err(format!(
+                            "Unbalanced bidi controls in link description in {}",
+                            paint.data["id"]
+                        )
+                        .into());
+                    }
+                }
                 if paint.data["alt"]
                     .as_str()
                     .is_some_and(|alt| !alt.is_empty() && !readable(alt))

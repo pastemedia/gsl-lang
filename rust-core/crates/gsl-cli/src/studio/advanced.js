@@ -424,7 +424,7 @@ const advanced = (() => {
       const mode = raw(b, "paginate") === "true" ? "Automatic" : b.props["next-frame"] ? "Linked" : "Single";
       const target = raw(b, "next-frame");
       const shapes = children(parent(b)).filter((s) => ["rect", "image", "ellipse", "circle", "path"].includes(s.kind));
-      const measures = ["baseline-grid", "paragraph-gap", "first-line-indent", "wrap-gap"];
+      const measures = ["baseline-grid", "paragraph-gap", "first-line-indent", "hanging-indent", "wrap-gap"];
       const fields = [
         ["direction", "Text direction", ["", "auto", "rtl", "ltr"], raw(b, "direction")],
         ["language", "Text language (auto defaults to en-US)",
@@ -439,10 +439,15 @@ const advanced = (() => {
         ["mode", "Text flow", ["Single", "Automatic", "Linked"], mode],
         ["next", "Next frame", ["", ...new Set([...allText, target].filter((v) => v && v !== b.id))], target],
       ];
+      if (b.props.href) fields.push(["link-description", "PDF link description", "text", raw(b, "link-description").slice(1, -1)]);
       for (const k of ["widows", "orphans"]) fields.push([k, k, "number", raw(b, k) || 1, 1, 1000]);
       return options("Story settings", fields, (v) => {
         requireThat(v.mode !== "Linked" || v.next, "Choose a destination frame.");
         const changes = [];
+        if (b.props.href && v["link-description"] !== raw(b, "link-description").slice(1, -1)) {
+          const label = v["link-description"].trim();
+          changes.push(prop(b, "link-description", label ? linkDescription(label) : null));
+        }
         for (const key of measures) {
           const val = v[key].trim();
           if (val === raw(b, key)) continue;
@@ -882,6 +887,10 @@ const advanced = (() => {
     e.target.value = "";
     run(() => spanSettings(b));
   };
+  function linkDescription(text) {
+    requireThat(readableLabel(text) && !repairBidi(text).includes(""), "Enter a readable description with balanced controls.");
+    return quote(text.trim());
+  }
   function fixFinding(b, fix) {
     requireThat(b && !locked(b), "Unlock the object before editing.");
     if (fix === "order") return byId("readingOrder").click();
@@ -909,6 +918,9 @@ const advanced = (() => {
       parts[pos] = v.content;
       return save("content", quote(parts.join("")));
     });
+    if (fix === "link") return options("Describe the destination of " + b.id, [
+      ["link-description", "PDF link description", "text", raw(b, "link-description").slice(1, -1)],
+    ], v => save("link-description", linkDescription(v["link-description"])));
     if (fix === "label") return options("Readable label for " + b.id, [
       ["content", "Label", "textarea", ""],
     ], v => {
@@ -1013,6 +1025,13 @@ const advanced = (() => {
         }
         const run = n.text || n.children?.[0]?.text;
         if (!run) continue;
+        if (index.get(n.id)?.props.href) {
+          const description = run.link_description;
+          if (description && (!readableLabel(description) || repairBidi(description).includes("")))
+            add(n, "Repair the PDF link description.", "link");
+          else if (!description && /^(click here|here|read more|more|learn more|link|https?:\/\/\S+)[.!…]?$/iu.test(run.content.trim()))
+            add(n, "Describe the destination of this generic link.", "link");
+        }
         if ((run.bookmark_level || run.href || run.link_page) && !readableLabel(run.content))
           add(n, "Provide a readable heading or link label.", literalText(index.get(n.id)) ? "label" : null);
         if (!n.inline_direction && (run.missing_glyphs || n.children?.some(c => c.text?.missing_glyphs)))

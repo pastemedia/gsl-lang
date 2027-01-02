@@ -1,0 +1,25 @@
+@version 0.8;
+document day {
+  size: 140mm 104mm;
+  page guide {
+    text title {
+      at: 10mm 8mm; size: 120mm 22mm;
+      language: "ar"; direction: rtl; font-family: "DejaVu Sans"; font-size: 36pt;
+      span initial { content: "ن"; fill: #183d60; }
+      span loop { content: "ه"; font-family: "Noto Naskh Arabic"; fill: #a33c18; }
+      span ending { content: "ار"; fill: #183d60; }
+    }
+    text hours {
+      at: 10mm 32mm; size: 120mm 42mm; font-size: 16pt;
+      font-family: "DejaVu Sans"; baseline-grid: 8mm; paragraph-gap: 4mm;
+      direction: auto; hanging-indent: 8mm;
+      span english { language: "en"; content: "Library hours Monday to Friday"; fill: #183d60; }
+      span arabic { language: "ar"; content: " ساعات المكتبة من الاثنين إلى الجمعة"; fill: #183d60; }
+    }
+    text details {
+      at: 10mm 82mm; size: 120mm 12mm; language: "en"; font-size: 14pt;
+      href: "https://example.org/library"; content: "Library information"; fill: #16598b;
+      link-description: "Library information and seasonal opening hours";
+    }
+  }
+}

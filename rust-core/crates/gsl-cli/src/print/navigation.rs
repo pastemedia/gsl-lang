@@ -182,7 +182,12 @@ pub(super) fn links(
             if let Some((pg, base)) = tagged {
                 link.page(pg)
                     .struct_parent(base + result.len() as i32)
-                    .contents(TextStr(t["content"].as_str().unwrap_or_default()));
+                    .contents(TextStr(
+                        t["link_description"]
+                            .as_str()
+                            .or_else(|| t["content"].as_str())
+                            .unwrap_or_default(),
+                    ));
             }
             link.subtype(AnnotationType::Link)
                 .border(0., 0., 0., None)

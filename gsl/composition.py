@@ -123,10 +123,11 @@ def compose(frame, compiler, fields, siblings):
         reject(frame, "wrap-gap needs wrap-around")
     gap = length(compiler, frame, fields, "wrap-gap")
     indent = length(compiler, frame, fields, "first-line-indent")
+    hanging = length(compiler, frame, fields, "hanging-indent")
     paragraph = length(compiler, frame, fields, "paragraph-gap")
     step = length(compiler, frame, fields, "baseline-grid", line_mm(frame))
     em = frame.font_size_pt * 25.4 / 72
-    if step < em or step <= 0 or indent >= frame.w_mm:
+    if step < em or step <= 0 or max(indent, hanging) >= frame.w_mm:
         reject(frame, "Baseline interval must fit one em and indent must fit the frame")
     if "baseline-grid" in fields:
         paragraph = math.ceil(paragraph / step - 1e-9) * step
@@ -151,10 +152,10 @@ def compose(frame, compiler, fields, siblings):
             if y + step > frame.h_mm + 1e-7 or y / step > 50000:
                 reject(frame, "Composed text exceeds its frame or fragment limit")
             x, available = interval(frame, shape, y, step, gap)
-            if not start:
-                if not rtl:
-                    x += indent
-                available -= indent
+            inset = hanging if start else indent
+            if not rtl:
+                x += inset
+            available -= inset
             end = start
             used = 0.
             while end < len(words):
@@ -177,7 +178,7 @@ def compose(frame, compiler, fields, siblings):
                 used += advance
                 end += 1
             if end == start:
-                if available >= frame.w_mm - (0 if start else indent) - 1e-7:
+                if available >= frame.w_mm - inset - 1e-7:
                     reject(frame, "Word wider than the text frame")
                 y += step
                 continue
@@ -221,7 +222,7 @@ def compose_pages(pages, compiler, doc, document):
             if n.inline_direction:
                 continue
             fields = compiler.layout_fields.get(id(n), {})
-            if ({"hyphens", "first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
+            if ({"hyphens", "hanging-indent", "first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
                     & fields.keys() or n.text_align == "justify"):
                 compose(n, compiler, fields, siblings)
             elif n.children:

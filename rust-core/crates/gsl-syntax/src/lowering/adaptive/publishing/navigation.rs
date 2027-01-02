@@ -19,6 +19,12 @@ const FIELDS: [&str; 13] = [
 
 pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String> {
     let has = |key: &str| get(&n.props, key).is_some();
+    if let Some(raw) = get(&n.props, "link-description") {
+        let text = crate::string_content(raw);
+        if !has("href") || raw == text || text.trim().is_empty() || text.contains('"') {
+            return Err("Expected a nonempty quoted link-description with href".into());
+        }
+    }
     if let Some(raw) = get(&n.props, "href") {
         if n.kind != "text"
             || has("page-ref")

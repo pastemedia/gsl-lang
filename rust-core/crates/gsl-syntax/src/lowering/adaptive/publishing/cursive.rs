@@ -33,7 +33,7 @@ type Crossings = Vec<(f64, i32)>;
 
 // Follow the nonzero fill rule so overlapping contours form one ink band.
 // An opposite-winding counter splits a band instead of filling its hole.
-fn bands(mut hits: Crossings) -> Vec<f64> {
+fn bands(mut hits: Crossings) -> Vec<(f64, f64)> {
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut winding = 0;
     let mut top = 0.;
@@ -44,26 +44,67 @@ fn bands(mut hits: Crossings) -> Vec<f64> {
         }
         winding += delta;
         if winding == 0 && top >= -0.35 && y <= 0.15 && (0.008..=0.24).contains(&(y - top)) {
-            centres.push((top + y) * 0.5);
+            centres.push(((top + y) * 0.5, y - top));
         }
     }
     centres
 }
 
-fn centre(samples: [Crossings; 3]) -> Option<f64> {
-    let [outer, middle, inner] = samples.map(bands);
-    // Only accept a single stroke that continues into a neighbouring slice.
-    let mut candidates = middle.into_iter().filter(|y| {
-        outer
-            .iter()
-            .chain(&inner)
-            .any(|other| (other - y).abs() <= 0.025)
-    });
-    let y = candidates.next()?;
-    candidates.next().is_none().then_some(y)
+#[derive(Clone, Copy)]
+pub(super) struct Stroke {
+    pub(super) y: f64,
+    thickness: f64,
+    support: u8,
 }
 
-pub(super) fn anchors(fonts: &mut FontSystem, run: &LayoutRun<'_>, size: f64) -> [Option<f64>; 2] {
+fn candidates(samples: [Crossings; 3], size: f64) -> Vec<Stroke> {
+    let [outer, middle, inner] = samples.map(bands);
+    middle
+        .into_iter()
+        .filter_map(|(y, thickness)| {
+            let support = [&outer, &inner]
+                .iter()
+                .filter(|section| section.iter().any(|(other, _)| (other - y).abs() <= 0.025))
+                .count() as u8;
+            (support > 0).then_some(Stroke {
+                y: y * size,
+                thickness: thickness * size,
+                support,
+            })
+        })
+        .collect()
+}
+
+// Rank compatible pairs in physical units, allowing for different font sizes.
+// A weakly supported edge costs 0.02 em. Do not move a run on a near tie.
+pub(super) fn join_shift(outgoing: &[Stroke], incoming: &[Stroke], size: f64) -> f64 {
+    let (mut best, mut second, mut shift) = (f64::INFINITY, f64::INFINITY, 0.);
+    for a in outgoing {
+        for b in incoming {
+            let dy = a.y - b.y;
+            if dy.abs() > 0.16 * size {
+                continue;
+            }
+            let score = dy.abs()
+                + 0.5 * (a.thickness - b.thickness).abs()
+                + 0.02 * size * f64::from(4 - a.support - b.support);
+            if score < best {
+                second = best;
+                best = score;
+                shift = dy;
+            } else {
+                second = second.min(score);
+            }
+        }
+    }
+    if second - best > 0.02 * size {
+        shift
+    } else {
+        0.
+    }
+}
+
+pub(super) fn anchors(fonts: &mut FontSystem, run: &LayoutRun<'_>, size: f64) -> [Vec<Stroke>; 2] {
     let origin = run
         .glyphs
         .iter()
@@ -111,7 +152,7 @@ pub(super) fn anchors(fonts: &mut FontSystem, run: &LayoutRun<'_>, size: f64) ->
             prev = next;
         });
     }
-    hits.map(|samples| centre(samples).map(|value| value * size))
+    hits.map(|samples| candidates(samples, size))
 }
 
 #[cfg(test)]
@@ -129,9 +170,28 @@ mod tests {
             (0.02, -1),
         ];
         let stroke = vec![(-0.1, 1), (0.02, -1)];
-        assert!((centre([stroke.clone(), dotted, vec![]]).unwrap() + 0.04).abs() < 1e-8);
+        let single = candidates([stroke.clone(), dotted, stroke], 1.);
+        assert!((single[0].y + 0.04).abs() < 1e-8);
         let counter = vec![(-0.3, 1), (-0.22, -1), (-0.1, 1), (0.02, -1)];
-        assert!(centre([counter.clone(), counter.clone(), counter.clone()]).is_none());
-        assert!(centre([stroke.clone(), counter, stroke]).is_some());
+        let double = candidates([counter.clone(), counter.clone(), counter], 1.);
+        let other = [Stroke {
+            y: -0.08,
+            thickness: 0.12,
+            support: 2,
+        }];
+        assert_eq!(double.len(), 2);
+        assert!((join_shift(&double, &other, 1.) - 0.04).abs() < 1e-8);
+        assert!((join_shift(&other, &double, 1.) + 0.04).abs() < 1e-8);
+        let tied = [
+            Stroke {
+                y: -0.11,
+                ..other[0]
+            },
+            Stroke {
+                y: -0.05,
+                ..other[0]
+            },
+        ];
+        assert_eq!(join_shift(&tied, &other, 1.), 0.);
     }
 }

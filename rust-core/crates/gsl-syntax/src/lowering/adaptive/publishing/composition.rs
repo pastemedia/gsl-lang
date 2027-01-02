@@ -145,6 +145,7 @@ impl Composer {
                     "hyphens",
                     "baseline-grid",
                     "paragraph-gap",
+                    "hanging-indent",
                     "first-line-indent",
                     "wrap-around",
                     "wrap-gap",
@@ -203,13 +204,14 @@ impl Composer {
         let value = |key| nonnegative(get(&n.props, key).unwrap_or("0mm"));
         let gap = value("wrap-gap")?;
         let indent = value("first-line-indent")?;
+        let hanging = value("hanging-indent")?;
         let mut paragraph = value("paragraph-gap")?;
         let step = if get(&n.props, "baseline-grid").is_some() {
             value("baseline-grid")?
         } else {
             normal
         };
-        if step < em || indent >= w || h <= 0. {
+        if step < em || indent.max(hanging) >= w || h <= 0. {
             return Err("Invalid paragraph frame, indent or grid".into());
         }
         if get(&n.props, "baseline-grid").is_some() {
@@ -258,7 +260,7 @@ impl Composer {
                 let (mut x, mut available) = shape
                     .as_ref()
                     .map_or((0., w), |s| s.interval(y, step, gap, w));
-                let inset = if start == 0 { indent } else { 0. };
+                let inset = if start == 0 { indent } else { hanging };
                 if !rtl {
                     x += inset;
                 }

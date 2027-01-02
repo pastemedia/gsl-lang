@@ -245,6 +245,12 @@ def resolve_navigation(pages, compiler):
                         or fields.keys() & {"index-list", "columns", "next-frame"}):
                     reject(node, "Expected a single quoted index term on plain text")
                 terms.setdefault(values[0].value.strip(), set()).add(number)
+            if "link-description" in fields:
+                values = fields["link-description"].values
+                if ("href" not in fields or len(values) != 1 or not isinstance(values[0], StringValue)
+                        or not values[0].value.strip()):
+                    reject(node, "Expected a nonempty quoted link-description with href")
+                node.link_description = values[0].value.strip()
             if "href" in fields:
                 values = fields["href"].values
                 if (node.kind != "text" or fields.keys() & {"page-ref", "title-ref", "toc"} or len(values) != 1
@@ -623,8 +629,8 @@ def _font_edges(runs, story, graphemes, edges):
     return joins
 
 
-def _stroke_centre(samples):
-    """Find the one continuous stroke after applying nonzero winding."""
+def _stroke_candidates(samples, size_mm):
+    """Keep every persistent ink band until both edges are available."""
     def bands(hits):
         winding = 0
         for y, delta in sorted(hits, key=lambda hit: hit[0]):
@@ -632,16 +638,33 @@ def _stroke_centre(samples):
                 top = y
             winding += delta
             if not winding and top >= -.35 and y <= .15 and .008 <= y - top <= .24:
-                yield (top + y) / 2
+                yield (top + y) / 2, y - top
 
     outer, middle, inner = (list(bands(hits)) for hits in samples)
-    neighbours = outer + inner
-    candidates = [y for y in middle if any(abs(y - other) <= .025 for other in neighbours)]
-    return candidates[0] if len(candidates) == 1 else None
+    for y, thickness in middle:
+        support = sum(any(abs(y - other) <= .025 for other, _ in section)
+                      for section in (outer, inner))
+        if support:
+            yield y * size_mm, thickness * size_mm, support
 
 
-def _stroke_centres(ctx, line, pc, size_mm):
-    """Measure unambiguous joining strokes just inside the two advance edges."""
+def _join_shift(outgoing, incoming, size_mm):
+    """Match stroke centres in mm. Near ties retain the normal baseline."""
+    matches = []
+    for y, width, support in outgoing:
+        for other, thickness, persistence in incoming:
+            shift = y - other
+            if abs(shift) <= .16 * size_mm:
+                score = abs(shift) + .5 * abs(width - thickness) + .02 * size_mm * (4 - support - persistence)
+                matches.append((score, shift))
+    matches.sort()
+    if not matches or (len(matches) > 1 and matches[1][0] - matches[0][0] <= .02 * size_mm):
+        return 0.
+    return matches[0][1]
+
+
+def _stroke_edges(ctx, line, pc, size_mm):
+    """Measure possible joining strokes just inside the two advance edges."""
     pc.layout_path(ctx, line)
     width = line.get_size()[0] / 131072
     baseline = line.get_baseline() / 131072
@@ -659,7 +682,7 @@ def _stroke_centres(ctx, line, pc, size_mm):
                     hits[side][i].append((y + (v - y) * (at - x) / (u - x), 1 if u > x else -1))
         previous = u, v
 
-    return tuple(None if y is None else y * size_mm for y in map(_stroke_centre, hits))
+    return tuple(list(_stroke_candidates(side, size_mm)) for side in hits)
 
 
 def _context_width(run, whole, start, end, direction):
@@ -679,9 +702,9 @@ def _context_width(run, whole, start, end, direction):
         return rect.x * scale
 
     a, b = edge(start), edge(end)
-    anchors = (None, None)
+    anchors = ([], [])
     if whole.startswith("\u200d") or whole.endswith("\u200d"):
-        anchors = _stroke_centres(ctx, line, pc, run.font_size_pt * 25.4 / 72)
+        anchors = _stroke_edges(ctx, line, pc, run.font_size_pt * 25.4 / 72)
         if base == "rtl":
             anchors = anchors[::-1]
     return abs(a - b), dict(text=whole, offset_mm=max(0., min(a, b)), width_mm=total), anchors
@@ -696,11 +719,12 @@ def inline(node, runs, compiler):
     from .composition import length
     fields = compiler.layout_fields[id(node)]
     indent = length(compiler, node, fields, "first-line-indent")
+    hanging = length(compiler, node, fields, "hanging-indent")
     paragraph_gap = length(compiler, node, fields, "paragraph-gap")
     grid = length(compiler, node, fields, "baseline-grid")
     largest = max([node.font_size_pt] + [run.font_size_pt for run in runs])
-    if indent and indent >= node.w_mm:
-        reject(node, "First-line indent must fit the frame")
+    if max(indent, hanging) and max(indent, hanging) >= node.w_mm:
+        reject(node, "Paragraph indents must fit the frame")
     if "baseline-grid" in fields:
         if grid <= 0 or grid + 1e-9 < largest * 25.4 / 72:
             reject(node, "Baseline interval must fit the largest span")
@@ -710,7 +734,7 @@ def inline(node, runs, compiler):
     rtl = is_rtl(node.direction, paragraphs[0])
     paragraph_lines = {0: rtl}
     shifts = []
-    outgoing = None
+    outgoing = []
     dy = 0.
     # A style break must never detach a mark from the base grapheme.
     graphemes = [0] + [m.end() for m in regex.finditer(r"\X", story)]
@@ -774,12 +798,10 @@ def inline(node, runs, compiler):
                 first = 0 if start == left else start - origin
                 last = len(whole) if offset == right else offset - origin
                 width, context, (entry, exit_y) = _context_width(run, whole, first, last, direction)
-                if start == left and left in joins and entry is not None and outgoing is not None:
-                    correction = outgoing - entry
-                    if abs(correction) <= .16 * run.font_size_pt * 25.4 / 72:
-                        dy = correction
+                if start == left and left in joins:
+                    dy = _join_shift(outgoing, entry, run.font_size_pt * 25.4 / 72)
                 if offset == right and right in joins:
-                    outgoing = None if exit_y is None else exit_y + dy
+                    outgoing = [(y + dy, thickness, support) for y, thickness, support in exit_y]
             else:
                 width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
             if word.isspace() and word[0] not in "\u00a0\u202f\u2007":
@@ -788,7 +810,7 @@ def inline(node, runs, compiler):
                 continue
             if space or start in breaks:
                 word_start = len(lines[-1])
-            inset = indent if len(lines) - 1 in paragraph_lines else 0.
+            inset = indent if len(lines) - 1 in paragraph_lines else hanging
             if node.w_mm and word_start and used + space + width > node.w_mm - inset:
                 # A change of style inside a word does not create a break.
                 wrapped.add(len(lines) - 1)
@@ -812,7 +834,7 @@ def inline(node, runs, compiler):
                 y += paragraph_gap
             rtl = paragraph_lines[i]
             paragraph_start = "rtl" if rtl else "ltr"
-        inset = indent if i in paragraph_lines else 0.
+        inset = indent if i in paragraph_lines else hanging
         size = largest if grid else max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
         extent = sum(gap + width for _, _, gap, width, *_ in line)
         spare = max(0., node.w_mm - inset - extent)

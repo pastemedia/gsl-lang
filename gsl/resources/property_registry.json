@@ -1179,6 +1179,13 @@
       "default": null,
       "description": "Collect document notes in order"
     },
+    "link-description": {
+      "type": "string",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": null,
+      "description": "Accessible annotation description for an href link in a tagged PDF."
+    },
     "href": {
       "type": "string",
       "applies_to": [
@@ -1373,6 +1380,13 @@
       "inherited": false,
       "default": null,
       "description": "Clearance around the exclusion shape."
+    },
+    "hanging-indent": {
+      "type": "length",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": null,
+      "description": "Indent continuation lines from the paragraph starting edge."
     },
     "first-line-indent": {
       "type": "length",

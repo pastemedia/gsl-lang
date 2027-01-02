@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Matched ambiguous cursive strokes across adjacent glyphs in Rust and Python and added direction-aware `hanging-indent` for plain and styled text.
+- Added `link-description` for tagged PDF annotations, Studio fixes for generic links and strict checks for invisible or unbalanced descriptions.
 - Improved cursive joining around vowel marks and overlapping outlines. Styled frames now support direction-aware indents, paragraph gaps and baseline grids.
 - Added Studio language review for six scripts and paragraph language tags for uniformly tagged spans in PDF exports.
 - Aligned connecting strokes across typefaces using glyph outlines in Rust and Python. Styled frames now resolve automatic direction per paragraph and preserve it in tagged PDFs.

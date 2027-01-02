@@ -372,6 +372,7 @@
         "bookmark_level": {"type": "integer", "minimum": 1, "maximum": 6},
         "link_page": {"type": "integer", "minimum": 1},
         "line_links": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+        "link_description": {"type": "string", "minLength": 1},
         "href": {"type": "string", "pattern": "^https?://"},
         "wrapped_lines": {
           "type": "array",

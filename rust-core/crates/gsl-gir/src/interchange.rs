@@ -210,6 +210,10 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
                     result["text"][field] = json!(value);
                 }
             }
+            if let Some(description) = get("link-description") {
+                result["text"]["link_description"] =
+                    json!(gsl_syntax::string_content(description).trim());
+            }
             if let Some(uri) = get("@uri") {
                 result["text"]["href"] = json!(uri);
             }

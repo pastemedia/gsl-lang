@@ -35,6 +35,72 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_ambiguous_join_hanging_indent_and_link_description(self):
+        src = ROOT / "examples/adaptive/guide.gsl"
+        project = GSLProject.open(src)
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "guide.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "en", "--out", str(out))
+                else:
+                    doc = GIRDocument.from_json(project.gir.to_json())
+                    export_pdf(doc, out, language="en", tagged=True, pdf_ua=bool(validator), ua_validator=validator)
+                title, hours, link = doc.pages[0].layers[0].nodes
+                self.assertEqual("".join(c.reading_text for c in title.children), "نهار")
+                first, loop, last = title.children
+                self.assertEqual(loop.shape_context["text"], "\u200dه\u200d")
+                if shutil.which("fc-match") and all(subprocess.check_output(
+                        ["fc-match", "-f", "%{family}", name], text=True) == name
+                        for name in ("DejaVu Sans", "Noto Naskh Arabic")):
+                    self.assertAlmostEqual(loop.y_mm - first.y_mm, -.10, delta=.06)
+                    self.assertLess(abs(last.y_mm - first.y_mm), .06)
+                    if shutil.which("pdftoppm"):
+                        # At 40 pixels/mm sample the ink 0.012 em to either side.
+                        # The loop produces two bands. One must match the other glyph.
+                        raw = subprocess.check_output(["pdftoppm", "-r", "1016", "-H", "1400",
+                                                       "-singlefile", "-gray", str(out)])
+                        image = Image.open(BytesIO(raw))
+                        seam = round((title.x_mm + first.x_mm) * 40)
+
+                        def centres(x):
+                            ink = [y for y in range(image.height) if image.getpixel((x, y)) < 160]
+                            starts = [y for y in ink if y - 1 not in ink]
+                            ends = [y for y in ink if y + 1 not in ink]
+                            return [(a + b) / 2 for a, b in zip(starts, ends)]
+
+                        left, right = centres(seam - 6), centres(seam + 6)
+                        self.assertGreaterEqual(len(left), 2)
+                        self.assertLessEqual(min(abs(a - b) for a in left for b in right), 3)
+                by_word = {c.content: c for c in hours.children}
+                self.assertEqual(by_word["Library"].x_mm, 0)
+                self.assertEqual(by_word["Monday"].x_mm, 8)
+                for word, edge in [("ساعات", 120), ("من", 112)]:
+                    self.assertAlmostEqual(by_word[word].x_mm + by_word[word].w_mm, edge, places=4)
+                annotation = PdfReader(out).pages[0].annotations[0].get_object()
+                self.assertEqual(annotation["/Contents"], "Library information and seasonal opening hours")
+                self.assertEqual(annotation["/Contents"], link.link_description)
+                self.assertEqual(annotation["/A"]["/URI"], "https://example.org/library")
+                self.assertEqual(link.content, "Library information")
+
+    def test_pdf_ua_rejects_invalid_link_descriptions(self):
+        src = ROOT / "examples/adaptive/guide.gsl"
+        with tempfile.TemporaryDirectory() as tmp:
+            bad, out = Path(tmp) / "bad.gsl", Path(tmp) / "bad.pdf"
+            for description, error in [("\u200b", "Empty link description"), ("Open\u2067", "Unbalanced bidi controls")]:
+                bad.write_text(src.read_text().replace("Library information and seasonal opening hours", description))
+                with self.assertRaisesRegex(GSLError, error):
+                    GSLProject.open(bad).export_pdf(out, language="en", pdf_ua=True, ua_validator="missing-checker")
+                result = subprocess.run(["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--",
+                    "pdf", str(bad), "--pdf-ua", "--language", "en", "--ua-validator", "missing-checker",
+                    "--out", str(out)], cwd=ROOT / "rust-core", capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(out.exists())
+
     def test_multilingual_mixed_paragraph_retains_span_languages(self):
         source = '''@version 0.8; document d {size:100mm 80mm; page p {
           text flow {size:42mm 70mm; at:10mm 10mm; baseline-grid:10mm; first-line-indent:20mm;

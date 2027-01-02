@@ -70,7 +70,7 @@ fn check_height(n: &NodeAst, h: f64, used: f64) -> Result<(), String> {
 }
 
 struct Layout {
-    anchors: [Option<f64>; 2],
+    anchors: [Vec<cursive::Stroke>; 2],
     missing_glyphs: usize,
     starts: Vec<usize>,
     width: f64,
@@ -146,7 +146,7 @@ impl Composer {
         let (size, _) = metrics(n)?;
         let scale = size / 128.;
         let mut result = Layout {
-            anchors: [None; 2],
+            anchors: Default::default(),
             starts: vec![],
             width: 0.,
             missing_glyphs: 0,
@@ -325,6 +325,7 @@ impl Composer {
                 "hyphens"
                     | "baseline-grid"
                     | "paragraph-gap"
+                    | "hanging-indent"
                     | "first-line-indent"
                     | "wrap-around"
                     | "wrap-gap"
@@ -779,6 +780,7 @@ mod tests {
         for setting in [
             "baseline-grid:0mm",
             "first-line-indent:60mm",
+            "hanging-indent:60mm",
             "wrap-around:unknown",
             "wrap-gap:1mm",
             "paragraph-gap:-1mm",
@@ -842,7 +844,7 @@ B|3"; merge-cells:"{span}"; }}"#
     fn paragraph_minima_respect_utf8_boundaries() {
         let text = "É\n南 北 東 西";
         let layout = Layout {
-            anchors: [None; 2],
+            anchors: Default::default(),
             starts: vec![0, 3, 7, 11, 15],
             missing_glyphs: 0,
             width: 1.,
