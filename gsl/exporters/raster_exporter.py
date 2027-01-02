@@ -17,6 +17,7 @@ from ..typography import shaped, raster
 import math
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -512,6 +513,7 @@ def render_raster(
     include_bleed: bool = False,
     *,
     strict_codes: bool = False,
+    verify_codes: bool = False,
     diagnostics: Optional[List[Diagnostic]] = None,
 ) -> Tuple[Path, Tuple[int, int]]:
     if not 0 <= page_index < len(gir.pages):
@@ -542,12 +544,26 @@ def render_raster(
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    fmt_low = fmt.lower()
-    if fmt_low in ("jpg", "jpeg"):
-        canvas.convert("RGB").save(out, format="JPEG", quality=95, dpi=(use_ppi, use_ppi))
-    elif fmt_low in ("tif", "tiff"):
-        canvas.convert("RGB").save(out, format="TIFF", dpi=(use_ppi, use_ppi))
+
+    def save(path: Path) -> None:
+        fmt_low = fmt.lower()
+        if fmt_low in ("jpg", "jpeg"):
+            canvas.convert("RGB").save(path, format="JPEG", quality=95, dpi=(use_ppi, use_ppi))
+        elif fmt_low in ("tif", "tiff"):
+            canvas.convert("RGB").save(path, format="TIFF", dpi=(use_ppi, use_ppi))
+        else:
+            canvas.save(path, format="PNG", dpi=(use_ppi, use_ppi))
+
+    if verify_codes:
+        from ..code_verification import verify_raster_codes
+
+        # Verify the final encoding, including JPEG loss, on the destination filesystem.
+        with TemporaryDirectory(dir=out.parent) as folder:
+            candidate = Path(folder) / "candidate"
+            save(candidate)
+            verify_raster_codes(candidate, page, box, use_ppi)
+            candidate.replace(out)
     else:
-        canvas.save(out, format="PNG", dpi=(use_ppi, use_ppi))
+        save(out)
 
     return out, (px_w, px_h)

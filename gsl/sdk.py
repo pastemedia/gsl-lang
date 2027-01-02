@@ -68,10 +68,11 @@ class GSLProject:
         return export_pdf(self.gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks, validator=validator)
 
     def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False,
-                   page_index: int = 0, *, strict_codes: bool = False,
+                   page_index: int = 0, *, strict_codes: bool = False, verify_codes: bool = False,
                    diagnostics: Optional[List[Diagnostic]] = None):
         return render_raster(self.gir, out_path, fmt="png", ppi=ppi, page_index=page_index,
-                             include_bleed=include_bleed, strict_codes=strict_codes, diagnostics=diagnostics)
+                             include_bleed=include_bleed, strict_codes=strict_codes,
+                             verify_codes=verify_codes, diagnostics=diagnostics)
 
     def proof(self, out_path: str | Path, **kwargs) -> ProofReport:
         return generate_soft_proof(self.gir, out_path, **kwargs)

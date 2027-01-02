@@ -15,6 +15,15 @@ python3 -m gsl export examples/multilingual/label.gsl --strict --format pdf --ou
 
 PDF/X-4 metadata alone does not demonstrate standards compliance. Use an independent validator before production.
 
+## Verify QR codes and barcodes
+
+Install the optional scanner to decode the final raster and compare it with the GSL source before replacing the output file.
+
+```bash
+python3 -m pip install -e '.[scan]'
+gsl render examples/packaging_label/label.gsl --ppi 300 --verify-codes --out label.png
+```
+
 ## Native SVG and GIR interchange
 
 With stable Rust and a Python editable install, run the following from the repository root.

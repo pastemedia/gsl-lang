@@ -19,6 +19,9 @@ dependencies = [
     "cairocffi>=1.7",
 ]
 
+[project.optional-dependencies]
+scan = ["zxing-cpp>=3.0,<4"]
+
 [project.scripts]
 gsl = "gsl.cli:main"
 
