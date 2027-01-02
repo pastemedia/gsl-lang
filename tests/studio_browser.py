@@ -245,6 +245,16 @@ def exercise(page):
     expect(page.locator("#accessReview .accessFix", has_text="Fix arabic language")).to_have_count(0)
     page.keyboard.press("Escape")
 
+    page.select_option("#templateSelect", "Harbour")
+    page.locator("#canvasFrame #heading__0").wait_for()
+    page.select_option("#objectList", "story")
+    page.click("#properties")
+    expect(page.locator('[name="shape"]')).to_have_value("sails")
+    page.fill('[name="wrap-gap"]', "2mm")
+    save()
+    assert "wrap-gap: 2mm;" in editor.input_value()
+    assert "wrap-around: sails;" in editor.input_value()
+
     page.select_option("#templateSelect", "Dictionaries")
     page.select_option("#spanEdit", label="terms / coast")
     expect(page.locator('[name="hyphens"]')).to_have_value("manual")

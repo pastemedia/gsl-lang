@@ -1,6 +1,7 @@
 """Compose linked text frames and inline runs into self-contained GIR nodes."""
 from bisect import bisect_left, bisect_right
 from dataclasses import replace
+from itertools import cycle
 from typing import NamedTuple
 import math
 import re
@@ -463,6 +464,21 @@ def number_headings(pages, compiler):
 
 
 def thread_frames(pages, compiler, numbered=False):
+    # Wait until every sibling (including forward references) has its final geometry.
+    if compiler.wrap_spans:
+        from .composition import exclusion
+        groups = [layer.nodes for page in pages for layer in page.layers]
+        while groups:
+            nodes = groups.pop()
+            siblings = {n.id: n for n in nodes}
+            for n in nodes:
+                if id(n) in compiler.wrap_spans:
+                    fields = compiler.layout_fields[id(n)]
+                    compiler.exclusions[id(n)] = exclusion(n, compiler, fields, siblings)
+                    if id(n) not in compiler.linked_spans:
+                        inline(n, compiler.wrap_spans[id(n)], compiler)
+                elif n.children:
+                    groups.append(n.children)
     if numbered:
         number_headings(pages, compiler)
     collect_notes(pages, compiler)
@@ -817,7 +833,7 @@ class _Word(NamedTuple):
     dash: float | None
 
 
-def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid, gap, dashes, final):
+def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid, gap, dashes, final, band, paginate):
     """Wrap measured, indivisible words at the width of each destination."""
     default_step = line_mm(node)
     words, pieces = [], []
@@ -840,43 +856,63 @@ def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid
         while True:
             dash = words[end-1].dash
             if final and dash is not None and (used <= available or not best):
-                return end, step
+                return end, step, used <= available
             if used + (dash or 0.) <= available:
-                best = end, step
+                best = end, step, True
             if used > available and (best or dash is None):
-                return best or (end, step)
+                return best or (end, step, False)
             if end == len(words) or words[end].hard:
-                return best or (end, step)
+                return best or (end, step, False)
             nxt = words[end]
             used += nxt.space + nxt.width
             step = max(step, nxt.step)
             end += 1
 
-    lines, paragraphs, wrapped, owners = [], {}, set(), []
-    start = 0
-    for owner, (width, height, minima) in enumerate(regions):
+    lines, paragraphs, wrapped, slots = [], {}, set(), []
+    start = skipped = 0
+    repeat = band is not None and paginate
+    for owner, (width, height, minima) in enumerate(cycle(regions) if repeat else regions):
         pos, used, rows = start, 0., []
         while pos < len(words):
-            end, step = row(pos, width)
-            used += step + (gap if rows and words[pos].base is not None else 0.)
-            if height is not None and used > height + 1e-9:
-                if not rows:
+            y = used + (gap if rows and words[pos].base is not None else 0.)
+            # A taller run may narrow the clear interval. Grow the sampled
+            # band monotonically so a word near the edge cannot oscillate.
+            sample = words[pos].step
+            while True:
+                x, measure = band(owner, width, y, sample) if band else (0., width)
+                end, step, fits = row(pos, measure)
+                if not band or step <= sample:
+                    break
+                sample = step
+            if height is not None and y + step > height + 1e-9:
+                if not rows and not band:
                     reject(node, "Linked frame is shorter than one styled line")
                 break
-            rows.append((pos, end))
+            if band and not fits:
+                if measure >= width - 1e-9:
+                    reject(node, "Word wider than the styled column")
+                skipped += 1
+                if skipped > 50000 or words[pos].step <= 0:
+                    reject(node, "Excessive blocked lines")
+                used += words[pos].step
+                continue
+            rows.append((pos, end, x, y, measure))
+            used = y + step
             pos = end
         if pos < len(words) and words[pos].base is None and rows:
             # Count widow lines at the outgoing measure, as for plain links.
             need = minima.get("widows", 1)
             while need and pos < len(words) and words[pos].base is None:
-                pos, _ = row(pos, width)
+                pos, _, _ = row(pos, width)
                 need -= 1
             first = len(rows) - 1
             while first and words[rows[first][0]].base is None:
                 first -= 1
             keep = len(rows) - first - need
             del rows[first + (keep if keep >= minima.get("orphans", 1) else 0):]
-        for a, b in rows:
+        if repeat and owner >= node.text_columns and not rows:
+            reject(node, "Line height or paragraph minima prevent pagination")
+        for a, b, x, y, measure in rows:
             if words[a].base is not None:
                 paragraphs[len(lines)] = words[a].base
             if b < len(words) and not words[b].hard:
@@ -885,9 +921,13 @@ def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid
             if line and not words[a].hard:
                 line[0] = (*line[0][:2], 0., *line[0][3:])
             lines.append(line)
-            owners.append(owner)
+            slots.append((owner, x, y, measure))
             start = b
-    return lines, paragraphs, wrapped, owners
+        if start == len(words):
+            break
+    if start != len(words):
+        reject(node, "Styled text exceeds its wrap frame")
+    return lines, paragraphs, wrapped, slots
 
 
 def inline(node, runs, compiler, targets=(), selected=None):
@@ -1018,19 +1058,34 @@ def inline(node, runs, compiler, targets=(), selected=None):
             space = 0.
             pending = ""
     frames = [node, *targets]
-    if targets:
+    paginated = keyword(fields, "paginate", "false", ("true", "false")) == "true"
+    band = None
+    if id(node) in compiler.exclusions:
+        from .composition import interval
+        if measure <= 0 or node.h_mm <= 0:
+            reject(node, "Styled wrapping requires a fixed frame")
+        shape, clearance = compiler.exclusions[id(node)]
+
+        def band(owner, width, y, step):
+            if owner >= count:
+                return 0., width
+            physical = count - 1 - owner if paragraph_lines[0] else owner
+            return interval(node, shape, y, step, clearance, physical * (width + gutter), width)
+
+    if targets or band:
         regions = []
         for index, frame in enumerate(frames):
             width = measure if not index else frame.w_mm
-            last = index == len(targets)
+            last = bool(targets) and index == len(targets)
             if width <= max(indent, hanging) or (not last and frame.h_mm <= 0):
                 reject(frame, "Linked frame must fit the story indents and have positive dimensions")
             limits = paragraph_limits(frame, compiler)
             regions.extend([(width, None if last else frame.h_mm, limits)] * (count if not index else 1))
     else:
         regions = [(measure or math.inf, None, {})]
-    lines, paragraph_lines, wrapped, owners = _wrap_inline(
-        node, lines, paragraph_lines, word_breaks, regions, indent, hanging, grid, paragraph_gap, dashes, selected is not None)
+    lines, paragraph_lines, wrapped, slots = _wrap_inline(
+        node, lines, paragraph_lines, word_breaks, regions, indent, hanging, grid, paragraph_gap,
+        dashes, selected is not None, band, paginated)
     if points and selected is None:
         # Shape the final lines with only the chosen cuts. Unused suggestions
         # must not split ligatures, contextual forms or styled fragments.
@@ -1045,11 +1100,10 @@ def inline(node, runs, compiler, targets=(), selected=None):
         frame.inline_direction = node.inline_direction
         frame.kind, frame.fill = "group", None
     steps = [grid or max((line_mm(r) for r, *_ in line), default=line_mm(node)) for line in lines]
-    paginated = keyword(fields, "paginate", "false", ("true", "false")) == "true"
     if paginated and (not node.id or measure <= 0 or node.h_mm <= 0 or "auto-height" in fields):
         reject(node, "Pagination requires a named fixed text frame")
-    if targets:
-        starts = [i for i, owner in enumerate(owners) if not i or owner != owners[i-1]]
+    if targets or band:
+        starts = [i for i, slot in enumerate(slots) if not i or slot[0] != slots[i-1][0]]
     else:
         starts = _column_starts(steps, paragraph_lines, paragraph_gap, count,
                                 page_height=node.h_mm if paginated else None, **paragraph_limits(node, compiler))
@@ -1067,16 +1121,19 @@ def inline(node, runs, compiler, targets=(), selected=None):
     for i, line in enumerate(lines):
         if i in starts:
             y = 0.
-            if targets:
-                owner = owners[i]
-                destination = max(0, owner - count + 1)
+            if targets or band:
+                owner = slots[i][0]
+                destination = max(0, owner - count + 1) if targets else 0
                 measure = regions[owner][0]
-                column = owner if not destination else 0
+                column = owner % count if not destination else 0
                 if destination:
                     paragraph_start = "rtl" if rtl else "ltr"
             else:
                 column = (column + 1) % count
-            if paginated and i and column == 0:
+            page_break = i and column == 0
+            if paginated and band:
+                page_break = slots[i][0] // count >= len(compiler.inline_breaks[id(node)])
+            if paginated and page_break:
                 compiler.inline_breaks[id(node)].append(len(node.children))
                 paragraph_start = "rtl" if rtl else "ltr"
             offset_x = 0. if destination else (count - 1 - column if paragraph_lines[0] else column) * (measure + gutter)
@@ -1085,6 +1142,9 @@ def inline(node, runs, compiler, targets=(), selected=None):
                 y += paragraph_gap
             rtl = paragraph_lines[i]
             paragraph_start = "rtl" if rtl else "ltr"
+        line_x = 0.
+        if band:
+            _, line_x, y, measure = slots[i]
         inset = indent if i in paragraph_lines else hanging
         size = largest if grid else max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
         extent = sum(gap + width for _, _, gap, width, *_ in line)
@@ -1100,7 +1160,7 @@ def inline(node, runs, compiler, targets=(), selected=None):
         positions = _inline_positions(node, line, rtl)
         for (run, word, _, width, direction, reading, context), x in zip(line, positions):
             fragment = replace(run, id=f"{run.id}__{fragment_index}", content=word,
-                               x_mm=offset_x + x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[fragment_index],
+                               x_mm=offset_x + line_x + x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[fragment_index],
                                w_mm=0., h_mm=0., text_align="left", reading_text=reading,
                                shape_context=context, paragraph_direction=paragraph_start,
                                discretionary_hyphen=fragment_index + 1 in dashes,

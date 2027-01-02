@@ -47,6 +47,16 @@ pub(super) fn binding(doc: &mut DocumentAst) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) struct Exclusion {
+    shape: Shape,
+    gap: f64,
+}
+impl Exclusion {
+    pub(super) fn interval(&self, offset: f64, width: f64, y: f64, step: f64) -> (f64, f64) {
+        self.shape.interval(y, step, self.gap, width, offset)
+    }
+}
+
 struct Shape {
     x: f64,
     y: f64,
@@ -105,9 +115,9 @@ impl Shape {
         })
     }
 
-    fn interval(&self, y: f64, step: f64, gap: f64, w: f64) -> (f64, f64) {
+    fn interval(&self, y: f64, step: f64, gap: f64, w: f64, offset: f64) -> (f64, f64) {
         if !self.contours.is_empty() {
-            return path_interval(&self.contours, y, step, gap + 0.01, w);
+            return path_interval(&self.contours, y, step, gap + 0.01, w, offset);
         }
         let d = 0f64.max(y - self.y - gap).max(self.y - y - step - gap);
         if d >= self.ry {
@@ -118,8 +128,8 @@ impl Shape {
         } else {
             self.rx
         };
-        let left = w.min(self.x - rx - gap);
-        let right = 0f64.max(self.x + rx + gap);
+        let left = w.min(self.x - offset - rx - gap);
+        let right = 0f64.max(self.x - offset + rx + gap);
         if left >= w - right {
             (0., left)
         } else {
@@ -140,8 +150,25 @@ impl Composer {
         for i in 0..nodes.len() {
             let n = &nodes[i];
             let prop = |key| get(&n.props, key);
-            if n.kind == "text" && !n.children.is_empty() && prop("next-frame").is_some() {
-                // Resolve linked span geometry once the full chain is known.
+            if n.kind == "text" && !n.children.is_empty() {
+                // The frame may precede its artwork. All sibling geometry is now resolved.
+                if let Some(target) = prop("wrap-around") {
+                    let shape = Shape::new(
+                        nodes
+                            .iter()
+                            .find(|s| s.id == target)
+                            .ok_or("Unknown wrap shape")?,
+                        n,
+                    )?;
+                    let gap = nonnegative(prop("wrap-gap").unwrap_or("0mm"))?;
+                    self.exclusions
+                        .insert(n.id.clone(), Exclusion { shape, gap });
+                    if prop("next-frame").is_none() {
+                        self.inline(&mut nodes[i], &mut [])?;
+                    }
+                } else if prop("wrap-gap").is_some() {
+                    return Err("wrap-gap needs wrap-around".into());
+                }
                 continue;
             }
             if prop("text-align") != Some("justify")
@@ -263,7 +290,7 @@ impl Composer {
                 }
                 let (mut x, mut available) = shape
                     .as_ref()
-                    .map_or((0., w), |s| s.interval(y, step, gap, w));
+                    .map_or((0., w), |s| s.interval(y, step, gap, w, 0.));
                 let inset = if start == 0 { indent } else { hanging };
                 if !rtl {
                     x += inset;
@@ -378,7 +405,14 @@ impl Composer {
 
 // Project every clipped edge, including the implicit closing edge. A contour
 // reserves the entire space between its outer intersections in the line band.
-fn path_interval(contours: &[Vec<[f64; 2]>], y: f64, step: f64, gap: f64, w: f64) -> (f64, f64) {
+fn path_interval(
+    contours: &[Vec<[f64; 2]>],
+    y: f64,
+    step: f64,
+    gap: f64,
+    w: f64,
+    offset: f64,
+) -> (f64, f64) {
     let (low, high) = (y - gap, y + step + gap);
     let mut blocked = vec![];
     for line in contours {
@@ -404,7 +438,7 @@ fn path_interval(contours: &[Vec<[f64; 2]>], y: f64, step: f64, gap: f64, w: f64
             right = right.max(a).max(b);
         }
         if left <= right {
-            blocked.push((left - gap, right + gap));
+            blocked.push((left - gap - offset, right + gap - offset));
         }
     }
     blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -427,8 +461,8 @@ mod tests {
     #[test]
     fn sloping_edge_uses_both_ends_of_line_band() {
         let triangle = vec![vec![[0., 0.], [60., 60.], [0., 60.]]];
-        assert_eq!(path_interval(&triangle, 10., 5., 2., 100.), (19., 81.));
-        assert_eq!(path_interval(&triangle, 64., 5., 2., 100.), (0., 100.));
+        assert_eq!(path_interval(&triangle, 10., 5., 2., 100., 0.), (19., 81.));
+        assert_eq!(path_interval(&triangle, 64., 5., 2., 100., 0.), (0., 100.));
     }
 
     #[test]
@@ -437,6 +471,6 @@ mod tests {
             vec![[0., 0.], [20., 0.], [20., 20.], [0., 20.]],
             vec![[70., 0.], [100., 0.], [100., 20.], [70., 20.]],
         ];
-        assert_eq!(path_interval(&contours, 2., 5., 2., 100.), (22., 46.));
+        assert_eq!(path_interval(&contours, 2., 5., 2., 100., 0.), (22., 46.));
     }
 }

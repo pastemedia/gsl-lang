@@ -34,6 +34,25 @@ class CompositionTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(GSLError):
                 project(invalid).compile(True)
 
+    def test_styled_exclusions_and_mixed_line_heights(self):
+        body = ('text t {size:90mm 40mm; font-size:10pt; wrap-around:s; wrap-gap:1mm; '
+                'span a {content:"One ";} span b {font-size:24pt;content:"Two";}}')
+        frame = project(body + 'rect s {at:0mm 7mm;size:15mm 12mm;}').compile(True).pages[0].layers[0].nodes[0]
+        self.assertAlmostEqual(frame.children[0].x_mm, 16)
+        for bad in ("", "circle s {radius:0mm;}", "rect s {size:90mm 40mm;}",
+                    "rect s {size:20mm 20mm;rotate:45deg;}", 'text s {content:"other";}'):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                project(body + bad).compile(True)
+        with self.assertRaises(GSLError):
+            project(body.replace("wrap-around:s;", "")).compile(True)
+
+    def test_styled_rtl_column_exclusion(self):
+        frame = project('text t {size:90mm 14mm; columns:2; column-gap:10mm; baseline-grid:7mm; '
+                        'wrap-around:box; direction:rtl; span a {content:"אב\u2028גד\u2028הו";}}'
+                        'rect box {at:78mm 0mm; size:12mm 7mm;}').compile(True).pages[0].layers[0].nodes[0]
+        for child, edge in zip(frame.children, [78, 90, 40], strict=True):
+            self.assertAlmostEqual(child.x_mm + child.w_mm, edge, places=4)
+
     def test_styled_pagination_limits(self):
         story = ('text t { size:60mm 18mm; baseline-grid:9mm; paginate:true; '
                  'orphans:2; widows:2; span lead {content:"One\u2028Two\u2028Three";} }')

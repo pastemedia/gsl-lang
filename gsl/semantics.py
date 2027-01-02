@@ -82,6 +82,8 @@ class SemanticCompiler:
         self.table_breaks = {}
         self.inline_breaks = {}
         self.linked_spans = {}
+        self.wrap_spans = {}
+        self.exclusions = {}
         self.gsl_version: str = "0.2"
 
     def _error(self, code: str, message: str, span: Optional[SourceSpan] = None, node_id: Optional[str] = None) -> None:
@@ -736,17 +738,19 @@ class SemanticCompiler:
             if composed and incompatible & decls.keys():
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
             if spans:
-                if {"wrap-around", "wrap-gap"} & decls.keys():
-                    reject(gn, "Spans cannot use shape wrapping")
                 runs = []
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars)
                     runs.append(run)
+                if {"wrap-around", "wrap-gap"} & decls.keys():
+                    if gn.rotate_deg or gn.content:
+                        reject(gn, "Use an unrotated styled frame without content")
+                    self.wrap_spans[id(gn)] = runs
                 if "next-frame" in decls:
                     if not gn.id or gn.content or "auto-height" in decls or keyword(decls, "paginate", "false", ("true", "false")) == "true":
                         reject(gn, "Use a named fixed linked frame without content or pagination")
                     self.linked_spans[id(gn)] = runs
-                else:
+                elif id(gn) not in self.wrap_spans:
                     inline(gn, runs, self)
             elif gn.text_columns > 1 and self.gsl_version == "0.8":
                 columns(gn, self)

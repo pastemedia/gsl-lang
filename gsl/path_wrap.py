@@ -49,7 +49,8 @@ class PathBands:
         if not self.contours:
             raise ValueError("Wrap path needs an outline")
 
-    def interval(self, y, height, gap):
+    def interval(self, y, height, gap, offset=0., width=None):
+        width = self.width if width is None else width
         gap += TOLERANCE
         low, high = y - gap, y + height + gap
         blocked = []
@@ -68,11 +69,11 @@ class PathBands:
                     end -= max(0, b.imag-high)*slope
                 left, right = min(left, start, end), max(right, start, end)
             if left <= right:
-                blocked.append((left-gap, right+gap))
+                blocked.append((left-gap-offset, right+gap-offset))
         x = 0.
         best = (0., 0.)
-        for left, right in sorted(blocked) + [(self.width, self.width)]:
-            if min(left, self.width)-x > best[1]:
-                best = x, min(left, self.width)-x
+        for left, right in sorted(blocked) + [(width, width)]:
+            if min(left, width)-x > best[1]:
+                best = x, min(left, width)-x
             x = max(x, right)
         return best

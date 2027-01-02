@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Composer {
     fonts: Option<FontSystem>,
     inline_breaks: HashMap<String, Vec<usize>>,
+    exclusions: HashMap<String, composition::Exclusion>,
 }
 
 fn content(n: &NodeAst) -> &str {
@@ -372,12 +373,14 @@ impl Composer {
             return Err("Use named fixed frames and put columns on a styled story or an unlinked plain frame".into());
         }
         if !n.children.is_empty() {
-            if !content(n).is_empty()
-                || n.props
-                    .iter()
-                    .any(|p| matches!(p.key.as_str(), "wrap-around" | "wrap-gap"))
-            {
-                return Err("Cannot combine spans with content or shape wrapping".into());
+            if !content(n).is_empty() {
+                return Err("Cannot combine spans with content".into());
+            }
+            if get(&n.props, "wrap-around").is_some() || get(&n.props, "wrap-gap").is_some() {
+                if auto(n) || get(&n.props, "rotate").is_some() {
+                    return Err("Styled wrapping needs a fixed unrotated frame".into());
+                }
+                return Ok(());
             }
             if linked {
                 return Ok(());
@@ -770,6 +773,40 @@ mod tests {
             "@version 0.8; document d {{ page p {{ {body} }} }}"
         ))
     }
+    #[test]
+    fn styled_exclusion_checks_the_tallest_run() {
+        let text = r#"text t {size:90mm 40mm; font-size:10pt; wrap-around:s; wrap-gap:1mm;
+            span a {content:"One ";} span b {font-size:24pt;content:"Two";}}"#;
+        let doc = compile(&format!("{text}rect s {{at:0mm 7mm;size:15mm 12mm;}}")).unwrap();
+        let runs = &doc.pages[0].layers[0].nodes[0].children;
+        assert_eq!(pair(&runs[0].props, "at").unwrap().unwrap()[0], 16.);
+        for bad in [
+            "",
+            "rect s {size:90mm 40mm;}",
+            "rect s {size:20mm 20mm;rotate:45deg;}",
+            "text s {}",
+        ] {
+            assert!(compile(&format!("{text}{bad}")).is_err());
+        }
+        assert!(compile(&text.replace("wrap-around:s;", "")).is_err());
+    }
+
+    #[test]
+    fn styled_rtl_exclusions_are_column_relative() {
+        let doc = compile(
+            "text t {size:90mm 14mm; columns:2; column-gap:10mm; baseline-grid:7mm;
+            wrap-around:box; direction:rtl; span a {content:\"אב\u{2028}גד\u{2028}הו\";}}
+            rect box {at:78mm 0mm; size:12mm 7mm;}",
+        )
+        .unwrap();
+        let runs = &doc.pages[0].layers[0].nodes[0].children;
+        assert_eq!(runs.len(), 3);
+        for (run, edge) in runs.iter().zip([78., 90., 40.]) {
+            let x = pair(&run.props, "at").unwrap().unwrap()[0];
+            assert!((x + dimensions(run).unwrap()[0] - edge).abs() < 1e-6);
+        }
+    }
+
     #[test]
     fn styled_links_keep_short_paragraphs_and_validate_targets() {
         let story = r#"text a {size:60mm 18mm; baseline-grid:9mm; next-frame:b;

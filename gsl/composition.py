@@ -37,12 +37,13 @@ def merges(node, declaration, rows, limit):
     return spans
 
 
-def interval(frame, shape, y, height, gap):
+def interval(frame, shape, y, height, gap, offset=0., width=None):
     """Choose the wider continuous interval clear of the entire line band."""
+    width = frame.w_mm if width is None else width
     if isinstance(shape, PathBands):
-        return shape.interval(y, height, gap)
+        return shape.interval(y, height, gap, offset, width)
     if shape is None:
-        return 0., frame.w_mm
+        return 0., width
     if shape.kind == "circle":
         x, cy = shape.x_mm, shape.y_mm
         rx = ry = shape.radius_mm
@@ -52,15 +53,15 @@ def interval(frame, shape, y, height, gap):
     if min(rx, ry) <= 0:
         reject(frame, "Empty wrap shape")
     cy -= frame.y_mm
-    x -= frame.x_mm
+    x -= frame.x_mm + offset
     distance = max(0., y - cy - gap, cy - y - height - gap)
     if distance >= ry:
-        return 0., frame.w_mm
+        return 0., width
     if shape.kind in ("circle", "ellipse"):
         rx *= math.sqrt(1 - (distance / ry) ** 2)
-    left = min(frame.w_mm, x - rx - gap)
+    left = min(width, x - rx - gap)
     right = max(0., x + rx + gap)
-    return (0., left) if left >= frame.w_mm - right else (right, frame.w_mm - right)
+    return (0., left) if left >= width - right else (right, width - right)
 
 
 def length(compiler, node, fields, name, default=0.):
@@ -102,11 +103,7 @@ def _hyphenate(word, locale="en_US"):
     return word
 
 
-def compose(frame, compiler, fields, siblings):
-    if (frame.kind != "text" or frame.w_mm <= 0 or frame.h_mm <= 0 or frame.rotate_deg
-            or frame.href or frame.link_page or frame.line_links or frame.bookmark_level
-            or {"next-frame", "paginate", "auto-height", "columns", "page-number"} & fields.keys()):
-        reject(frame, "Paragraph composition needs a plain, fixed, unrotated text frame")
+def exclusion(frame, compiler, fields, siblings):
     shape = None
     if "wrap-around" in fields:
         values = fields["wrap-around"].values
@@ -122,6 +119,15 @@ def compose(frame, compiler, fields, siblings):
     elif "wrap-gap" in fields:
         reject(frame, "wrap-gap needs wrap-around")
     gap = length(compiler, frame, fields, "wrap-gap")
+    return shape, gap
+
+
+def compose(frame, compiler, fields, siblings):
+    if (frame.kind != "text" or frame.w_mm <= 0 or frame.h_mm <= 0 or frame.rotate_deg
+            or frame.href or frame.link_page or frame.line_links or frame.bookmark_level
+            or {"next-frame", "paginate", "auto-height", "columns", "page-number"} & fields.keys()):
+        reject(frame, "Paragraph composition needs a plain, fixed, unrotated text frame")
+    shape, gap = exclusion(frame, compiler, fields, siblings)
     indent = length(compiler, frame, fields, "first-line-indent")
     hanging = length(compiler, frame, fields, "hanging-indent")
     paragraph = length(compiler, frame, fields, "paragraph-gap")

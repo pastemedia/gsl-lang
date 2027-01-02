@@ -6,7 +6,18 @@ pub(super) struct Region {
     pub height: f64,
     pub limits: [usize; 2],
 }
-pub(super) struct Flow {
+pub(super) struct Slot {
+    pub owner: usize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+}
+pub(super) struct Flow<'a> {
+    pub exclusion: Option<&'a super::composition::Exclusion>,
+    pub columns: usize,
+    pub rtl: bool,
+    pub gutter: f64,
+    pub paginate: bool,
     pub indent: f64,
     pub hanging: f64,
     pub grid: Option<f64>,
@@ -24,8 +35,8 @@ struct Word {
     base: Option<bool>,
     dash: Option<f64>,
 }
-impl Flow {
-    fn row(&self, words: &[Word], start: usize, width: f64) -> (usize, f64) {
+impl Flow<'_> {
+    fn row(&self, words: &[Word], start: usize, width: f64) -> (usize, f64, bool) {
         let word = &words[start];
         let available = width
             - if word.base.is_some() {
@@ -42,16 +53,16 @@ impl Flow {
         loop {
             let dash = words[end - 1].dash;
             if self.final_pass && dash.is_some() && (used <= available || best.is_none()) {
-                return (end, step);
+                return (end, step, used <= available);
             }
             if used + dash.unwrap_or(0.) <= available {
-                best = Some((end, step));
+                best = Some((end, step, true));
             }
             if used > available && (best.is_some() || dash.is_none()) {
-                return best.unwrap_or((end, step));
+                return best.unwrap_or((end, step, false));
             }
             let Some(next) = words.get(end).filter(|w| !w.hard) else {
-                return best.unwrap_or((end, step));
+                return best.unwrap_or((end, step, false));
             };
             used += next.space + next.width;
             step = step.max(next.step);
@@ -66,7 +77,7 @@ impl Flow {
         wrapped: &mut HashSet<usize>,
         breaks: &HashSet<usize>,
         regions: &[Region],
-    ) -> Result<Vec<usize>, String> {
+    ) -> Result<Vec<Slot>, String> {
         let mut words = vec![];
         let mut pieces = vec![];
         for (i, line) in std::mem::take(lines).into_iter().enumerate() {
@@ -102,26 +113,71 @@ impl Flow {
             }
         }
         paragraphs.clear();
-        let mut owners = vec![];
+        let mut slots = vec![];
         let mut pieces = pieces.into_iter();
         let mut start = 0;
-        for (owner, region) in regions.iter().enumerate() {
+        let mut skipped = 0;
+        let repeat = self.exclusion.is_some() && self.paginate;
+        for owner in 0.. {
+            let Some(region) = regions.get(if repeat { owner % self.columns } else { owner })
+            else {
+                break;
+            };
             let mut pos = start;
             let mut used = 0.;
             let mut rows = vec![];
+            let shape = self.exclusion.filter(|_| owner < self.columns);
             while pos < words.len() {
-                let (end, step) = self.row(&words, pos, region.width);
-                used += step;
-                if !rows.is_empty() && words[pos].base.is_some() {
-                    used += self.paragraph_gap;
-                }
-                if used > region.height + 1e-9 {
-                    if rows.is_empty() {
+                let y = used
+                    + if !rows.is_empty() && words[pos].base.is_some() {
+                        self.paragraph_gap
+                    } else {
+                        0.
+                    };
+                // Grow the sampled band monotonically when a taller span enters
+                // the line. A narrower interval can then move that span onward.
+                let mut sample = words[pos].step;
+                let (end, step, fits, x, width) = loop {
+                    let (x, width) = if let Some(shape) = shape {
+                        let col = if self.rtl {
+                            self.columns - 1 - owner
+                        } else {
+                            owner
+                        };
+                        shape.interval(
+                            col as f64 * (region.width + self.gutter),
+                            region.width,
+                            y,
+                            sample,
+                        )
+                    } else {
+                        (0., region.width)
+                    };
+                    let (end, step, fits) = self.row(&words, pos, width);
+                    if shape.is_none() || step <= sample {
+                        break (end, step, fits, x, width);
+                    }
+                    sample = step;
+                };
+                if y + step > region.height + 1e-9 {
+                    if rows.is_empty() && self.exclusion.is_none() {
                         return Err("Linked frame is shorter than one styled line".into());
                     }
                     break;
                 }
-                rows.push((pos, end));
+                if self.exclusion.is_some() && !fits {
+                    if width >= region.width - 1e-9 {
+                        return Err("Word wider than the styled column".into());
+                    }
+                    skipped += 1;
+                    if skipped > 50000 || words[pos].step <= 0. {
+                        return Err("Excessive blocked lines".into());
+                    }
+                    used += words[pos].step;
+                    continue;
+                }
+                rows.push((pos, end, Slot { owner, x, y, width }));
+                used = y + step;
                 pos = end;
             }
             if pos < words.len() && words[pos].base.is_none() && !rows.is_empty() {
@@ -133,12 +189,15 @@ impl Flow {
                 }
                 let first = rows
                     .iter()
-                    .rposition(|&(a, _)| words[a].base.is_some())
+                    .rposition(|&(a, _, _)| words[a].base.is_some())
                     .unwrap_or(0);
                 let keep = (rows.len() - first).saturating_sub(need);
                 rows.truncate(first + if keep >= orphans { keep } else { 0 });
             }
-            for (a, b) in rows {
+            if repeat && owner >= self.columns && rows.is_empty() {
+                return Err("Line height or paragraph minima prevent pagination".into());
+            }
+            for (a, b, slot) in rows {
                 if let Some(base) = words[a].base {
                     paragraphs.insert(lines.len(), base);
                 }
@@ -151,10 +210,16 @@ impl Flow {
                     line[0].gap = 0.;
                 }
                 lines.push(line);
-                owners.push(owner);
+                slots.push(slot);
                 start = b;
             }
+            if start == words.len() {
+                break;
+            }
         }
-        Ok(owners)
+        if start != words.len() {
+            return Err("Styled text exceeds its wrap frame".into());
+        }
+        Ok(slots)
     }
 }

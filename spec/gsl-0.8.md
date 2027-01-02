@@ -183,7 +183,7 @@ Open [Dictionaries](../examples/adaptive/dictionaries.gsl) in Studio to inspect 
 
 The span containing the first character of a whitespace-delimited word selects the language and hyphenation mode for the whole word. A soft hyphen (U+00AD) anywhere in the word replaces the dictionary suggestions. The composer checks grapheme boundaries and accounts for the visible hyphen when choosing a break. It reshapes with only the selected breaks, preserving unbroken contextual forms. This works in single frames, columns, linked stories and automatic pagination. A generated line-end hyphen has `discretionary_hyphen: true` on its GIR fragment. The visual content includes the hyphen and the logical `reading_text` and tagged PDF replacement text omit it. Authored literal hyphens remain in the reading text.
 
-Use plain frames for shape wrapping. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
+For an example of styled spans following a curved outline, see [Harbour](../examples/adaptive/harbour.gsl). The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
 
 ### Contents and page references
 
@@ -249,7 +249,7 @@ Rust applies these rules to artwork, including nested objects. Use explicit decl
 
 ## Paragraph composition and shape wrapping
 
-Open [Spreads](../examples/adaptive/spreads.gsl) in native Studio. Select the story on the second page and choose **More options**. Rust and Python compose plain fixed text frames using the dimensions of the resolved artwork.
+Open [Spreads](../examples/adaptive/spreads.gsl) in native Studio. Select the story on the second page and choose **More options**. Rust and Python resolve sibling artwork before wrapping plain and styled text. In [Harbour](../examples/adaptive/harbour.gsl), select **story** and change **wrap-gap** to see the first column follow the sails.
 
 ```gsl
 circle pool { at: 85mm 48mm; radius: 15mm; fill: #125c54; }
@@ -267,9 +267,10 @@ Small birds trace the changing edge of the water.";
 - Set `hyphens: auto; language: "fr-CA";` on a fixed text frame to choose offline hyphenation patterns. Both compilers include US and British English (`en-US`, `en-GB`), Spanish (`es`), French (`fr`), Italian (`it`), Hindi (`hi`) and Bengali (`bn`). Regional tags use the primary language, with British patterns for `en-GB` and US patterns for other English tags. Omitting the language selects US patterns. The exporter's document language does not affect layout.
 - Automatic mode considers words of up to 128 Unicode characters, keeps surrounding punctuation, and leaves at least two characters on each side of a break (three on the right for English). Author-supplied soft hyphens override dictionary suggestions within that word. GIR reading text omits discretionary marks. For other languages use the default `hyphens: manual;` and supply soft hyphens where appropriate. Automatic mode reports an error if the dictionary is unavailable. Choose a font that covers the script.
 - A quoted text `language` sets the tagged PDF element’s `/Lang` even in manual mode. Without a local tag the text inherits the document language. See [Languages](../examples/adaptive/languages.gsl) for a multilingual page.
-- Reference one unrotated sibling circle, ellipse, rectangle, path or image by ID. The compiler tests the full line band against the shape plus `wrap-gap`, chooses the wider side and skips obstructed lines. Images use their rectangular bounds. A fully blocked or overflowing frame raises a diagnostic.
+- Reference one unrotated sibling circle, ellipse, rectangle, path or image by ID. The compiler tests the full line band against the shape plus `wrap-gap`, chooses the wider side and skips obstructed lines. Images use their rectangular bounds. A blocked line advances by one line step. A fixed wrap frame with no space left for the story needs another column, a continuation or more height.
 - A path uses its local SVG `d` outline translated by `at`. Curves and arcs are flattened. Open subpaths close implicitly. The outer intersections of each contour reserve a horizontal interval for the entire line band. The widest remaining interval wins, with ties going left. Text can occupy the gap between separate contours. Holes inside a contour stay empty. Allow extra clearance for a thick stroke. See [Shore](../examples/adaptive/shore.gsl).
-- For shape wrapping use plain, unrotated, fixed-size frames. Keep the exclusion separate from linked or automatically paginated stories, multi-column frames, inline spans and generated navigation fields. The compiler emits a group with positioned runs and preserves the reading text in GIR. Font metrics can differ slightly between platforms.
+- Use an unrotated fixed frame for wrapping. In styled stories each line uses the baseline grid or the tallest run. If a taller span enters the line, the composer checks the wider vertical band before placing the text. A blocked line keeps its paragraph direction and indent for the next available space.
+- Styled columns with an exclusion fill to the frame height in reading order. Each column tests the shape in its own coordinates. The frame can use `next-frame` or `paginate: true`. The exclusion applies only to the initial frame. Text in the next frame or generated page uses the available width there. Plain shape wrapping requires a single unlinked, unpaginated column. Use separate frames for generated navigation fields. The compiler emits a group with positioned runs and preserves the reading text in GIR. Font metrics can differ slightly between platforms.
 
 ## Facing pages
 

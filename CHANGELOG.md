@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added shape-aware wrapping for styled text in Rust and Python. The first frame can combine a sibling exclusion with columns, linked frames or automatic pagination. Studio includes the Harbour example.
 - Added automatic and manual hyphenation across styled spans, columns, linked frames and pages in Rust and Python. Studio can override the frame setting per span. Tagged PDFs preserve logical text without inserted line-end hyphens.
 - Unified styled word wrapping across single frames, columns, automatic pagination and linked frames. Linked stories now reflow to different widths in both engines and support automatic final height.
 - Added the Thread example and Studio fixes for language, contrast and font findings on spans continued into another frame on the same page.

@@ -35,6 +35,54 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_styled_path_columns_and_tagged_reading(self):
+        import re
+        src = ROOT / "examples/adaptive/harbour.gsl"
+        story = "".join(re.findall(r'content: "([^"]*)"', src.read_text()))
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "harbour.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "en", "--out", str(pdf))
+                else:
+                    doc = GSLProject.open(src).gir
+                    export_pdf(doc, pdf, tagged=True, language="en", pdf_ua=bool(validator), ua_validator=validator)
+                frame, art = doc.pages[0].layers[0].nodes
+                self.assertEqual(art.id, "sails")
+                self.assertEqual("".join(c.reading_text for c in frame.children), story)
+                self.assertTrue(any(c.discretionary_hyphen for c in frame.children))
+                left = {}
+                for c in frame.children:
+                    if c.x_mm < 68:
+                        self.assertLessEqual(c.x_mm + c.w_mm, 60.001)
+                        left.setdefault(round(c.y_mm / 7), c.x_mm)
+                    else:
+                        self.assertLessEqual(c.x_mm + c.w_mm, 128.001)
+                self.assertEqual(left[0], 0)
+                self.assertGreater(left[1], 18)
+                self.assertGreater(left[4], left[1])
+                self.assertAlmostEqual(left[5], 31.01, delta=.02)
+                self.assertEqual(left[7], 0)
+                self.assertIn("/StructTreeRoot", PdfReader(pdf).trailer["/Root"])
+
+    def test_styled_exclusion_in_linked_and_paginated_flow(self):
+        template = ('@version 0.8; document d { size:120mm 90mm; page p {'
+                    'text a {at:5mm 5mm; size:80mm 18mm; baseline-grid:6mm; wrap-around:box; FLOW '
+                    'span s {content:"One\u2028Two\u2028Three\u2028Four";}}'
+                    'rect box {at:5mm 5mm; size:80mm 6mm;} TARGET }}')
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "flow.gsl"
+            for flow, target in [("paginate:true;", ""), ("next-frame:b;", "text b {width:90mm;height:auto;}")]:
+                src.write_text(template.replace("FLOW", flow).replace("TARGET", target))
+                for doc in (GSLProject.open(src).gir, GIRDocument.from_json(native("gir", src))):
+                    first, second = [n for p in doc.pages for n in p.layers[0].nodes if n.inline_direction]
+                    self.assertEqual([(c.content, c.y_mm) for c in first.children], [("One", 6), ("Two", 12)])
+                    self.assertEqual([(c.content, c.y_mm) for c in second.children], [("Three", 0), ("Four", 6)])
+                    self.assertEqual(second.children[0].paragraph_direction, "ltr")
+
     def test_styled_dictionaries_and_tagged_replacement(self):
         src = ROOT / "examples/adaptive/dictionaries.gsl"
         validator = os.environ.get("GSL_VERAPDF")

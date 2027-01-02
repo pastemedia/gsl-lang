@@ -179,7 +179,8 @@ impl Composer {
         n: &mut NodeAst,
         targets: &mut [&mut NodeAst],
     ) -> Result<(), String> {
-        self.layout_inline(n, targets, None)
+        let shape = self.exclusions.remove(&n.id);
+        self.layout_inline(n, targets, None, shape.as_ref())
     }
 
     fn layout_inline(
@@ -187,6 +188,7 @@ impl Composer {
         n: &mut NodeAst,
         targets: &mut [&mut NodeAst],
         selected: Option<BTreeSet<usize>>,
+        shape: Option<&composition::Exclusion>,
     ) -> Result<(), String> {
         let [frame_width, h] = dimensions(n)?;
         let count = get(&n.props, "columns")
@@ -507,7 +509,7 @@ impl Composer {
         }
         let default_step = metrics(n)?.1;
         let mut regions = vec![];
-        if targets.is_empty() {
+        if targets.is_empty() && shape.is_none() {
             regions.push(flow::Region {
                 width: if w > 0. { w } else { f64::INFINITY },
                 height: f64::INFINITY,
@@ -515,7 +517,7 @@ impl Composer {
             });
         } else {
             if w <= 0. || h <= 0. {
-                return Err("Invalid linked frame dimensions".into());
+                return Err("Invalid styled frame dimensions".into());
             }
             for _ in 0..count {
                 regions.push(flow::Region {
@@ -541,6 +543,11 @@ impl Composer {
             }
         }
         let flow = flow::Flow {
+            exclusion: shape,
+            columns: count,
+            rtl: paragraphs[&0],
+            gutter,
+            paginate,
             final_pass,
             indent,
             hanging,
@@ -548,7 +555,7 @@ impl Composer {
             paragraph_gap,
             default_step,
         };
-        let owners = flow.wrap(
+        let slots = flow.wrap(
             &mut lines,
             &mut paragraphs,
             &mut wrapped,
@@ -563,7 +570,7 @@ impl Composer {
                 .filter_map(|&i| lines[i].last()?.dash.map(|(pos, _)| pos))
                 .collect();
             drop(lines);
-            return self.layout_inline(n, targets, Some(chosen));
+            return self.layout_inline(n, targets, Some(chosen), shape);
         }
         n.children.clear();
         let steps: Vec<_> = lines
@@ -577,7 +584,7 @@ impl Composer {
                 })
             })
             .collect();
-        let starts = if targets.is_empty() {
+        let starts = if targets.is_empty() && shape.is_none() {
             column_starts(
                 &steps,
                 &paragraphs,
@@ -587,8 +594,8 @@ impl Composer {
                 paginate.then_some(h),
             )
         } else {
-            (0..owners.len())
-                .filter(|&i| i == 0 || owners[i] != owners[i - 1])
+            (0..slots.len())
+                .filter(|&i| i == 0 || slots[i].owner != slots[i - 1].owner)
                 .collect()
         };
         if starts.is_empty() {
@@ -607,18 +614,27 @@ impl Composer {
             let new_column = starts.binary_search(&i);
             if let Ok(column) = new_column {
                 y = 0.;
-                let column = if targets.is_empty() {
+                let column = if targets.is_empty() && shape.is_none() {
                     column % count
                 } else {
-                    let owner = owners[i];
-                    destination = (owner + 1).saturating_sub(count);
-                    measure = regions[owner].width;
+                    let owner = slots[i].owner;
+                    destination = if targets.is_empty() {
+                        0
+                    } else {
+                        (owner + 1).saturating_sub(count)
+                    };
+                    measure = slots[i].width;
                     if destination > 0 {
                         paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
                     }
                     owner % count
                 };
-                if paginate && i > 0 && column == 0 {
+                let page_break = if shape.is_some() {
+                    slots[i].owner / count > page_ends.len()
+                } else {
+                    i > 0 && column == 0
+                };
+                if paginate && page_break {
                     page_ends.push(n.children.len());
                     paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
                 }
@@ -639,6 +655,12 @@ impl Composer {
                 }
                 rtl = base;
                 paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
+            }
+            let mut line_x = 0.;
+            if shape.is_some() {
+                line_x = slots[i].x;
+                y = slots[i].y;
+                measure = slots[i].width;
             }
             let align = match get(&n.props, "text-align").unwrap_or("start") {
                 "center" => 0.5,
@@ -679,7 +701,7 @@ impl Composer {
                     "at",
                     format!(
                         "{}mm {}mm",
-                        offset_x + x + shift,
+                        offset_x + line_x + x + shift,
                         y + (max - part.size) * 0.85 + part.dy
                     ),
                 );
@@ -729,6 +751,8 @@ impl Composer {
                     | "first-line-indent"
                     | "baseline-grid"
                     | "hyphens"
+                    | "wrap-around"
+                    | "wrap-gap"
             )
         });
         set(
