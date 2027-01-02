@@ -36,6 +36,27 @@ class _Unit:
     parts: list[GIRNode] | None = None
 
 
+def _grid_runs(runs, compiler):
+    """Assign each whole grapheme to the span containing its first scalar."""
+    story = "".join(run.content for run in runs)
+    clusters = regex.finditer(r"\X", story)
+    start = consumed = 0
+    for run in runs:
+        end = start + len(run.content)
+        split = consumed > start
+        base = []
+        while consumed < end:
+            cluster = next(clusters)
+            consumed = cluster.end()
+            base.append(cluster.group())
+            if len(base) > 10000:
+                reject(run, "Too many CJK glyphs")
+        if (split or consumed > end) and "ruby" in compiler.layout_fields[id(run)]:
+            reject(run, "Ruby annotations must start and end at grapheme boundaries")
+        yield run, base
+        start = end
+
+
 def _word_direction(g):
     c = g[0]
     if c.isalpha() and unicodedata.bidirectional(c) in ("R", "AL"):
@@ -205,7 +226,7 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
     units = []
     count = 0
     annotated = False
-    for run in runs:
+    for run, base in _grid_runs(runs, compiler):
         fields = compiler.layout_fields[id(run)]
         if (abs(run.font_size_pt - frame.font_size_pt) > 1e-7
                 or (_UNSUPPORTED | {"next-frame", "paginate", "widows", "orphans", "wrap-around", "wrap-gap"}) & fields.keys() or not run.content):
@@ -214,7 +235,6 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
         direction = keyword(fields, "direction", "auto", ("auto", "ltr", "rtl"))
         if direction == "rtl" and (horizontal or orientation == "upright" or "ruby" in fields):
             reject(run, "Use RTL direction on a mixed or sideways vertical span without ruby")
-        base = regex.findall(r"\X", run.content)
         count += len(base)
         if count > 10000:
             reject(frame, "Too many CJK glyphs")

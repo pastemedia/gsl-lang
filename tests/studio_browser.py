@@ -454,7 +454,27 @@ def exercise_ranges(page):
     page.fill('[name="points"]', "14")
     page.click("#studioOptions .primary")
     expect(page.locator("#studioOptions output")).to_contain_text("complete characters")
+    page.click("#expandRange")
+    expect(sample).to_have_text("lo\u0301")
+    expect(page.locator("#expandRange")).to_be_hidden()
     page.keyboard.press("Escape")
+
+    editor.fill("""@version 0.8; document signs {size:80mm 80mm; page p {
+      text story {at:10mm 10mm; size:60mm 60mm; font-size:10mm; font-family:"Noto Sans Devanagari";
+        writing-mode:vertical-rl; span head {content:"क्";} span tail {content:"षि";} }
+    }}""")
+    page.locator("#canvasFrame #head__0").wait_for()
+    page.select_option("#objectList", "story")
+    page.click("#editRange")
+    select(1, 3, "्ष")
+    page.click("#expandRange")
+    expect(sample).to_have_text("क्षि")
+    expect(sample.locator("span")).to_have_count(1)
+    page.fill('[name="ink"]', "#216555")
+    apply()
+    assert editor.input_value().count("fill: #216555;") == 2
+    page.locator('#canvasFrame #head__0[fill="#216555"]').wait_for()
+    expect(page.locator("#canvasFrame #tail__1")).to_have_count(0)
 
     page.select_option("#templateSelect", "Context")
     page.locator("#canvasFrame #middle__1").wait_for()

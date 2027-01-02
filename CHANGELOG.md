@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Vertical and horizontal ruby grids now keep grapheme clusters together across spans. A split cluster uses the first span’s style and occupies a single grid cell. Ruby annotations must cover whole clusters.
+- Studio can expand a partial text selection to whole characters before styling or replacement.
 - Python now preserves fractional glyph advances when shaping text with Pango. This fixes horizontal and vertical page breaks near frame boundaries. Existing sources with tightly fitted text may reflow when recompiled.
 - Adjacent `sideways-phrase` spans now share bidirectional layout, cursive shaping and one pagination slot. Insert a hard break to start a new phrase. Try Express in Studio.
 - Added `text-orientation: sideways-phrase` in Rust, Python and Studio. A vertical column can now keep a mixed-direction phrase together through pagination and tagged PDF export. Try Platform in Studio.

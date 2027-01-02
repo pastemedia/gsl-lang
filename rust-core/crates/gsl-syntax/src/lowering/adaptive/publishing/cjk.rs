@@ -374,7 +374,9 @@ fn compose(
     let mut runs = vec![];
     let mut units = vec![];
     let mut count = 0;
-    for (index, span) in n.children.iter().enumerate() {
+    let mut story = String::new();
+    let mut limits = Vec::new();
+    for span in &n.children {
         if span.kind != "span"
             || span.id.is_empty()
             || !span.children.is_empty()
@@ -409,11 +411,33 @@ fn compose(
         if get(&run.props, "font-features").is_none_or(|v| v.trim_matches('"').is_empty()) {
             set(&mut run.props, "font-features", "\"kern=1\"".into());
         }
-        let base: Vec<_> = text.graphemes(true).map(str::to_owned).collect();
-        count += base.len();
-        if count > 10000 {
-            return Err("Too many CJK glyphs".into());
+        story.push_str(&text);
+        limits.push((story.len(), orient, direction));
+        runs.push(run);
+    }
+    // Segment after concatenation so a change of style cannot split a
+    // conjunct, combining sequence, emoji or CRLF between grid cells.
+    let mut clusters = story.graphemes(true);
+    let mut consumed = 0;
+    let mut start = 0;
+    for (index, (run, (end, orient, direction))) in runs.iter_mut().zip(limits).enumerate() {
+        let span = &n.children[index];
+        let split = consumed > start;
+        let mut base = Vec::new();
+        while consumed < end {
+            let cluster = clusters.next().unwrap();
+            consumed += cluster.len();
+            base.push(cluster.to_owned());
+            count += 1;
+            if count > 10000 {
+                return Err("Too many CJK glyphs".into());
+            }
         }
+        if (split || consumed > end) && get(&span.props, "ruby").is_some() {
+            return Err("Ruby annotations must start and end at grapheme boundaries".into());
+        }
+        let text = &story[start..end];
+        start = end;
         if let Some(value) = get(&span.props, "ruby") {
             if matches!(orient, "sideways" | "sideways-phrase") {
                 return Err("Use upright or mixed orientation for ruby".into());
@@ -447,7 +471,7 @@ fn compose(
                         "direction",
                         if rtl { "rtl" } else { "ltr" }.into(),
                     );
-                    let width = composer.layout(&run, &word, 0.)?.width;
+                    let width = composer.layout(run, &word, 0.)?.width;
                     i = end;
                     (
                         word,
@@ -474,7 +498,6 @@ fn compose(
         if count > 10000 {
             return Err("Too many CJK glyphs".into());
         }
-        runs.push(run);
     }
     let units = phrases(composer, n, units, em)?;
     let thickness = if units.iter().any(|u| !u.reading.is_empty()) {
@@ -920,6 +943,35 @@ mod tests {
             ),
         ] {
             assert!(compile(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn grid_clusters_cross_span_boundaries() {
+        let story = r#"@version 0.8; document doc {page p {
+            text t {size:60mm 60mm; font-size:5mm; writing-mode:vertical-lr;
+            span head {content:"か";}
+            span mark {content:"゙";fill:#aa4422;}
+            span flag {content:"🇮";}
+            span tail {content:"🇳क्";}
+            span rest {content:"षिX";}}
+        }}"#;
+        let doc = crate::parse_document(story).unwrap();
+        let parts = &doc.pages[0].layers[0].nodes[0].children;
+        assert_eq!(
+            parts.iter().map(content).collect::<Vec<_>>(),
+            ["が", "🇮🇳", "क्षि", "X"]
+        );
+        assert_eq!(parts[0].id, "head__0");
+        assert_eq!(parts[2].id, "tail__2");
+        for boundary in ["head", "mark"] {
+            let invalid = story.replace(
+                &format!("span {boundary} {{"),
+                &format!(r#"span {boundary} {{ruby:"が";"#),
+            );
+            assert!(crate::parse_document(&invalid)
+                .unwrap_err()
+                .contains("grapheme"));
         }
     }
 

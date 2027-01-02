@@ -232,6 +232,41 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len({c.id for c in fragments}), len(fragments))
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
+    def test_vertical_conjuncts_across_span_boundaries(self):
+        source = """@version 0.8;
+        document signs {size:60mm 60mm; page p {
+          text story {at:10mm 10mm; size:10mm 10mm; font-size:10mm; writing-mode:vertical-rl;
+            paginate:true; font-family:"Noto Sans Devanagari"; language:"hi";
+            span head {content:"क";}
+            span linker {content:"्"; fill:#992244;}
+            span next {content:"षिক্"; language:"bn"; font-family:"Noto Sans Bengali";}
+            span last {content:"ষি"; fill:#992244;}
+          }
+        }}"""
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "signs.gsl"
+            src.write_text(source)
+            pdf = Path(tmp) / "signs.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "hi", "--out", str(pdf))
+                else:
+                    doc = GSLProject.open(src).compile(True)
+                    export_pdf(doc, pdf, tagged=True, language="hi", pdf_ua=bool(validator), ua_validator=validator)
+                self.assertEqual(len(doc.pages), 2)
+                for page, text, lang in zip(doc.pages, ["क्षि", "ক্ষি"], ["hi", "bn"]):
+                    frame = page.layers[0].nodes[0]
+                    self.assertEqual(len(frame.children), 1)
+                    glyph = frame.children[0]
+                    self.assertEqual((glyph.content, glyph.reading_text, glyph.language or frame.language),
+                                     (text, text, lang))
+                if shutil.which("pdftotext"):
+                    text = subprocess.check_output(["pdftotext", "-raw", str(pdf), "-"], encoding="utf-8")
+                    self.assertEqual(text.split(), ["क्षि", "ক্ষি"])
+
     def test_indic_conjunct_advances_and_reading(self):
         source = """@version 0.8;
         document d {size:110mm 80mm; page p {

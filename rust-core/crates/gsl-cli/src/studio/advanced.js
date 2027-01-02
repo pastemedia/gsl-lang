@@ -646,6 +646,15 @@ const advanced = (() => {
     requireThat(typeof Intl.Segmenter === "function", "This browser needs Unicode segmentation support.");
     const boundaries = new Set([story.length]);
     for (const item of new Intl.Segmenter().segment(story)) boundaries.add(item.index);
+    // Preview each grapheme in its first span's style. Keep the original
+    // UTF-16 ranges for source edits and lock checks.
+    let consumed = 0;
+    const displayRuns = runs.map(({ b, end }) => {
+      const start = consumed;
+      consumed = Math.max(consumed, end);
+      while (!boundaries.has(consumed)) consumed++;
+      return { b, start, end: consumed };
+    }).filter(r => r.start < r.end);
 
     let start, end;
     const fields = [
@@ -724,13 +733,18 @@ const advanced = (() => {
     const sample = document.createElement("div");
     sample.id = "rangeSample";
     sample.dir = area.dir;
-    area.parentElement.after(sample);
+    const expand = document.createElement("button");
+    expand.type = "button";
+    expand.id = "expandRange";
+    expand.textContent = "Expand to whole characters";
+    area.parentElement.after(expand, sample);
     const controls = dialog.querySelector("form").elements;
     const preview = () => {
       start = area.selectionStart;
       end = area.selectionEnd;
+      expand.hidden = start === end || (boundaries.has(start) && boundaries.has(end));
       sample.replaceChildren();
-      for (const r of runs) {
+      for (const r of displayRuns) {
         if (r.end <= start || r.start >= end) continue;
         const piece = document.createElement("span");
         piece.textContent = story.slice(Math.max(start, r.start), Math.min(end, r.end));
@@ -743,8 +757,17 @@ const advanced = (() => {
         sample.append(piece);
       }
       if (!sample.childNodes.length) sample.textContent = "Select text above to preview formatting.";
-      else if (controls.replacement.value && sample.childNodes.length === 1)
+      else if (controls.replacement.value && sample.childNodes.length === 1 &&
+               runs.some(r => r.start <= start && r.end >= end))
         sample.firstChild.textContent = controls.replacement.value;
+    };
+    expand.onclick = () => {
+      while (start > 0 && !boundaries.has(start)) start--;
+      while (end < story.length && !boundaries.has(end)) end++;
+      area.focus();
+      area.setSelectionRange(start, end);
+      dialog.querySelector("output").textContent = "";
+      preview();
     };
     const initial = runs.find(r => r.b.id === hit);
     area.setSelectionRange(initial?.start ?? 0, initial?.end ?? story.length);

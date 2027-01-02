@@ -157,6 +157,21 @@ class CompositionTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(GSLError):
                 project(bad).compile(True)
 
+    def test_grid_clusters_cross_span_boundaries(self):
+        story = """text t {size:60mm 60mm; font-size:5mm; writing-mode:vertical-lr;
+            span head {content:"か";}
+            span mark {content:"゙";fill:#aa4422;}
+            span flag {content:"🇮";}
+            span tail {content:"🇳क्";}
+            span rest {content:"षिX";}}"""
+        parts = project(story).compile(True).pages[0].layers[0].nodes[0].children
+        self.assertEqual([g.content for g in parts], ["が", "🇮🇳", "क्षि", "X"])
+        self.assertEqual((parts[0].id, parts[2].id), ("head__0", "tail__2"))
+        for boundary in ("head", "mark"):
+            invalid = story.replace(f"span {boundary} {{", f'span {boundary} {{ruby:"が";')
+            with self.subTest(boundary=boundary), self.assertRaisesRegex(GSLError, "grapheme"):
+                project(invalid).compile(True)
+
     def test_styled_sideways_phrase(self):
         story = """text t {size:5mm 35mm; font-size:5mm; font-family:"DejaVu Sans";
             writing-mode:vertical-lr; text-orientation:sideways-phrase; paginate:true;
