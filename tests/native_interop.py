@@ -34,6 +34,41 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_multilingual_reading_order(self):
+        src = ROOT / "examples/adaptive/languages.gsl"
+        GIRDocument.from_json(native("gir", src))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "reader.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    native("pdf", src, "--tagged", "--language", "en", "--out", str(out))
+                else:
+                    GSLProject.open(src).export_pdf(out, tagged=True, language="en")
+                tree = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]
+                doc = tree["/K"]
+                if isinstance(doc, list):
+                    doc = doc[0].get_object()
+                elements = [r.get_object() for r in doc["/K"][0].get_object()["/K"]]
+                self.assertEqual([e["/Lang"] for e in elements], ["en-GB", "fr-FR", "es"])
+                self.assertEqual([e["/K"][0] for e in elements], [2, 0, 1])
+                parents = tree["/ParentTree"]["/Nums"][1]
+                for e in elements:
+                    self.assertEqual(parents[e["/K"][0]], e.indirect_reference)
+            bad = Path(tmp) / "bad.gsl"
+            book = src.with_name("spreads.gsl")
+            for fixture, old, new, error in [
+                (src, "reading-order: 2", "reading-order: 1", "Duplicate reading-order"),
+                (src, "heading-level: 1", "heading-level: 3", "skipped H3"),
+                (book, "Learn about wetland conservation", " ", "Empty Link"),
+                (book, "Site | Observations", " | Observations", "Empty TH"),
+            ]:
+                bad.write_text(fixture.read_text().replace(old, new))
+                result = subprocess.run(["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--",
+                    "pdf", str(bad), "--pdf-ua", "--language", "en", "--ua-validator", "missing-checker",
+                    "--out", str(out)], cwd=ROOT / "rust-core", capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+
     def test_native_reader_structure(self):
         source = ROOT / "examples/adaptive/spreads.gsl"
         with tempfile.TemporaryDirectory() as tmp:

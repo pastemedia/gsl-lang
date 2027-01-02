@@ -6,8 +6,8 @@ use super::{
 use crate::length_mm as length;
 mod placement;
 mod publishing;
-pub(crate) use publishing::Composer;
 pub use publishing::expand_reader_tables;
+pub(crate) use publishing::Composer;
 mod vector;
 
 fn get<'a>(props: &'a [Prop], key: &str) -> Option<&'a str> {
@@ -140,6 +140,27 @@ pub(crate) fn lower_with_composer(
 }
 fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<(), String> {
     publishing::navigation::validate(n)?;
+    if let Some(raw) = get(&n.props, "reading-order") {
+        if !raw.bytes().all(|b| b.is_ascii_digit())
+            || !matches!(raw.parse::<u32>(), Ok(1..=1000000))
+        {
+            return Err("Expected integer reading-order from 1 to 1000000".into());
+        }
+    }
+    if let Some(raw) = get(&n.props, "language") {
+        let mut tag = crate::string_content(raw).split('-');
+        let primary = tag.next().unwrap_or_default();
+        if !raw.starts_with('"')
+            || !raw.ends_with('"')
+            || !(2..=8).contains(&primary.len())
+            || !primary.bytes().all(|c| c.is_ascii_alphabetic())
+            || tag.any(|s| {
+                s.is_empty() || s.len() > 8 || !s.bytes().all(|c| c.is_ascii_alphanumeric())
+            })
+        {
+            return Err("Expected a quoted language tag such as fr-CA".into());
+        }
+    }
     if matches!(n.kind.as_str(), "slot" | "span") {
         return Err(format!("Unexpected {}", n.kind));
     }

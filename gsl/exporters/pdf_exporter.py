@@ -416,7 +416,7 @@ def _draw_node_pdf(
                 plate_ink=plate_ink, plate_overprint=plate_overprint,
                 spot_registry=spot_registry,
                 blend_registry=blend_registry, image_ppi=image_ppi,
-                tags=None if marked else tags, parent=node.id,
+                tags=None if marked else tags, parent=node,
             )
 
     c.restoreState()

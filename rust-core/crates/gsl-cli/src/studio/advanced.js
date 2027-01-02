@@ -23,9 +23,11 @@ const advanced = (() => {
     <select id="layerPick" aria-label="Source layer"></select>
     <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
     <button type="button" id="properties">More options</button>
+    <button type="button" id="readingOrder">Reading order</button>
     <output id="toolMessage" role="status"></output>`;
   const message = (text) => (byId("toolMessage").textContent = text);
   let blocks = [],
+    readingItems = [],
     index = new Map(),
     selected = [],
     clipboard = null,
@@ -169,6 +171,7 @@ const advanced = (() => {
       for (const b of item.parts) {
         if (b.id) edits.push([b.name, b.nameEnd, remap.get(b.id)]);
         for (const [key, p] of Object.entries(b.props)) {
+          if (key === "reading-order") edits.push([p[0], p[3], ""]);
           const value = item.text.slice(p[1] - item.start, p[2] - item.start);
           if (["next-frame", "page-ref", "title-ref", "wrap-around"].includes(key) && remap.has(value))
             edits.push([p[1], p[2], remap.get(value)]);
@@ -421,7 +424,10 @@ const advanced = (() => {
       const shapes = children(parent(b)).filter((s) => ["rect", "image", "ellipse", "circle", "path"].includes(s.kind));
       const measures = ["baseline-grid", "paragraph-gap", "first-line-indent", "wrap-gap"];
       const fields = [
-        ["hyphens", "Hyphenation (US English)", ["", "manual", "auto"], raw(b, "hyphens")],
+        ["language", "Text language (auto defaults to en-US)",
+          [...new Set(["", "en-US", "en-GB", "fr", "es", "it", "hi", "bn", raw(b, "language").slice(1, -1)])],
+          raw(b, "language").slice(1, -1)],
+        ["hyphens", "Hyphenation", ["", "manual", "auto"], raw(b, "hyphens")],
         ["alignment", "Paragraph alignment", ["", "left", "right", "center", "justify"], raw(b, "text-align")],
         ["shape", "Wrap around", ["", ...shapes.map((s) => s.id)], raw(b, "wrap-around")],
         ...measures.map((key) => [key, key + " (length)", "text", raw(b, key)]),
@@ -441,6 +447,7 @@ const advanced = (() => {
           changes.push(prop(b, key, val || null));
         }
         for (const [key, val] of [
+          ["language", v.language ? quote(v.language) : null],
           ["hyphens", v.hyphens || null],
           ["text-align", v.alignment || null],
           ["wrap-around", v.shape || null],
@@ -755,6 +762,86 @@ const advanced = (() => {
   wrap.onpointerup = wrap.onpointercancel = () => {
     origin = null;
   };
+  function readable(n) {
+    if (n.visible === false || n.opacity === 0) return [];
+    const b = index.get(n.id);
+    if (b?.kind === "table" || b?.kind === "text" ||
+        (b && (n.alt || (["image", "barcode", "qrcode"].includes(n.kind) && n.alt !== "")))) return [n];
+    return (n.children || []).flatMap(readable);
+  }
+  byId("readingOrder").onclick = () => run(() => {
+    requireThat(readingItems.length, "No editable reading items on this page.");
+    const original = readingItems.slice(), snapshot = source;
+    const items = original.slice().sort((a, b) => (a.reading_order ?? Infinity) - (b.reading_order ?? Infinity));
+    const list = document.createElement("select");
+    list.id = "readingList";
+    list.size = Math.min(10, Math.max(3, items.length));
+    list.setAttribute("aria-label", "Objects in PDF reading order");
+    list.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+    let reset = false;
+    options("Reading order", [], () => {
+      requireThat(snapshot === source, "Page changed. Reopen reading order.");
+      const edits = [];
+      items.forEach((n, i) => {
+        const b = index.get(n.id), value = reset ? null : String(i + 1);
+        if ((value || "") === raw(b, "reading-order")) return;
+        requireThat(!locked(b), "Unlock " + n.id + " before changing its position.");
+        edits.push(prop(b, "reading-order", value));
+      });
+      if (edits.length) return commit(edits, [list.value]);
+    });
+    const body = dialog.querySelector("section");
+    const help = document.createElement("p");
+    help.textContent = "Move items with Alt + ↑ or ↓. Artwork stays in place.";
+    body.append(help, list);
+    function button(id, label, fn) {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.id = id;
+      el.textContent = label;
+      el.onclick = fn;
+      body.append(el);
+      return el;
+    }
+    const earlier = button("readEarlier", "Move earlier", () => move(-1));
+    const later = button("readLater", "Move later", () => move(1));
+    button("readReset", "Use source order", () => {
+      reset = true;
+      items.splice(0, items.length, ...original);
+      render(0);
+    });
+    let highlighted;
+    function highlight() {
+      earlier.disabled = list.selectedIndex <= 0;
+      later.disabled = list.selectedIndex >= items.length - 1;
+      highlighted?.classList.remove("readingFocus");
+      highlighted = Array.from(canvasFrame.querySelectorAll("[id]")).find(el => el.id === list.value);
+      highlighted?.classList.add("readingFocus");
+    }
+    function render(i) {
+      list.replaceChildren(...items.map((n, j) =>
+        new Option((j + 1) + ". " + n.id + "  " + (n.reading_text || n.content || n.alt || "").slice(0, 42), n.id)));
+      list.selectedIndex = i;
+      highlight();
+      list.focus();
+    }
+    function move(step) {
+      const i = list.selectedIndex, j = i + step;
+      if (j < 0 || j >= items.length) return;
+      reset = false;
+      [items[i], items[j]] = [items[j], items[i]];
+      render(j);
+    }
+    list.onchange = highlight;
+    list.onkeydown = (e) => {
+      if (e.altKey && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+        e.preventDefault();
+        move(e.key === "ArrowUp" ? -1 : 1);
+      }
+    };
+    dialog.addEventListener("close", () => highlighted?.classList.remove("readingFocus"), { once: true });
+    render(0);
+  });
   function load(j, pages) {
     blocks = j.blocks || [];
     source = renderedSource;
@@ -763,6 +850,9 @@ const advanced = (() => {
     adding = false;
     byId("selectMore").setAttribute("aria-pressed", "false");
     index = new Map(blocks.filter((b) => b.id).map((b) => [b.id, b]));
+    readingItems = pages[j.page].layers
+      .filter(l => l.visible !== false && l.opacity !== 0 && !l.is_plate)
+      .flatMap(l => l.nodes.flatMap(readable));
     const layers = blocks.filter((b) => b.kind === "layer" && b.id);
     const picker = byId("layerPick"),
       prev = picker.value;

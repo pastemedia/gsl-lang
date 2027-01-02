@@ -100,6 +100,8 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 ### Native tagged PDF and PDF/UA-1
 
+Open [Languages](examples/adaptive/languages.gsl) in native Studio. Choose **Reading order** to see how the heading comes first in the tagged PDF even though it is last in the source. Reorder the paragraphs without moving the artwork. Use **More options** on text to select offline hyphenation for US or British English, French, Spanish, Italian, Hindi or Bengali.
+
 Try [Shore](examples/adaptive/shore.gsl) in Rust Studio to see automatic US English hyphenation and text wrapping around a curved SVG path. Select a story and use **More options** to choose a wrap shape and hyphenation mode.
 
 ```sh

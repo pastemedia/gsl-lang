@@ -75,18 +75,30 @@ def length(compiler, node, fields, name, default=0.):
     return value
 
 
-@lru_cache(maxsize=1)
-def _dictionary():
+def _locale(tag, frame):
+    name = (tag or "en-US").lower()
+    primary = name.split("-")[0]
+    if primary == "en":
+        return "en_GB" if name.split("-")[1:2] == ["gb"] else "en_US"
+    if primary not in {"es", "fr", "it", "hi", "bn"}:
+        reject(frame, f"No automatic hyphenation dictionary for {tag}")
+    return primary
+
+
+@lru_cache(maxsize=7)
+def _dictionary(locale):
     from pathlib import Path
     import pyphen
-    return pyphen.Pyphen(filename=Path(__file__).with_name("resources") / "hyph_en_US.dic", left=2, right=3)
+    path = Path(__file__).with_name("resources") / f"hyph_{locale}.dic"
+    return pyphen.Pyphen(filename=path, left=2, right=3 if locale.startswith("en_") else 2)
 
 
-def _hyphenate(word):
+def _hyphenate(word, locale="en_US"):
     import string
-    stem = word.strip(string.punctuation)
-    if 5 <= len(stem) <= 128 and stem.isascii() and stem.isalpha():
-        return word.replace(stem, _dictionary().inserted(stem, hyphen="\u00ad"), 1)
+    stem = word.strip(string.punctuation + "«»“”‘’…。।")
+    if (4 <= len(stem) <= 128 and len(stem.lower()) == len(stem)
+            and all(c.isalpha() or "\u0900" <= c <= "\u09ff" for c in stem)):
+        return word.replace(stem, _dictionary(locale).inserted(stem, hyphen="\u00ad"), 1)
     return word
 
 
@@ -125,11 +137,12 @@ def compose(frame, compiler, fields, siblings):
 
     from .layout import keyword
     automatic = keyword(fields, "hyphens", "manual", ("manual", "auto")) == "auto"
+    locale = _locale(frame.language, frame) if automatic else None
     space = width(" ")
     children = []
     y = 0.
     for para in frame.content.split("\n"):
-        words = [_hyphenate(w) for w in para.split()] if automatic else para.split()
+        words = [_hyphenate(w, locale) for w in para.split()] if automatic else para.split()
         start = 0
         if not words:
             y += step
@@ -176,7 +189,7 @@ def compose(frame, compiler, fields, siblings):
                 child = replace(frame, id=f"{frame.id}__run{len(children)+1}", x_mm=x, y_mm=y,
                                 w_mm=w, h_mm=step, content=word, wrapped_lines=[word],
                                 text_align="left", line_height=step / em, opacity=1., blend="normal",
-                                overflowed=False, overflow="visible", children=[])
+                                overflowed=False, overflow="visible", children=[], reading_order=None)
                 children.append(child)
                 x += w + extra + space
             start = end

@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added offline British English, Spanish, French, Italian, Hindi and Bengali hyphenation patterns and per-text PDF language tags.
+- Added page reading order controls in native Studio and strict checks for duplicate positions, heading structure, link and header labels, missing glyphs and empty documents.
 - Added native Rust tagged PDF export and staged PDF/UA-1 validation with veraPDF in Rust and Python.
 - Added path-aware paragraph layout and offline dictionary hyphenation for US English in both compilers and Rust Studio.
 - Added fixed-frame paragraph grids, indents, paragraph gaps, discretionary hyphens, justification and shape-aware wrapping in Rust and Python.

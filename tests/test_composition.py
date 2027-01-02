@@ -36,6 +36,32 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(story.children[second].x_mm, 4)
         self.assertEqual(story.children[second].y_mm - story.children[second - 1].y_mm, 12)
 
+    def test_multilingual_patterns(self):
+        from gsl.composition import _hyphenate
+        for locale, expected in [("en_US", "hy-phen-ation"), ("en_GB", "or-gan-isa-tion"),
+                                 ("fr", "bi-blio-thèque"), ("es", "con-ser-va-ción"),
+                                 ("it", "pub-bli-ca-zio-ne"), ("hi", "पु-स्त-का-लय"), ("bn", "বাং-লা-দেশ")]:
+            with self.subTest(locale=locale):
+                self.assertEqual(_hyphenate(expected.replace("-", ""), locale), expected.replace("-", "\u00ad"))
+        for invalid in ('language:"zz"; hyphens:auto;', 'language:"123";', 'reading-order:0;', 'reading-order:1.5;'):
+            with self.subTest(invalid=invalid), self.assertRaises(GSLError):
+                project('text a { size:30mm 20mm; content:"hello"; ' + invalid + '}').compile(True)
+
+    def test_strict_semantics(self):
+        src = BOOK.with_name("languages.gsl").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "proof.pdf"
+            for fixture, old, new, error in [
+                (src, "reading-order: 2", "reading-order: 1", "Duplicate reading-order"),
+                (src, "heading-level: 1", "heading-level: 3", "skipped H3"),
+                (BOOK.read_text(), "Learn about wetland conservation", " ", "Empty Link"),
+                (BOOK.read_text(), "Site | Observations", " | Observations", "Empty TH"),
+            ]:
+                with self.assertRaisesRegex(GSLError, error):
+                    GSLProject(fixture.replace(old, new)).export_pdf(
+                        out, pdf_ua=True, language="en", ua_validator="missing-checker")
+                self.assertFalse(out.exists())
+
     def test_automatic_hyphens_and_manual_override(self):
         from gsl.composition import _hyphenate
         self.assertEqual(_hyphenate("(hyphenation!)"), "(hy\u00adphen\u00adation!)")

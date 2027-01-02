@@ -204,6 +204,15 @@ impl Composer {
             Some("manual") | None => false,
             _ => return Err("Expected hyphens: auto or manual".into()),
         };
+        let dictionary = if automatic {
+            Some(hyphenation::dictionary(
+                get(&n.props, "language")
+                    .map(crate::string_content)
+                    .unwrap_or("en-US"),
+            )?)
+        } else {
+            None
+        };
         let text = transformed(n);
         let space = self.layout(n, " ", 0.)?.width;
         let mut y = 0.;
@@ -212,8 +221,8 @@ impl Composer {
             let mut words: Vec<_> = para
                 .split_whitespace()
                 .map(|word| {
-                    if automatic {
-                        hyphenation::suggest(word)
+                    if let Some(dict) = dictionary {
+                        dict.suggest(word)
                     } else {
                         word.to_owned()
                     }

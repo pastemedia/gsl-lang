@@ -1,4 +1,4 @@
-"""Build PDF logical structure in paint order, with page-local marked content IDs."""
+"""Keep page-local marked content IDs in paint order and sort the logical children."""
 import re
 from pypdf.generic import (
     ArrayObject as Array, BooleanObject, DictionaryObject as Dict,
@@ -14,6 +14,10 @@ def fail(message, node=None):
 
 def dictionary(**kwargs):
     return Dict({Name("/" + k): v for k, v in kwargs.items()})
+
+
+def _missing_glyphs(node):
+    return node.missing_glyphs or any(_missing_glyphs(child) for child in node.children)
 
 
 def begin(canvas, records, node, opacity, parent):
@@ -89,6 +93,8 @@ def attach(writer, records, language, title, pdf_ua=False):
     doc = child(tree, "Document")
     numbers = Array()
     objects = []
+    previous_heading = 0
+    meaningful = False
     for index, entries in enumerate(records):
         page = writer.pages[index]
         pg = page.indirect_reference
@@ -98,14 +104,20 @@ def attach(writer, records, language, title, pdf_ua=False):
         numbers.extend([Num(index), parents])
         annotations = iter(page.get("/Annots", []))
         table_id = row_id = None
+        ordered = []
         for mcid, (role, node, parent) in enumerate(entries):
             container = section
             attrs = {"Pg": pg}
+            if node.language:
+                attrs["Lang"] = Text(node.language)
+            if pdf_ua and _missing_glyphs(node):
+                fail("Tagged text contains missing glyphs", node.id)
             if node.cell:
                 r, _, rs, cs = node.cell
-                if table_id != parent or table_id is None:
+                if table_id is not parent or table_id is None:
                     table = child(section, "Table", Pg=pg)
                     table_id, row_id = parent, None
+                    ordered.append((parent.reading_order if parent else None, table, parent or node))
                 if row_id != r:
                     row = child(table, "TR", Pg=pg)
                     row_id = r
@@ -118,6 +130,11 @@ def attach(writer, records, language, title, pdf_ua=False):
             else:
                 attrs["ActualText"] = Text(node.reading_text if node.reading_text is not None else node.content)
             ref = child(container, role, **attrs)
+            if not node.cell:
+                ordered.append((node.reading_order, ref, node))
+            if pdf_ua and role in ("Link", "TH") and not node.content.strip():
+                fail(f"Empty {role} label on page {index + 1}", node.id)
+            meaningful |= bool((node.alt or node.reading_text or node.content or "").strip())
             parents.append(ref)
             kids = ref.get_object()["/K"]
             kids.append(Num(mcid))
@@ -130,8 +147,24 @@ def attach(writer, records, language, title, pdf_ua=False):
                     annotation.get_object().update(dictionary(StructParent=key, Contents=Text(node.content)))
                     kids.append(dictionary(Type=Name("/OBJR"), Obj=annotation, Pg=pg))
                     objects.append((key, ref))
+        ordered.sort(key=lambda item: item[0] or 1000001)
+        section.get_object()[Name("/K")] = Array([ref for _, ref, _ in ordered])
+        if pdf_ua:
+            last = None
+            for rank, ref, node in ordered:
+                if rank is not None and rank == last:
+                    fail(f"Duplicate reading-order {rank} on page {index + 1}", node.id)
+                last = rank
+                role = ref.get_object()["/S"]
+                if role.startswith("/H") and role[2:].isdigit():
+                    level = int(role[2:])
+                    if level > previous_heading + 1 or not node.content.strip():
+                        fail(f"Empty or skipped H{level} in reading order on page {index + 1}", node.id)
+                    previous_heading = level
         if next(annotations, None) is not None:
             fail("Unmatched link annotation")
+    if pdf_ua and not meaningful:
+        fail("Document has no readable text or described figures")
     for key, ref in objects:
         numbers.extend([key, ref])
     root.update(dictionary(ParentTree=writer._add_object(dictionary(Nums=numbers)),

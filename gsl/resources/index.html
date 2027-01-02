@@ -199,6 +199,10 @@
   #tools output, #studioOptions output { color:#fb923c; }
   #studioOptions { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; width:min(420px,90vw); }
   #studioOptions::backdrop { background:#02061799; }
+  #canvasFrame .readingFocus { outline:3px solid #ec6900; outline-offset:3px; }
+  #studioOptions:has(#readingList) { margin-right:1vw; width:min(360px,90vw); }
+  #studioOptions:has(#readingList)::backdrop { background:#02061733; }
+  #studioOptions #readingList { margin-bottom:12px; height:auto; }
   #studioOptions label { display:grid; grid-template-columns:1fr 1.4fr; gap:10px; margin-bottom:12px; align-items:center; }
   #studioOptions input, #studioOptions textarea, #studioOptions select { width:100%; min-width:0; padding:6px; }
   #studioOptions footer { text-align:right; margin-top:12px; }

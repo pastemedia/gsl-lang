@@ -443,6 +443,18 @@ class SemanticCompiler:
 
         gn = GIRNode(id=ast_node.name, kind=ast_node.kind, source_span=ast_node.span)
         self.layout_fields[id(gn)] = decls
+        if "reading-order" in decls:
+            values = decls["reading-order"].values
+            if (len(values) != 1 or not isinstance(values[0], NumberValue) or values[0].unit
+                    or not values[0].raw.isdecimal() or not 1 <= values[0].value <= 1000000):
+                reject(gn, "Expected an integer reading-order from 1 to 1000000")
+            gn.reading_order = int(values[0].value)
+        if "language" in decls:
+            values = decls["language"].values
+            if (len(values) != 1 or not isinstance(values[0], StringValue)
+                    or not re.fullmatch(r"[A-Za-z]{2,8}(-[a-zA-Z0-9]{1,8})*", values[0].value)):
+                reject(gn, "Expected a quoted language tag such as fr-CA")
+            gn.language = values[0].value
         if "alt" in decls:
             values = decls["alt"].values
             if len(values) != 1 or not isinstance(values[0], StringValue):

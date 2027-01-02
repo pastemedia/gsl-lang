@@ -134,6 +134,12 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
         "rotate_deg":angle,"blend":get("blend").unwrap_or("normal"),"radius_mm":parse_one_mm(get("radius"),0.),
         "stroke_width_mm":parse_one_mm(get("stroke-width"),0.25),"to_mm":[tx,ty],
         "d":get("d").unwrap_or("").trim_matches('"'),"overprint":get("overprint")==Some("true")});
+    if let Some(rank) = get("reading-order").and_then(|s| s.parse::<u32>().ok()) {
+        result["reading_order"] = json!(rank);
+    }
+    if let Some(language) = get("language") {
+        result["language"] = json!(gsl_syntax::string_content(language));
+    }
     if let Some(alt) = get("alt") {
         result["alt"] = json!(gsl_syntax::string_content(alt));
     }

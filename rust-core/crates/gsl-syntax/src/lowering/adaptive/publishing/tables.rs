@@ -94,7 +94,12 @@ pub(super) fn split(table: &NodeAst, raw: &str) -> Result<Vec<NodeAst>, String> 
                 .filter(|p| {
                     matches!(
                         p.key.as_str(),
-                        "at" | "opacity" | "visible" | "rotate" | "blend" | "locked"
+                        "at" | "opacity"
+                            | "visible"
+                            | "rotate"
+                            | "blend"
+                            | "locked"
+                            | "reading-order"
                     )
                 })
                 .cloned()

@@ -59,6 +59,9 @@ struct Element {
     parent: Ref,
     role: String,
     children: Vec<Ref>,
+    language: Option<String>,
+    rank: Option<u64>,
+    source: String,
     mcid: Option<i32>,
     text: Option<String>,
     spans: Option<(i32, i32)>,
@@ -71,6 +74,9 @@ impl Element {
             .pair(Name(b"P"), self.parent)
             .pair(Name(b"S"), Name(self.role.as_bytes()))
             .pair(Name(b"Pg"), page);
+        if let Some(lang) = self.language {
+            e.pair(Name(b"Lang"), TextStr(&lang));
+        }
         if let Some(text) = self.text {
             let key = if self.role == "Figure" {
                 Name(b"Alt")
@@ -108,11 +114,18 @@ struct Paint<'a> {
     node: NodeAst,
     layer: usize,
     data: &'a Value,
-    table: Option<&'a str>,
+    table: Option<(&'a str, Option<u64>)>,
 }
 
 fn visible(n: &Value) -> bool {
     n["visible"] != false && n["opacity"].as_f64() != Some(0.)
+}
+
+fn missing_glyphs(node: &Value) -> bool {
+    node["text"]["missing_glyphs"].as_u64().unwrap_or_default() > 0
+        || node["children"]
+            .as_array()
+            .is_some_and(|children| children.iter().any(missing_glyphs))
 }
 
 fn collect<'a>(
@@ -146,7 +159,7 @@ fn collect<'a>(
             collect(&n.children, &v["children"], layer, parents, out)?;
             for paint in &mut out[start..] {
                 if paint.data["cell"].is_array() && paint.table.is_none() {
-                    paint.table = v["id"].as_str();
+                    paint.table = v["id"].as_str().map(|id| (id, v["reading_order"].as_u64()));
                 }
             }
             parents.pop();
@@ -197,6 +210,49 @@ struct Tags {
 }
 
 impl Tags {
+    // Change only the section's child references. MCIDs, ParentTree entries,
+    // link annotations and the order of painted forms must stay in sync.
+    fn order(&mut self, strict: bool, page: usize, heading: &mut u8) -> Result<()> {
+        let (section, others) = self.elements.split_first_mut().ok_or("Missing section")?;
+        let by_id: HashMap<_, _> = others.iter().map(|e| (e.id, e)).collect();
+        section
+            .children
+            .sort_by_key(|id| by_id[id].rank.unwrap_or(u64::MAX));
+        if !strict {
+            return Ok(());
+        }
+        for e in others.iter() {
+            if matches!(e.role.as_str(), "Link" | "TH")
+                && e.text.as_deref().unwrap_or_default().trim().is_empty()
+            {
+                return Err(
+                    format!("Empty {} label on page {page} in {}", e.role, e.source).into(),
+                );
+            }
+        }
+        let mut last = None;
+        for id in &section.children {
+            let e = by_id[id];
+            if e.rank.is_some() && e.rank == last {
+                return Err(
+                    format!("Duplicate reading-order on page {page} in {}", e.source).into(),
+                );
+            }
+            last = e.rank;
+            if let Some(level) = e.role.strip_prefix('H').and_then(|s| s.parse::<u8>().ok()) {
+                if level > *heading + 1 || e.text.as_deref().unwrap_or_default().trim().is_empty() {
+                    return Err(format!(
+                        "Empty or skipped H{level} in reading order on page {page} in {}",
+                        e.source
+                    )
+                    .into());
+                }
+                *heading = level;
+            }
+        }
+        Ok(())
+    }
+
     fn child(&mut self, alloc: &mut Ref, parent: usize, role: &str) -> usize {
         let id = alloc.bump();
         self.elements[parent].children.push(id);
@@ -205,6 +261,9 @@ impl Tags {
             id,
             parent: self.elements[parent].id,
             role: role.into(),
+            rank: None,
+            language: None,
+            source: String::new(),
             children: vec![],
             mcid: None,
             text: None,
@@ -234,11 +293,13 @@ impl Tags {
         );
         let mut parent = 0;
         let mut spans = None;
-        let role = if let Some(table) = paint.table {
+        let role = if let Some((table, rank)) = paint.table {
             let cell = &v["cell"];
             let row = cell[0].as_i64().ok_or("Missing row")?;
             if self.table.as_ref().is_none_or(|(name, ..)| name != table) {
                 let idx = self.child(alloc, 0, "Table");
+                self.elements[idx].rank = rank;
+                self.elements[idx].source = table.into();
                 self.table = Some((table.into(), idx, 0, 0));
             }
             let (_, tab, prev, tr) = *self.table.as_ref().unwrap();
@@ -274,6 +335,9 @@ impl Tags {
         let idx = self.child(alloc, parent, &role);
         let elem = &mut self.elements[idx];
         let mcid = self.parents.len() as i32;
+        elem.language = v["language"].as_str().map(str::to_owned);
+        elem.rank = v["reading_order"].as_u64();
+        elem.source = v["id"].as_str().unwrap_or_default().into();
         elem.mcid = Some(mcid);
         elem.spans = spans;
         elem.text = text.or(alt).map(str::to_owned);
@@ -336,6 +400,8 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     options.fontdb_mut().load_system_fonts();
     let mut fonts = None;
+    let mut previous_heading = 0;
+    let mut meaningful = false;
     let mut sections = vec![];
     let mut parents = vec![];
     let mut objects = vec![];
@@ -369,6 +435,9 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
                 id: section,
                 parent: doc,
                 role: "Sect".into(),
+                rank: None,
+                language: None,
+                source: String::new(),
                 children: vec![],
                 mcid: None,
                 text: None,
@@ -395,6 +464,11 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         let mut forms = vec![];
         let mut stream = Content::new();
         for (k, paint) in paints.into_iter().enumerate() {
+            if ua && missing_glyphs(paint.data) {
+                return Err(
+                    format!("Missing glyphs on page {} in {}", i + 1, paint.data["id"]).into(),
+                );
+            }
             tags.begin(&mut alloc, &mut stream, &paint, &mut objects)?;
             let layer = &source.layers[paint.layer];
             let single = DocumentAst {
@@ -434,7 +508,9 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         if tags.annotations.next().is_some() {
             return Err("Unmatched link annotation".into());
         }
+        tags.order(ua, i + 1, &mut previous_heading)?;
         for e in tags.elements {
+            meaningful |= e.text.as_ref().is_some_and(|s| !s.trim().is_empty());
             e.write(&mut pdf, pg);
         }
         parents.push(tags.parents);
@@ -455,6 +531,9 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         for (name, id) in forms {
             xs.pair(Name(name.as_bytes()), id);
         }
+    }
+    if ua && !meaningful {
+        return Err("Document has no readable text or described figures".into());
     }
     pdf.pages(pages)
         .count(refs.len() as i32)

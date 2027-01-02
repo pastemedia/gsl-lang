@@ -141,6 +141,8 @@ class GIRNode:
     grayscale: bool = False
     blur_mm: float = 0.0
     clip_radius_mm: float = 0.0
+    reading_order: Optional[int] = None
+    language: Optional[str] = None
     alt: Optional[str] = None
     cell: Optional[Tuple[int, int, int, int]] = None
     reading_text: Optional[str] = None
@@ -171,7 +173,7 @@ class GIRNode:
             "visible": self.visible,
             "overprint": self.overprint,
         }
-        for key in ("alt", "cell", "reading_text"):
+        for key in ("alt", "cell", "reading_text", "language", "reading_order"):
             value = getattr(self, key)
             if value is not None:
                 d[key] = list(value) if key == "cell" else value
@@ -269,6 +271,8 @@ class GIRNode:
         return cls(
             id=d["id"],
             kind=d["kind"],
+            reading_order=d.get("reading_order"),
+            language=d.get("language"),
             alt=d.get("alt"),
             cell=tuple(d["cell"]) if "cell" in d else None,
             reading_text=d.get("reading_text"),

@@ -1,0 +1,23 @@
+@version 0.8;
+document library {
+  size: 155mm 110mm;
+  page welcome {
+    text french {
+      at: 10mm 36mm; size: 62mm 60mm;
+      reading-order: 2; language: "fr-FR"; hyphens: auto;
+      baseline-grid: 6mm; font-size: 12pt;
+      content: "La bibliothèque propose une collection internationale de livres pour les enfants et leurs familles.";
+    }
+    text spanish {
+      at: 82mm 36mm; size: 62mm 60mm;
+      reading-order: 3; language: "es"; hyphens: auto;
+      baseline-grid: 6mm; font-size: 12pt;
+      content: "La biblioteca ofrece una colección internacional de libros para los niños y sus familias.";
+    }
+    text heading {
+      at: 10mm 10mm; size: 135mm 18mm;
+      reading-order: 1; language: "en-GB"; heading-level: 1;
+      font-size: 22pt; fill: #125c54; content: "Our multilingual library";
+    }
+  }
+}

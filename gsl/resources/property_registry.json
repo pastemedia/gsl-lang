@@ -1330,13 +1330,29 @@
       "default": null,
       "description": "One-based row, column, row span and column span per merge."
     },
+    "language": {
+      "type": "string",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": null,
+      "description": "Language tag for pronunciation and dictionary selection."
+    },
+    "reading-order": {
+      "type": "number",
+      "applies_to": ["text", "rect", "path", "image", "circle", "ellipse", "barcode", "qrcode", "table"],
+      "min": 1,
+      "max": 1000000,
+      "inherited": false,
+      "default": null,
+      "description": "Page-local logical position in tagged output."
+    },
     "hyphens": {
       "type": "enum",
       "values": ["manual", "auto"],
       "applies_to": ["text"],
       "inherited": false,
       "default": "manual",
-      "description": "Enable automatic US English hyphenation in a fixed paragraph."
+      "description": "Enable automatic language-specific hyphenation in a fixed paragraph."
     },
     "wrap-around": {
       "type": "ident",
