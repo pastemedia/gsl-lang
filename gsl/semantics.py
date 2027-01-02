@@ -83,6 +83,7 @@ class SemanticCompiler:
         self.gsl_version: str = "0.2"
 
     def _start_layout(self):
+        self.master_sizes = {}
         self.inline_notes = {}
         self.footnote_anchors = {}
         self.layout_fields = {}
@@ -904,6 +905,7 @@ class SemanticCompiler:
                 if m_implicit:
                     layers.append(GIRLayer(id=f"master_{master_name}", nodes=m_implicit))
 
+        master_size = len(layers)
         implicit_nodes: List[GIRNode] = []
         for item in ast_page.body:
             if isinstance(item, Node):
@@ -915,7 +917,7 @@ class SemanticCompiler:
         if implicit_nodes:
             layers.append(GIRLayer(id="default", nodes=implicit_nodes))
 
-        return GIRPage(
+        page = GIRPage(
             id=ast_page.name,
             trim_box=trim_box,
             bleed_box=bleed_box,
@@ -926,6 +928,52 @@ class SemanticCompiler:
             layers=layers,
             source_span=ast_page.span,
         )
+
+        if master_name:
+            self.master_sizes[id(page)] = master_size
+        return page
+
+    def _scope_masters(self, pages):
+        """Keep master instances distinct after matching styles on their original IDs."""
+        from collections import Counter
+        uses = Counter(p.master for p in pages if p.master)
+
+        def walk(layers):
+            pending = [n for layer in layers for n in layer.nodes]
+            while pending:
+                node = pending.pop()
+                yield node
+                pending.extend(node.children)
+
+        for page in pages:
+            if not page.master or uses[page.master] < 2:
+                continue
+            count = self.master_sizes[id(page)]
+            inherited = page.layers[:count]
+            prefix = page.id + "__"
+            names = {n.id for n in walk(inherited) if n.id}
+            for node in walk(page.layers[count:]):
+                if node.id in names:
+                    reject(node, f"Duplicate master and page object '{node.id}'")
+            for node in walk(page.layers):
+                fields = self.layout_fields.get(id(node), {})
+                for key in ("next-frame", "page-ref", "title-ref", "wrap-around", "href"):
+                    decl = fields.get(key)
+                    if not decl or len(decl.values) != 1:
+                        continue
+                    value = decl.values[0]
+                    if key == "href" and isinstance(value, StringValue):
+                        if value.value.startswith("#") and value.value[1:] in names:
+                            fields[key] = replace(decl, values=[replace(value, value="#" + prefix + value.value[1:])])
+                    elif isinstance(value, IdentValue) and value.name in names:
+                        fields[key] = replace(decl, values=[replace(value, name=prefix + value.name)])
+            for layer in inherited:
+                layer.id = prefix + layer.id
+            for node in walk(inherited):
+                if node.id:
+                    node.id = prefix + node.id
+                for run in self.linked_spans.get(id(node), self.wrap_spans.get(id(node), [])):
+                    run.id = prefix + run.id
 
     def _compile_output(self, ast_out: Node) -> GIROutputProfile:
         decls = self._collect_declarations(ast_out, {})
@@ -1000,6 +1048,8 @@ class SemanticCompiler:
                 )
             )
 
+        if self.gsl_version == "0.8":
+            self._scope_masters(pages)
         thread_frames(pages, self, keyword(doc_decls, "number-headings", "false", ("true", "false")) == "true")
         return pages, outputs
 

@@ -432,6 +432,16 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
 
+### Edit master pages
+
+Open [Masters](../examples/adaptive/masters.gsl) in native Studio. On an authored page in the default variant at time zero, choose **Masters** and check the pages to change. **Assign** replaces their existing assignments. **Remove assignment** keeps the master definition available for reuse. **Create blank** starts an empty master.
+
+For **Create from selection**, select unlocked objects directly on the page, outside groups and explicit layers. Keep the current page checked. Studio moves the selected source into one new `@master` and assigns it to the checked pages in one undo step. Master artwork paints behind page content.
+
+Page editing leaves inherited artwork read-only. Choose **Edit master** to move, modify or insert shared artwork while viewing it on the current page. These changes affect every page using that master. Choose **Finish master** to resume local edits. Generated continuations have no assignment controls. Pagination repeats its supported fields such as folios and running headings, but does not copy arbitrary artwork onto continuations.
+
+When multiple authored pages use one GSL 0.8 master, each inherited layer and object ID gains the page ID and two underscores in the compiled output. For example, the `#band` selector still styles the original `band`, which becomes `morning__band` and `evening__band`. Use the original name for local references on each page. Avoid reusing that name for page artwork. Single-use masters keep their original IDs.
+
 ### Browse pages and find overflowing text
 
 In native Studio, open [Spreads](../examples/adaptive/spreads.gsl) and choose **Browse pages**. The thumbnail grid shows up to eight pages at a time in reading order. Each card identifies an authored page or a generated page, including continuations created by pagination. **Facing pages** shows the cover alone, then pairs pages 2 and 3, 4 and 5, and so on. A final unpaired page appears alone. These previews use the active variant and animation time. They leave print imposition and export settings unchanged.

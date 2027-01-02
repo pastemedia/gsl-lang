@@ -24,6 +24,8 @@ const advanced = (() => {
     <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
     <button type="button" id="editNodes" aria-pressed="false" disabled>Edit nodes</button>
     <button type="button" id="editRange" disabled>Edit text</button>
+    <button type="button" id="masterPagesButton" hidden>Masters</button>
+    <button type="button" id="editMaster" hidden>Edit master</button>
     <button type="button" id="sharedStyles">Styles</button>
     <button type="button" id="properties">More options</button>
     <button type="button" id="readingOrder">Reading order</button>
@@ -41,6 +43,7 @@ const advanced = (() => {
     busy = false,
     adding = false;
   const raw = (b, k, s = source) => (b.props[k] ? s.slice(b.props[k][1], b.props[k][2]) : "");
+  const authoredId = b => b.authoredId || b.id;
   const nodeText = (b) => source.slice(b.start, b.end);
   const parent = (b) => blocks[b.parent];
   const locked = (b) => !!b && (raw(b, "locked") === "true" || locked(parent(b)));
@@ -86,14 +89,14 @@ const advanced = (() => {
       const res = await fetch("/api/compile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: candidate, page_id: pageId }),
+        body: JSON.stringify({ source: candidate, page_id: pageId, ...masterContext }),
       });
       const j = await res.json();
       if (revision !== previewRequest || editor.value !== source) return;
       requireThat(j.ok, j.error || "Invalid document");
       editor.value = candidate;
       pushHistory(candidate);
-      await compileViaServerOrOffline(j.page);
+      await compileViaServerOrOffline(j.page, masterContext);
       if (editor.value === candidate && renderedSource === candidate) choose(ids);
     } finally {
       busy = false;
@@ -173,11 +176,11 @@ const advanced = (() => {
     requireThat(data && target && !locked(target), "Copy objects and select an unlocked destination.");
     const used = names(),
       remap = new Map();
-    for (const item of data) for (const b of item.parts) if (b.id) remap.set(b.id, unique(b.kind, used));
+    for (const item of data) for (const b of item.parts) if (b.id) remap.set(authoredId(b), unique(b.kind, used));
     const copies = data.map((item) => {
       const edits = [];
       for (const b of item.parts) {
-        if (b.id) edits.push([b.name, b.nameEnd, remap.get(b.id)]);
+        if (b.id) edits.push([b.name, b.nameEnd, remap.get(authoredId(b))]);
         for (const [key, p] of Object.entries(b.props)) {
           if (key === "reading-order") edits.push([p[0], p[3], ""]);
           const value = item.text.slice(p[1] - item.start, p[2] - item.start);
@@ -192,7 +195,7 @@ const advanced = (() => {
     const at = target.end - 1;
     return commit(
       [[at, at, "\n    " + copies.join("\n    ") + "\n"]],
-      data.map((item) => remap.get(item.parts[0].id)),
+      data.map((item) => masterPrefix + remap.get(authoredId(item.parts[0]))),
     );
   }
   function action(cmd, layer = false) {
@@ -235,7 +238,7 @@ const advanced = (() => {
           [first.start, first.start, "group " + id + " { at: 0mm 0mm;\n"],
           [items.at(-1).end, items.at(-1).end, "\n}"],
         ],
-        [id],
+        [masterPrefix + id],
       );
     }
     if (cmd === "Ungroup") {
@@ -371,7 +374,21 @@ const advanced = (() => {
     dialog.showModal();
     body.querySelector("textarea,input,select")?.focus();
   }
-  let library;
+  let library, assignedMaster, masterPrefix;
+  byId("masterPagesButton").onclick = () => run(() => {
+    const snapshot = source, page = pageId;
+    const save = edits => {
+      requireThat(snapshot === source && page === pageId, "Preview changed. Reopen master pages.");
+      return commit(edits, []);
+    };
+    masterOptions({library, pageId, items:roots(), dialog, options, prop, locked, nodeText, requireThat, save});
+  });
+  byId("editMaster").onclick = () => {
+    if (editor.value !== source || source !== renderedSource) return;
+    choose([]);
+    const scope = masterContext.edit_master ? {} : {edit_master:assignedMaster, page_id:pageId};
+    compileViaServerOrOffline(Number(pageInput.value), scope);
+  };
   byId("sharedStyles").onclick = () => run(() => {
     const snapshot = source;
     const items = roots();
@@ -407,7 +424,7 @@ const advanced = (() => {
     const add = (props) =>
       commit(
         [[at, at, "\n    " + kind + " " + id + " { at: " + mm(w * 0.3, h * 0.4) + "; " + props + " }\n"]],
-        [id],
+        [masterPrefix + id],
       );
     const size = "size: " + mm(w * 0.4, h * 0.2) + "; ";
     if (kind === "table")
@@ -453,7 +470,7 @@ const advanced = (() => {
           raw(b, "language").slice(1, -1)],
         ["hyphens", "Hyphenation", ["", "manual", "auto"], raw(b, "hyphens")],
         ["alignment", "Paragraph alignment", ["", "start", "end", "left", "right", "center", "justify"], raw(b, "text-align")],
-        ["shape", "Wrap around", ["", ...shapes.map((s) => s.id)], raw(b, "wrap-around")],
+        ["shape", "Wrap around", ["", ...shapes.map(authoredId)], raw(b, "wrap-around")],
         ...measures.map((key) => [key, key + " (length)", "text", raw(b, key)]),
         ["classes", "Style classes", "text", raw(b, "class").replaceAll('"', "")],
         ["term", "Index term", "text", raw(b, "index-term").slice(1, -1)],
@@ -1407,9 +1424,17 @@ const advanced = (() => {
   function load(j, pages) {
     blocks = j.blocks || [];
     library = j.styles;
+    masterPrefix = j.masterPrefix || "";
     byId("sharedStyles").hidden = library?.insert == null;
     source = renderedSource;
     pageId = j.page_id;
+    const sheet = library?.sheets.find(p => p.id === pageId);
+    assignedMaster = !sheet?.ambiguous && sheet?.master;
+    byId("masterPagesButton").hidden = !sheet || !!j.editingMaster;
+    const mode = byId("editMaster");
+    mode.hidden = !assignedMaster;
+    mode.textContent = j.editingMaster ? "Finish master · " + assignedMaster : "Edit master · " + (assignedMaster || "");
+    mode.setAttribute("aria-pressed", String(!!j.editingMaster));
     trimBox = pages[j.page].trim_box;
     adding = false;
     byId("selectMore").setAttribute("aria-pressed", "false");
@@ -1431,13 +1456,13 @@ const advanced = (() => {
     if (layers.some((b) => b.id === prev)) picker.value = prev;
     picker.hidden = byId("layerAction").hidden = !layers.length;
     byId("addShape").disabled = !j.canInsert;
-    allText = pages.flatMap((p) =>
+    allText = j.editingMaster ? blocks.filter(b => b.kind === "text").map(authoredId) : pages.flatMap((p) =>
       p.layers.flatMap((l) => l.nodes.filter((n) => n.kind === "text").map((n) => n.id)),
     );
     const fixed = new Set(blocks.filter(locked).map((b) => b.id));
     for (const id of fixed) editable.delete(id);
     j.resizable = j.resizable.filter((id) => !fixed.has(id));
-    message("");
+    message(j.editingMaster ? "Editing shared artwork on all assigned pages." : "");
     view();
     for (const el of svg()?.querySelectorAll("[id]") || []) {
       const kind = index.get(el.id)?.kind;

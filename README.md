@@ -145,6 +145,8 @@ Both the Rust CLI and Python exporter support `--pdf-ua`. They publish the stage
 
 ### Facing pages and accessible publishing
 
+Open [Masters](examples/adaptive/masters.gsl) in native Studio. Choose **Edit master · stationery**, drag the green rule, then choose **Finish master · stationery** and switch pages. Both pages share the rule and display their own page numbers. Use [**Masters**](spec/gsl-0.8.md#edit-master-pages) to assign shared artwork or create a master from a selection.
+
 Open [Spreads](examples/adaptive/spreads.gsl) in native Studio. Choose **Browse pages → Facing pages** and press Page Down to see the first interior spread. Select either page to edit the field guide with justified paragraphs, a baseline grid, shape-aware wrapping and merged table cells. Use **More options** on a story, table or image. See the [composition guide](spec/gsl-0.8.md#paragraph-composition-and-shape-wrapping) for supported frames and [tagged PDF](spec/gsl-0.8.md#tagged-pdf) for reading order and alternative text.
 
 ```sh

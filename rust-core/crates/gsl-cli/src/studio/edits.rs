@@ -59,11 +59,16 @@ pub(super) struct SourceIndex {
 }
 
 pub(super) fn index(source: &str) -> Result<SourceIndex, String> {
+    index_for(source, None)
+}
+
+pub(super) fn index_for(source: &str, master: Option<&str>) -> Result<SourceIndex, String> {
     let mut pages = HashMap::new();
     let (tokens, offsets) = tokenize_with_offsets(source)?;
     let mut stack = Vec::<Block>::new();
     let mut positions = Index::new();
     let mut document = false;
+    let mut editing = false;
     let mut variants = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         match token.kind {
@@ -86,19 +91,26 @@ pub(super) fn index(source: &str) -> Result<SourceIndex, String> {
                         variants.push(tokens[i - 1].lexeme.clone())
                     }
                     document = matches!(kind, "document" | "@doc");
+                    editing = match master {
+                        Some(name) => named && kind == "@master" && tokens[i - 1].lexeme == name,
+                        None => document,
+                    };
                 }
                 if let Some(parent) = stack.last_mut() {
                     parent.geometry.field_at = None;
                 }
                 let page =
-                    (document && stack.len() == 1 && matches!(kind, "page" | "@page")).then(|| {
+                    (master.is_none() && document && stack.len() == 1 && matches!(kind, "page" | "@page")).then(|| {
                         if named {
                             tokens[i - 1].lexeme.clone()
                         } else {
                             "page1".into()
                         }
                     });
-                let id = (document
+                let page = if editing && stack.is_empty() {
+                    master.map(str::to_owned)
+                } else { page };
+                let id = (editing
                     && named
                     && matches!(
                         kind,

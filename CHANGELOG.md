@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added master page creation, assignment and canvas editing in native Studio. Rust and Python now scope repeated GSL 0.8 master artwork and its local references to each authored page.
 - Added a shared styles panel to native Studio. Inspect property sources, apply or remove classes across a selection, create reusable classes and edit type, class and ID rules across pages.
 - Added page thumbnails, facing-page previews and live text overflow navigation to native Studio. The page browser distinguishes authored pages from generated continuations.
 - Added on-canvas path editing in native Studio. Drag anchors and Bézier controls, nudge points with the keyboard and split line or curve segments without changing their shape.

@@ -101,6 +101,52 @@ impl Legacy {
         Ok(())
     }
 
+    // Styles have already matched authored IDs. Only repeated 0.8 masters
+    // need instance names for document-wide frame maps and link targets.
+    pub(crate) fn scope_masters(&self, doc: &mut DocumentAst) -> Result<(), String> {
+        if doc.gsl_version != "0.8" || self.masters.is_empty() {
+            return Ok(());
+        }
+        let mut counts = HashMap::new();
+        for page in &doc.pages {
+            if let Some(name) = get(&page.props, "master") {
+                *counts.entry(name.to_owned()).or_insert(0usize) += 1;
+            }
+        }
+        for page in &mut doc.pages {
+            let Some(name) = get(&page.props, "master") else {
+                continue;
+            };
+            if counts[name] < 2 {
+                continue;
+            }
+            let len = self.masters.get(name).ok_or("Unknown master")?.layers.len();
+            let mut names = std::collections::HashSet::new();
+            let mut stack: Vec<_> = page.layers[..len].iter().flat_map(|l| &l.nodes).collect();
+            while let Some(n) = stack.pop() {
+                if !n.id.is_empty() {
+                    names.insert(n.id.clone());
+                }
+                stack.extend(&n.children);
+            }
+            let mut local: Vec<_> = page.layers[len..].iter().flat_map(|l| &l.nodes).collect();
+            while let Some(n) = local.pop() {
+                if names.contains(&n.id) {
+                    return Err(format!("Duplicate master and page object '{}'", n.id));
+                }
+                local.extend(&n.children);
+            }
+            for (i, layer) in page.layers.iter_mut().enumerate() {
+                super::rewrite_references(&mut layer.nodes, &page.id, Some(&names))?;
+                if i < len {
+                    layer.id = format!("{}__{}", page.id, layer.id);
+                    prefix(&mut layer.nodes, &page.id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn expand(
         &mut self,
         nodes: &mut [NodeAst],

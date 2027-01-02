@@ -566,6 +566,7 @@ fn parse_document_inner(
             }
             legacy.apply(&mut doc)?;
             defs.apply(&mut doc)?;
+            legacy.scope_masters(&mut doc)?;
             validate_ids(&doc)?;
             if defs.modern && !batch {
                 lowering::adaptive::lower(&mut doc, seconds)?;

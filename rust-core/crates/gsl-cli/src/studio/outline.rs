@@ -36,7 +36,11 @@ fn editable_path(data: &str) -> Option<Vec<Value>> {
     (!path.is_empty()).then_some(path)
 }
 
-pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String> {
+pub(super) fn outline(
+    source: &str,
+    page: &str,
+    master: Option<&str>,
+) -> Result<(Value, Value), String> {
     let (tokens, mut offsets) = tokenize_with_offsets(source)?;
     let (mut byte, mut units) = (0, 0);
     for pos in &mut offsets {
@@ -47,6 +51,10 @@ pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String
     let mut stack: Vec<Option<usize>> = vec![];
     let mut blocks: Vec<Value> = vec![];
     let mut document = false;
+    let mut sheets: Vec<Value> = vec![];
+    let mut in_sheet = false;
+    let mut masters = vec![];
+    let mut document_at = None;
     let mut rules: Vec<Value> = vec![];
     let mut rule = None;
     let mut insertion = None;
@@ -72,10 +80,16 @@ pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String
                 };
                 if stack.is_empty() {
                     document = matches!(kind, "doc" | "document");
+                    if document {
+                        document_at = Some(offsets[start]);
+                    } else if kind == "master" && named {
+                        masters.push(id);
+                    }
                 }
                 // Rules are siblings of the document or its pages. Keep
                 // their indices separate from page-local ancestry links.
-                if !named
+                if i > 0
+                    && !named
                     && matches!(tokens[i - 1].kind, K::Ident | K::ColorHex)
                     && ((stack.is_empty() && !document)
                         || (document && stack.len() == 1 && !matches!(kind, "page" | "output")))
@@ -84,9 +98,15 @@ pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String
                     rules.push(json!({"selector":kind, "line":tokens[start].line,
                         "open":offsets[i]+1, "props":{}}));
                 }
+                let sheet = document && stack.len() == 1 && kind == "page";
+                if sheet {
+                    in_sheet = true;
+                    sheets.push(json!({"id":id,"open":offsets[i]+1,"props":{}}));
+                }
                 let parent = stack.last().copied().flatten();
                 if parent.is_some()
-                    || (document && stack.len() == 1 && kind == "page" && id == page)
+                    || (master.is_none() && sheet && id == page)
+                    || (stack.is_empty() && kind == "master" && master == Some(id))
                 {
                     stack.push(Some(blocks.len()));
                     blocks.push(json!({"kind":kind,"id":id,"parent":parent,"start":offsets[start],"name":offsets[i-1],"nameEnd":end(i-1),"open":offsets[i]+1,"props":{}}));
@@ -95,6 +115,9 @@ pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String
                 }
             }
             K::RBrace => {
+                if document && stack.len() == 2 {
+                    in_sheet = false;
+                }
                 if document && stack.len() == 1 {
                     insertion = Some(offsets[i]);
                 }
@@ -109,8 +132,27 @@ pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String
                     (_, Some(Some(index))) => Some(&mut blocks[*index]),
                     _ => None,
                 };
+                let key = &tokens[i - 1].lexeme;
+                if in_sheet && stack.len() == 2 && key == "master" {
+                    let sheet = sheets.last_mut().unwrap();
+                    if !sheet["master"].is_null()
+                        || !tokens.get(i + 1).is_some_and(|v| v.kind == K::Ident)
+                        || !tokens
+                            .get(i + 2)
+                            .is_some_and(|v| matches!(v.kind, K::Semicolon | K::RBrace))
+                    {
+                        sheet["ambiguous"] = json!(true);
+                    } else {
+                        sheet["master"] = json!(tokens[i + 1].lexeme);
+                        sheet["props"]["master"] = json!([
+                            offsets[i - 1],
+                            offsets[i + 1],
+                            end(i + 1),
+                            offsets[i + 2] + usize::from(tokens[i + 2].kind == K::Semicolon)
+                        ]);
+                    }
+                }
                 if let Some(target) = target {
-                    let key = &tokens[i - 1].lexeme;
                     let j = i
                         + 1
                         + tokens[i + 1..]
@@ -143,7 +185,7 @@ pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String
     }
     Ok((
         Value::Array(blocks),
-        json!({"rules":rules,"insert":insertion}),
+        json!({"rules":rules,"insert":insertion,"masters":masters,"sheets":sheets,"documentAt":document_at}),
     ))
 }
 
@@ -161,7 +203,7 @@ document d {
   .title {font-size:14pt; fill:#ffffff;fill:#112233;}
   page p {text book {class:title;content:"海";}}
 }"#;
-        let (blocks, styles) = outline(src, "p").unwrap();
+        let (blocks, styles) = outline(src, "p", None).unwrap();
         assert_eq!(blocks[1]["parent"], 0);
         let rules = styles["rules"].as_array().unwrap();
         assert_eq!(rules.len(), 4);
@@ -183,7 +225,7 @@ document d {
     #[test]
     fn editable_curves() {
         let src = r#"document d {page p {path curve {d:"m1 2 h4 v5 q2 2 4 0 t4 0 z M5 6 c0 1 2 3 4 5 s2 3 4 5";}}}"#;
-        let (b, _) = outline(src, "p").unwrap();
+        let (b, _) = outline(src, "p", None).unwrap();
         assert_eq!(
             b[1]["segments"],
             json!([
@@ -206,7 +248,7 @@ document d {
     #[test]
     fn utf16_ranges_and_nested_layers() {
         let src="document d {page a {text t {content:\"🌊\";}} page b {layer l {rect r {fill:#aabbcc;}}}}";
-        let (b, _) = outline(src, "b").unwrap();
+        let (b, _) = outline(src, "b", None).unwrap();
         assert_eq!(b[2]["parent"], 1);
         let text: Vec<_> = src.encode_utf16().collect();
         let at = |v: &Value| v.as_u64().unwrap() as usize;

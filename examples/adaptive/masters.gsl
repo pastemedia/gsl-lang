@@ -1,0 +1,26 @@
+@version 0.8;
+#band { fill: #125c54; }
+@master stationery {
+  rect band { at: 10mm 9mm; size: 108mm 1mm; }
+  text imprint {
+    at: 10mm 68mm; size: 75mm 8mm; font-size: 10pt;
+    content: "ESTUARY   /   FIELD NOTES"; fill: #125c54;
+  }
+  text folio {
+    at: 92mm 68mm; size: 26mm 8mm; font-size: 10pt;
+    page-number: both; text-align: right; fill: #125c54;
+  }
+}
+document tidebook {
+  size: 128mm 88mm;
+  page morning {
+    master: stationery;
+    text dawn { at: 10mm 22mm; size: 108mm 15mm; font-size: 24pt; content: "First light"; }
+    text low { at: 10mm 42mm; size: 108mm 14mm; content: "Herons gather in the shallows."; }
+  }
+  page evening {
+    master: stationery;
+    text dusk { at: 10mm 22mm; size: 108mm 15mm; font-size: 24pt; content: "Last light"; }
+    text high { at: 10mm 42mm; size: 108mm 14mm; content: "The tide covers the last sandbar."; }
+  }
+}

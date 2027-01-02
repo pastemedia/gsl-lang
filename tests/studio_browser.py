@@ -30,6 +30,59 @@ document art {
 """
 
 
+def exercise_masters(page):
+    editor = page.locator("#editor")
+    mode = page.locator("#editMaster")
+    dialog = page.locator("#studioOptions")
+    page.select_option("#templateSelect", "Masters")
+    page.locator("#canvasFrame #morning__band").wait_for()
+    page.select_option("#objectList", "morning__band")
+    expect(page.locator("#objectX")).to_be_disabled()
+    mode.click()
+    expect(mode).to_have_attribute("aria-pressed", "true")
+    page.select_option("#objectList", "dawn")
+    expect(page.locator("#objectX")).to_be_disabled()
+    page.select_option("#objectList", "morning__band")
+    page.fill("#objectX", "12")
+    page.click("#moveObject")
+    expect(page.locator("#canvasFrame #morning__band")).to_have_attribute("x", "12")
+    expect(mode).to_have_attribute("aria-pressed", "true")
+    page.click("#newRect")
+    page.locator("#canvasFrame #morning__rect_1").wait_for()
+    mode.click()
+    expect(mode).to_have_attribute("aria-pressed", "false")
+    page.select_option("#artPage", "1")
+    expect(page.locator("#canvasFrame #evening__band")).to_have_attribute("x", "12")
+    page.locator("#canvasFrame #evening__rect_1").wait_for()
+    page.click("#masterPagesButton")
+    page.select_option('[name="masterAction"]', "Remove assignment")
+    dialog.locator(".primary").click()
+    expect(dialog).not_to_be_visible()
+    expect(page.locator("#canvasFrame #evening__band")).to_have_count(0)
+    assert editor.input_value().count("master: stationery;") == 1
+    page.click("#masterPagesButton")
+    page.select_option('[name="masterAction"]', "Assign")
+    dialog.locator(".primary").click()
+    page.locator("#canvasFrame #evening__band").wait_for()
+    page.select_option("#templateSelect", "Styles")
+    page.locator("#canvasFrame #caption").wait_for()
+    source = editor.input_value()
+    page.select_option("#objectList", "caption")
+    page.click("#masterPagesButton")
+    page.select_option('[name="masterAction"]', "Create from selection")
+    page.fill('[name="newMaster"]', "branding")
+    dialog.locator(".primary").click()
+    expect(dialog).not_to_be_visible()
+    result = editor.input_value()
+    assert result.count("text caption {") == 1
+    assert result.index("@master branding") < result.index("text caption {") < result.index("document styles")
+    assert "master: branding;" in result
+    page.click("#btnUndo")
+    expect(editor).to_have_value(source)
+    page.reload()
+    page.wait_for_selector("#objectPanel")
+
+
 def exercise_styles(page):
     editor = page.locator("#editor")
     dialog = page.locator("#studioOptions")
@@ -648,6 +701,7 @@ def main():
             errors = []
             page.on("pageerror", errors.append)
             page.goto(url)
+            exercise_masters(page)
             exercise_styles(page)
             exercise_pages(page)
             exercise_nodes(page)

@@ -33,11 +33,36 @@ fn preview_options(payload: &Value) -> Result<(Option<&str>, f64), String> {
 fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, String> {
     let source = payload["source"].as_str().ok_or("Expected GSL source")?;
     let (variant, time) = preview_options(payload)?;
+    let master = payload["edit_master"].as_str();
+    let mut prefix = String::new();
+    let mut master_outline = None;
+    if let Some(name) = master {
+        let target = payload["page_id"].as_str().ok_or("Select an authored page")?;
+        let (mut blocks, library) = outline::outline(source, target, master)?;
+        let sheets = library["sheets"].as_array().unwrap();
+        if variant.is_some() || time != 0. || !sheets.iter().any(|p| p["id"] == target && p["master"] == name && p["ambiguous"] != true) {
+            return Err("Master is not assigned to the selected page".into());
+        }
+        if sheets.iter().filter(|p| p["master"] == name).count() > 1 {
+            prefix = format!("{target}__");
+            for block in blocks.as_array_mut().unwrap().iter_mut().skip(1) {
+                if let Some(id) = block["id"].as_str().filter(|s| !s.is_empty()) {
+                    let rendered = format!("{prefix}{id}");
+                    block["authoredId"] = json!(id);
+                    block["id"] = json!(rendered);
+                }
+            }
+        }
+        master_outline = Some((blocks, library));
+    }
     let edits::SourceIndex {
         mut positions,
         variants,
         pages,
-    } = edits::index(source)?;
+    } = edits::index_for(source, master)?;
+    if !prefix.is_empty() {
+        positions = positions.into_iter().map(|(id, pos)| (format!("{prefix}{id}"), pos)).collect();
+    }
     let mut inserted = None;
     let edited;
     let source = if patch {
@@ -52,9 +77,9 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         if let [op] = ops.as_slice() {
             if op["op"] == "insert-frame" {
                 let page = op["page_id"].as_str().ok_or("Expected page ID")?;
-                let at = pages.get(page).ok_or("Select an authored page")?;
+                let at = pages.get(master.unwrap_or(page)).ok_or("Select an authored page")?;
                 let (updated, id) = edits::insert(source, *at, op)?;
-                inserted = Some((page, id, updated));
+                inserted = Some((page, format!("{prefix}{id}"), updated));
             }
         }
         if let Some((_, _, updated)) = &inserted {
@@ -124,14 +149,19 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
     } else {
         result["overflow"] = json!(pages::overflow(&result["gir"]));
         if time == 0. && variant.is_none() {
-            let (blocks, styles) = outline::outline(source, &page.id)?;
+            let (blocks, styles) = match master_outline {
+                Some(outline) => outline,
+                None => outline::outline(source, &page.id, None)?,
+            };
+            result["editingMaster"] = json!(master);
+            result["masterPrefix"] = json!(prefix);
             result["blocks"] = blocks;
             if doc.gsl_version == "0.8" {
                 result["styles"] = styles;
             }
         }
         result["canInsert"] =
-            json!(time == 0. && variant.is_none() && pages.contains_key(&page.id));
+            json!(time == 0. && variant.is_none() && pages.contains_key(master.unwrap_or(&page.id)));
         result["fieldFrames"] = json!(positions
             .iter()
             .filter_map(|(id, g)| g.field_at.map(|_| id))
@@ -270,7 +300,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
             _ => return Err(format!("Unexpected Studio option {arg}").into()),
         }
     }
-    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Fieldnotes":include_str!("../../../../examples/adaptive/fieldnotes.gsl"),"Harbour":include_str!("../../../../examples/adaptive/harbour.gsl"),"Dictionaries":include_str!("../../../../examples/adaptive/dictionaries.gsl"),"Thread":include_str!("../../../../examples/adaptive/thread.gsl"),"Columns":include_str!("../../../../examples/adaptive/columns.gsl"),"Guide":include_str!("../../../../examples/adaptive/guide.gsl"),"Accents":include_str!("../../../../examples/adaptive/accents.gsl"),"Crossings":include_str!("../../../../examples/adaptive/crossings.gsl"),"Faces":include_str!("../../../../examples/adaptive/faces.gsl"),"Context":include_str!("../../../../examples/adaptive/context.gsl"),"Inline":include_str!("../../../../examples/adaptive/inline.gsl"),"Bidi":include_str!("../../../../examples/adaptive/bidi.gsl"),"Languages":include_str!("../../../../examples/adaptive/languages.gsl"),"Shore":include_str!("../../../../examples/adaptive/shore.gsl"),"Styles":include_str!("../../../../examples/adaptive/styles.gsl"),"Spreads":include_str!("../../../../examples/adaptive/spreads.gsl"),"Table":include_str!("../../../../examples/adaptive/table.gsl"),"Reference":include_str!("../../../../examples/adaptive/reference.gsl"),"Chapters":include_str!("../../../../examples/adaptive/chapters.gsl"),"Reader":include_str!("../../../../examples/adaptive/reader.gsl"),"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
+    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Fieldnotes":include_str!("../../../../examples/adaptive/fieldnotes.gsl"),"Harbour":include_str!("../../../../examples/adaptive/harbour.gsl"),"Dictionaries":include_str!("../../../../examples/adaptive/dictionaries.gsl"),"Thread":include_str!("../../../../examples/adaptive/thread.gsl"),"Columns":include_str!("../../../../examples/adaptive/columns.gsl"),"Guide":include_str!("../../../../examples/adaptive/guide.gsl"),"Accents":include_str!("../../../../examples/adaptive/accents.gsl"),"Crossings":include_str!("../../../../examples/adaptive/crossings.gsl"),"Faces":include_str!("../../../../examples/adaptive/faces.gsl"),"Context":include_str!("../../../../examples/adaptive/context.gsl"),"Inline":include_str!("../../../../examples/adaptive/inline.gsl"),"Bidi":include_str!("../../../../examples/adaptive/bidi.gsl"),"Languages":include_str!("../../../../examples/adaptive/languages.gsl"),"Shore":include_str!("../../../../examples/adaptive/shore.gsl"),"Masters":include_str!("../../../../examples/adaptive/masters.gsl"),"Styles":include_str!("../../../../examples/adaptive/styles.gsl"),"Spreads":include_str!("../../../../examples/adaptive/spreads.gsl"),"Table":include_str!("../../../../examples/adaptive/table.gsl"),"Reference":include_str!("../../../../examples/adaptive/reference.gsl"),"Chapters":include_str!("../../../../examples/adaptive/chapters.gsl"),"Reader":include_str!("../../../../examples/adaptive/reader.gsl"),"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
         "Workshop pass":include_str!("../../../../examples/vdp_certificates/pass.gsl"),
         "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
@@ -287,7 +317,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
         host: server.server_addr().to_string(),
         root: input.as_deref().and_then(Path::parent),
         html,
-        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/styles.js"), "\n", include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
+        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/masters.js"), "\n", include_str!("studio/styles.js"), "\n", include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
         config: json!({"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
             .to_string(),
     };
@@ -302,6 +332,24 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_edits_are_explicit_and_scoped_to_the_assigned_master() {
+        let source = include_str!("../../../../examples/adaptive/masters.gsl");
+        let mut request = json!({"source":source, "page_id":"morning"});
+        let page = compile(&request, false, None).unwrap();
+        assert!(page["typography"]["morning__imprint"].is_null());
+        request["edit_master"] = json!("stationery");
+        let master = compile(&request, false, None).unwrap();
+        assert!(master["typography"]["morning__imprint"].is_array());
+        assert!(master["typography"]["dawn"].is_null());
+        assert_eq!(master["blocks"][1]["authoredId"], "band");
+        request["expected_revision"] = master["revision"].clone();
+        request["patches"] = json!([{"op":"set-prop", "node_id":"dawn", "property":"fill", "value":"#ffaa44"}]);
+        assert!(compile(&request, true, None).is_err());
+        request["edit_master"] = json!("absent");
+        assert!(compile(&request, false, None).is_err());
+    }
 
     #[test]
     fn studio_samples_and_selects_artboards() {

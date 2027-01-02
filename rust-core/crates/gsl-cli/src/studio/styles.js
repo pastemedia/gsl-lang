@@ -47,7 +47,7 @@ function openStyles({library, items, dialog, options, raw, prop, quote, locked, 
   const initial = names.find(n => first && member(first, n)) || names[0];
   const labels = rules.map((r,i) => (i+1) + ". " + r.selector + " · line " + r.line);
   const priority = rule => rule.selector.startsWith("#") ? 2 : rule.selector.startsWith(".") ? 1 : 0;
-  const matching = first ? rules.filter(r => r.selector === first.kind || r.selector === "#" + first.id ||
+  const matching = first ? rules.filter(r => r.selector === first.kind || r.selector === "#" + (first.authoredId || first.id) ||
       (r.selector.startsWith(".") && member(first, r.selector.slice(1))))
       .sort((a, b) => priority(a) - priority(b)) : [];
   const preferred = matching.at(-1);

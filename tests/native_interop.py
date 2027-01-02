@@ -858,6 +858,43 @@ class NativeInterop(unittest.TestCase):
             export_pdf(native_doc, path, tagged=True, language="en")
             self.assertIn("/StructTreeRoot", PdfReader(path).trailer["/Root"])
 
+    def test_repeated_master_references_and_pagination(self):
+        sample = ROOT / "examples/adaptive/masters.gsl"
+        for doc in (GSLProject.open(sample).compile(True), GIRDocument.from_json(native("gir", sample))):
+            for i, page in enumerate(doc.pages, 1):
+                layer = page.layers[0]
+                self.assertEqual(layer.id, page.id + "__master_stationery")
+                self.assertEqual(layer.nodes[0].fill.to_rgb_tuple(), (18, 92, 84))
+                self.assertEqual(layer.nodes[-1].content, f"{i} / 2")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "master.gsl"
+            src.write_text('''@version 0.8;
+@master running {
+  layer banner {
+    text brand {size:70mm 10mm;content:"Field notes";}
+    text here {at:0mm 12mm;size:50mm 10mm;href:"#brand";content:"Top";}
+    text number {at:0mm 70mm;size:50mm 8mm;page-number:both;}
+  }
+}
+document notebook {
+  size:100mm 90mm;
+  page intro {master:running;
+    text story {at:0mm 24mm;size:80mm 8mm;baseline-grid:8mm;paginate:true;
+      span lines {content:"One\u2028Two";}}
+  }
+  page closing {master:running;
+    text reference {at:0mm 36mm;size:90mm 10mm;page-ref:brand;}
+  }
+}''')
+            for doc in (GSLProject.open(src).compile(True), GIRDocument.from_json(native("gir", src))):
+                self.assertEqual(len(doc.pages), 3)
+                for i, page in enumerate(doc.pages, 1):
+                    nodes = [n for layer in page.layers for n in layer.nodes]
+                    self.assertIn(f"{i} / 3", [n.content for n in nodes])
+                    if i != 2:
+                        self.assertEqual(next(n.link_page for n in nodes if n.content == "Top"), i)
+                self.assertEqual(doc.pages[-1].layers[-1].nodes[0].link_page, 3)
+
     def test_shared_artwork_styles(self):
         src = ROOT / "examples/adaptive/styles.gsl"
         nodes = json.loads(native("gir", src))["document"]["pages"][0]["layers"][0]["nodes"]

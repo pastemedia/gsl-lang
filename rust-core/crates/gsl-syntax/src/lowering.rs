@@ -245,7 +245,17 @@ fn count(nodes: &[NodeAst]) -> usize {
 // Adaptive frames resolve after expansion, so sibling references need the same
 // instance prefix as the nodes they point at. Leave literal strings untouched.
 fn scope_references(nodes: &mut [NodeAst], id: &str) -> Result<(), String> {
-    let names: HashSet<_> = nodes.iter().map(|n| n.id.clone()).collect();
+    rewrite_references(nodes, id, None)
+}
+
+fn rewrite_references(nodes: &mut [NodeAst], id: &str, scope: Option<&HashSet<String>>) -> Result<(), String> {
+    let siblings;
+    let names = if let Some(scope) = scope {
+        scope
+    } else {
+        siblings = nodes.iter().map(|n| n.id.clone()).collect();
+        &siblings
+    };
     for n in nodes {
         for p in &mut n.props {
             if p.key == "href" {
@@ -257,7 +267,7 @@ fn scope_references(nodes: &mut [NodeAst], id: &str) -> Result<(), String> {
                 }
                 continue;
             }
-            if matches!(p.key.as_str(), "next-frame" | "page-ref" | "title-ref") && names.contains(&p.value) {
+            if matches!(p.key.as_str(), "next-frame" | "page-ref" | "title-ref" | "wrap-around") && names.contains(&p.value) {
                 p.value = format!("{id}__{}", p.value);
                 continue;
             }
@@ -281,13 +291,13 @@ fn scope_references(nodes: &mut [NodeAst], id: &str) -> Result<(), String> {
             }
             p.value = parts.join(" ");
         }
-        scope_references(&mut n.children, id)?;
+        rewrite_references(&mut n.children, id, scope)?;
     }
     Ok(())
 }
 fn prefix(nodes: &mut [NodeAst], id: &str) {
     for n in nodes {
-        n.id = format!("{id}__{}", n.id);
+        if !n.id.is_empty() { n.id = format!("{id}__{}", n.id); }
         prefix(&mut n.children, id);
     }
 }
