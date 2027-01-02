@@ -1,0 +1,12 @@
+@version 0.9;
+@publication "Open Press" {
+    type: magazine;
+    language: "en";
+    author: "Studio field notes";
+    size: 148mm 210mm;
+    safe-inset: 11mm;
+    theme: midnight;
+    cover-image: "assets/press.jpg" "Four coloured ink bars on a navy ground";
+    chapter: ink "Reading the ink bars" "At the edge of a sheet, a slim strip of colour tells the operator how the press is running. A solid patch shows the ink at full strength. A tint shows what happens to smaller dots as they meet the paper.\n\nThe operator compares patches across the width of the sheet. A difference between the centre and the edge can reveal uneven inking before it becomes visible in a photograph.\n\nLook closely at the crosses at each corner. When the plates line up, the fine lines meet. A coloured fringe can reveal a shift in registration.";
+    illustration: ink "assets/press.jpg" "Four register marks around horizontal process ink bars" "Cyan, magenta, yellow and black in printing order";
+}

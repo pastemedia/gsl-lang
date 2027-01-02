@@ -282,6 +282,19 @@ def create(path, out, profile=None, *, critic=None):
         fail(str(exc))
 
 
+def stage_assets(path, root, refs, pixels=None):
+    for ref in refs:
+        if pixels and Path(ref).as_posix().casefold() == "design.png":
+            fail("Move design.png into an asset subdirectory to avoid replacing it")
+        asset = (path.parent / ref).resolve()
+        if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
+                or not asset.is_file() or asset.suffix.lower() not in RASTER):
+            fail(f"Expected project-local raster asset {ref}")
+        (root / ref).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(asset, root / ref)
+    return inspect_assets(root, refs)
+
+
 def _create(source, path, out, profile, critic):
     items, options, brief, spec = parse_design(source, str(path))
     pixels = options.get("pixels")
@@ -298,16 +311,7 @@ def _create(source, path, out, profile, critic):
         rules = root / "checks.gslbrief"
         rules.write_text(brief, encoding="utf-8")
         refs = [e.value for e in items if e.role in IMAGES] + [s.reference for s in spec.subjects if s.reference]
-        for ref in refs:
-            if pixels and Path(ref).as_posix().casefold() == "design.png":
-                fail("Move design.png into an asset subdirectory to avoid replacing it")
-            asset = (path.parent / ref).resolve()
-            if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
-                    or not asset.is_file() or asset.suffix.lower() not in RASTER):
-                fail(f"Expected project-local raster asset {ref}")
-            (root / ref).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(asset, root / ref)
-        assets = inspect_assets(root, refs)
+        assets = stage_assets(path, root, refs, pixels)
         reference = next((e.value for e in items if e.name == options.get("palette-from")), None)
         style = direction(THEMES[options.get("theme", "paper")], brand, spec.contrast_all, assets, reference)
         style["type"] = options.get("type", "custom")

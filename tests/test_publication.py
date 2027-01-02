@@ -80,3 +80,86 @@ class PublicationTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertIn("GSL-COPY-001", [d["code"] for d in report["attempts"][0]["diagnostics"]])
         self.assertFalse(self.out.exists())
+
+    def test_illustrated_magazine_exports_and_review(self):
+        seen = {}
+        def review(request):
+            seen.update(request["roles"])
+            return {"proof_id": request["proof_id"], "score": 93, "issues": [], "edits": []}
+
+        path = EXAMPLES.parent/"a4_poster"/"press-journal.gsldesign"
+        report = create(path, self.out, critic=review)
+        self.assertTrue(report["passed"], report)
+        self.assertEqual(seen["figure_ink"], "figure")
+        self.assertEqual(seen["cover_art"], "cover")
+        self.assertEqual(len(report["assets"]), 1)
+        for item in report["illustrations"]:
+            self.assertGreaterEqual(item["effective_ppi"], 250)
+            self.assertTrue((self.out/item["src"]).is_file())
+        pdf = PdfReader(self.out/"design.pdf")
+        sections = pdf.trailer["/Root"]["/StructTreeRoot"]["/K"][0].get_object()["/K"]
+        figures = [n.get_object()["/Alt"] for section in sections for n in section.get_object()["/K"]
+                   if n.get_object()["/S"] == "/Figure"]
+        self.assertEqual(figures, [i["alt"] for i in report["illustrations"]])
+        self.assertIn("Cyan, magenta", pdf.pages[2].extract_text())
+        with ZipFile(self.out/"design.epub") as epub:
+            for page, alt in zip((1, 3), figures):
+                content = epub.read(f"book/p{page}.xhtml").decode()
+                self.assertIn(f'aria-label="{alt}"', content)
+                self.assertIn("data:image/jpeg;base64,", content)
+        project = GSLProject.open(self.out/"design.gsl")
+        project.source = project.source.replace("Cyan, magenta", "Red, green")
+        self.assertFalse(project.review(brief=self.out/"checks.gslbrief")["passed"])
+
+    def test_illustration_only_on_chapter_opener(self):
+        from PIL import Image
+        Image.new("RGB", (600, 400), "teal").save(self.root/"figure.png")
+        source = self.root/"book.gsldesign"
+        manuscript = (EXAMPLES/"coast.md").read_text()
+        (self.root/"coast.md").write_text(manuscript)
+        source.write_text('@publication "Book" { size:148mm 210mm; language:"en"; manuscript:"coast.md";'
+                          ' illustration:part1 "figure.png" "Sea & sky" "Off the coast"; }')
+        report = create(source, self.out)
+        self.assertTrue(report["passed"], report)
+        self.assertGreater(len(report["chapter_pages"]["part1"]), 1)
+        project = GSLProject.open(self.out/"design.gsl")
+        nodes = [n for p in project.gir.pages for layer in p.layers for n in layer.nodes]
+        self.assertEqual([n.id for n in nodes if n.kind == "image"], ["figure_part1"])
+        frames = [n for n in nodes if n.id.startswith("story_")]
+        self.assertGreater(frames[1].h_mm, frames[0].h_mm)
+        self.assertLess(frames[1].y_mm, frames[0].y_mm)
+        body = "".join(n.content for n in frames)
+        original = "".join(line for line in manuscript.splitlines() if not line.startswith("#"))
+        self.assertEqual("".join(body.split()), "".join(original.split()))
+        with ZipFile(self.out/"design.epub") as epub:
+            self.assertIn(b'Sea &amp; sky', epub.read("book/p3.xhtml"))
+
+    def test_reject_unusable_illustrations(self):
+        from PIL import Image
+        source = self.root/"draft.gsldesign"
+        Image.new("RGB", (20, 60)).save(self.root/"small.png")
+        Image.new("RGBA", (600, 400)).save(self.root/"blank.png")
+        for field in ('illustration:absent "a.jpg" "Alt";', 'cover-image:"x.jpg" "";',
+                      'illustration:a "x.jpg" "Alt"; illustration:a "y.jpg" "Alt";',
+                      'illustration:a "../x.png" "Outside";', 'cover-image:"small.png" "Tiny";',
+                      'illustration:a "blank.png" "Blank";'):
+            with self.subTest(field=field), self.assertRaises(GSLError):
+                source.write_text('@publication "Book" {chapter:a "Title" "Body";'+field+'}')
+                create(source, self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_translucent_art_respects_profile_resolution(self):
+        from PIL import Image
+        Image.new("RGBA", (400, 600), (0, 80, 120, 90)).save(self.root/"tint.png")
+        path = self.root/"field.gsldesign"
+        path.write_text('@publication "Water" { language:"en"; cover-image:"tint.png" "A pale blue wash";'
+                        ' chapter:field "Plate one" "The first layer is translucent."; }')
+        profile = self.root/"press.json"
+        profile.write_text('{"minimum_effective_ppi":400}')
+        report = create(path, self.out, profile)
+        self.assertTrue(report["passed"], report)
+        figure = report["illustrations"][0]
+        self.assertAlmostEqual(figure["width_mm"], 25.4, places=2)
+        self.assertAlmostEqual(figure["height_mm"], 38.1, places=2)
+        self.assertGreaterEqual(figure["effective_ppi"], 400)
+        self.assertIn("no-opaque-samples", report["assets"][figure["src"]]["warnings"])

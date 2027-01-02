@@ -266,9 +266,23 @@ Use `gsl create examples/briefs/coast.gsldesign --out coast` to create the [book
 - Book trim defaults to 148 × 210 mm and magazine trim to 210 × 297 mm. Both default to a 14 mm inset. The title becomes the cover title and document title. Set `contents-title` for a translated contents heading. Language defaults to `und`.
 - The composer paginates one story per chapter and applies a two-line minimum at paragraph breaks. Magazine stories are measured at column width, paired and balanced on their last page. A short continuation below a quarter of available height triggers a search for a better fit at smaller type sizes down to the brief minimum. The report records the sizes tried and final chapter pages.
 - Contents, links, heading bookmarks, running headings and folios resolve after pagination. The composer verifies the ordered story slices against the manuscript, allowing separator whitespace to be dropped at breaks. It binds the resulting copy and page count to `checks.gslbrief`. Regenerate after editing the manuscript so checks and navigation stay in sync.
-- Use `--profile` for brand validation. Interior pages assume white stock. Use `--feedback` or `--critic` for page-level scores and issues. Critical issues prevent publication. Page reviewers can target a rendered text ID or `front` for the whole proof. This mode does not accept visual edit operations. Revise the manuscript or publication brief and recompose instead.
+- Use `--profile` for brand validation. Interior pages assume white stock. Use `--feedback` or `--critic` for page-level scores and issues. Critical issues prevent publication. Page reviewers can target a rendered text or image ID or `front` for the whole proof. This mode does not accept visual edit operations. Revise the manuscript or publication brief and recompose instead.
 
 The PDF includes structural tags and interactive navigation. Independent PDF/UA or PDF/X certification requires additional validation. The EPUB uses fixed pages with the original typography.
+
+### Illustrated openings
+
+Run `gsl create examples/a4_poster/press-journal.gsldesign --out journal` for a [working illustrated magazine](../examples/a4_poster/press-journal.gsldesign). The same declarations work in books.
+
+```gsl
+cover-image: "assets/press.jpg" "Four coloured ink bars on a navy ground";
+illustration: ink "assets/press.jpg" "Four register marks around horizontal process ink bars" "Cyan, magenta, yellow and black in printing order";
+```
+
+- Use one optional cover image and one optional illustration per chapter. After `illustration:`, supply the chapter ID, project-relative raster path, nonempty alt text and optional short caption. For a manuscript, the chapter IDs are `part1`, `part2` and so on in heading order.
+- The composer centers the complete image inside the margins, at up to 45% of the available height on the cover and 30% on chapter openings. It scales down to meet the profile's minimum effective resolution (default 250 ppi). This preview rejects placements smaller than 8 mm on either axis and fully transparent illustrations.
+- A chapter image spans the column area above the story. GSL reserves room for a caption of up to two lines at the minimum type size. Longer captions can fail overflow checks. On continuation pages the text area extends up to the running head. Recompose after changing images, captions or copy.
+- The output contains local copies under `media/`. The report lists asset measurements and final placements in `assets` and `illustrations`. A null chapter identifies cover art. Captions are checked as approved text. Alt text becomes the tagged PDF figure description and an accessible label on the embedded EPUB image.
 
 ## Compose from a local MCP agent
 

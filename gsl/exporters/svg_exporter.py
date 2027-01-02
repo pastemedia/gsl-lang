@@ -155,10 +155,13 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         lines.append(f"{indent}</g>")
     elif node.kind == "image" and node.src:
         href, par = _embedded_image(base_dir, node)
+        label = f' role="img" aria-label="{escape(node.alt)}"' if node.alt else ""
+        if node.alt == "":
+            label = ' aria-hidden="true"'
         lines.append(
             f'{indent}<image id="{escape(node.id)}" x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" '
             f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" preserveAspectRatio="{par}" '
-            f'href="{href}"{common} />'
+            f'href="{href}"{label}{common} />'
         )
     elif node.kind == "text":
         font_mm = Length.from_value(node.font_size_pt, "pt").mm
