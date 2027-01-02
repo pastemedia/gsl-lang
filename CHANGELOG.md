@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added native PDF/X-4 export with ICC-based RGB artwork, embedded CMYK output intents, XMP metadata and optional external validation before file replacement.
 - Native Rust PDF export now preserves solid CMYK fills and strokes, tinted spot separations and overprint. Preflight checks ink names, alternate colors and tint ranges.
 - Added Rust PDF 1.7 export and print preflight to the CLI and Studio. Native output supports multiple pages, bleed, crop marks and safe replacement. The CLI requires explicit proof mode for unsupported press features.
 - Added local Rust Studio with live SVG and GIR previews, page and variant selection, timeline playback and revision-checked drag edits.

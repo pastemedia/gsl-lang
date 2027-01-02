@@ -9,6 +9,7 @@ mod codes;
 mod images;
 pub mod preflight;
 pub mod inks;
+pub mod icc;
 mod read_gir;
 pub use read_gir::{document_from_gir, gir_to_svg_at, gir_to_svg_page};
 
@@ -57,6 +58,15 @@ pub fn compile_with_options(src: &str, base_dir: &str, variant: Option<&str>, se
 /// Encode the same resolved document used for a live SVG preview.
 pub fn validated_gir(ast: &DocumentAst, src: &str, base_dir: &str) -> Result<String, String> {
     use sha2::{Digest, Sha256};
+    for (props, key) in std::iter::once((&ast.props, "working-profile"))
+        .chain(ast.outputs.iter().map(|o| (&o.props, "output-intent")))
+    {
+        for prop in props.iter().filter(|p| p.key == key) {
+            if interchange::asset(Some(&prop.value)).is_none() {
+                return Err(format!("{key} requires an ICC asset"));
+            }
+        }
+    }
     for page in &ast.pages {
         for layer in &page.layers {
             layer.nodes.iter().try_for_each(validate_node)?;

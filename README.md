@@ -45,9 +45,10 @@ cargo build --manifest-path rust-core/Cargo.toml --locked -p gsl-cli
 rust-core/target/debug/gsl-cli preflight examples/adaptive/journal.gsl --json
 rust-core/target/debug/gsl-cli pdf examples/adaptive/journal.gsl --crop-marks --out journal.pdf
 rust-core/target/debug/gsl-cli pdf examples/adaptive/inks.gsl --out inks.pdf
+rust-core/target/debug/gsl-cli pdf examples/business_card/card.gsl --out card.pdf
 ```
 
-The native exporter creates multipage PDFs with physical trim and bleed boxes. Solid CMYK and spot colors retain their ink channels, including independent fills, strokes and overprint. Rust Studio offers **Preflight** and **Export PDF** for all pages at the current time and variant. For PDF/X or ICC output intents, use the Python production workflow. See [native print checks and limitations](spec/gsl-0.8.md#native-print-workflow).
+The native exporter creates multipage PDFs with physical trim and bleed boxes. Solid CMYK and spot colors retain their ink channels, including independent fills, strokes and overprint. Rust Studio offers **Preflight** and **Export PDF** for all pages at the current time and variant. PDF/X-4 jobs embed a CMYK output intent and tag RGB artwork with an ICC working profile. Use `--pdfx-validator /path/to/checker` to require independent validation before saving. See [native print checks and limitations](spec/gsl-0.8.md#native-print-workflow).
 
 ## Native SVG and GIR interchange
 

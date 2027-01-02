@@ -55,6 +55,7 @@ fn path(c: &mut Content, p: &usvg::Path, t: Transform) {
 
 #[derive(Default)]
 pub(super) struct Registry {
+    pub(super) rgb: Option<Ref>,
     spots: BTreeMap<String, (Ref, [f32; 4])>,
     overprint: Option<Ref>,
 }
@@ -124,7 +125,15 @@ impl Writer<'_, '_> {
                     return Err("Non-solid paint requires --proof".into());
                 };
                 let [r, g, b] = [color.red, color.green, color.blue].map(|v| v as f32 / 255.);
-                if r == g && g == b {
+                if self.registry.rgb.is_some() {
+                    if stroke {
+                        c.set_stroke_color_space(Name(b"WorkingRGB"))
+                            .set_stroke_color([r, g, b]);
+                    } else {
+                        c.set_fill_color_space(Name(b"WorkingRGB"))
+                            .set_fill_color([r, g, b]);
+                    }
+                } else if r == g && g == b {
                     if stroke {
                         c.set_stroke_cmyk(0., 0., 0., 1. - r);
                     } else {
@@ -216,6 +225,8 @@ impl Writer<'_, '_> {
             x.width(w).height(h).bits_per_component(8);
             if gray {
                 x.color_space().device_gray()
+            } else if let Some(rgb) = self.registry.rgb {
+                x.color_space().icc_based(rgb)
             } else {
                 x.color_space().device_rgb()
             }
@@ -314,8 +325,14 @@ pub(super) fn form(
     let mut form = writer.pdf.form_xobject(r, &data);
     form.bbox(Rect::new(0., 0., 1., 1.));
     let mut resources = form.resources();
-    if !writer.spaces.is_empty() {
+    if !writer.spaces.is_empty() || writer.registry.rgb.is_some() {
         let mut colors = resources.color_spaces();
+        if let Some(rgb) = writer.registry.rgb {
+            colors
+                .insert(Name(b"WorkingRGB"))
+                .start::<pdf_writer::writers::ColorSpace>()
+                .icc_based(rgb);
+        }
         for (key, reference) in writer.spaces {
             colors.pair(Name(key.as_bytes()), reference);
         }

@@ -14,3 +14,4 @@ barcoders = { version = "2", default-features = false }
 base64 = "0.22"
 jsonschema = { version = "0.33", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+moxcms = "0.8"

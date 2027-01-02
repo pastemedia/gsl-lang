@@ -1,9 +1,11 @@
 //! Native multipage PDF export and print diagnostics.
+mod managed;
 mod press;
 use gsl_gir::preflight;
 use gsl_syntax::DocumentAst;
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{collections::HashMap, error::Error, fs, io::Write, path::Path};
 use svg2pdf::usvg;
 
@@ -33,6 +35,7 @@ struct Job<'a> {
     root: Option<&'a Path>,
     gir: &'a Value,
     proof: bool,
+    profiles: Option<&'a gsl_gir::icc::Profiles>,
     crop: bool,
     bleed: bool,
 }
@@ -43,8 +46,19 @@ impl Job<'_> {
         let mut alloc = Ref::new(1);
         let catalog = alloc.bump();
         let pages = alloc.bump();
-        pdf.catalog(catalog).pages(pages);
         let mut registry = press::Registry::default();
+        if let Some(profiles) = self.profiles {
+            registry.rgb = Some(managed::setup(
+                &mut pdf,
+                &mut alloc,
+                catalog,
+                pages,
+                profiles,
+                self.gir["document"]["id"].as_str().unwrap_or("GSL"),
+            ));
+        } else {
+            pdf.catalog(catalog).pages(pages);
+        }
         let mut kids = vec![];
         let mut options = usvg::Options::default();
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
@@ -76,8 +90,8 @@ impl Job<'_> {
                 fonts_loaded = true;
             }
             let tree = usvg::Tree::from_str(&svg, &options)?;
-            let plan = gsl_gir::inks::Plan::page(self.gir, p);
-            let artwork = if !self.proof && !plan.paints.is_empty() {
+            let plan = gsl_gir::inks::Plan::page(self.gir, p, registry.rgb.is_some());
+            let artwork = if !self.proof && (registry.rgb.is_some() || !plan.paints.is_empty()) {
                 press::form(&mut pdf, &mut alloc, &mut registry, &tree, &plan)?
             } else {
                 let (chunk, form) = svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
@@ -112,6 +126,10 @@ impl Job<'_> {
             pdf.stream(content_id, &content.finish());
         }
         pdf.pages(pages).count(kids.len() as i32).kids(kids);
+        if self.profiles.is_some_and(|p| p.pdfx) {
+            let id = Sha256::digest(pdf.as_bytes())[..16].to_vec();
+            pdf.set_file_id((id.clone(), id));
+        }
         Ok(pdf.finish())
     }
 }
@@ -145,6 +163,7 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, export: bool) -> Resu
         crop: preflight::profile(&gir["document"])["crop_marks"] == true,
         bleed: true,
         proof: false,
+        profiles: report.profiles.as_ref(),
     }
     .render(None)
 }
@@ -156,6 +175,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
     let mut options = preflight::Options::default();
     let (mut variant, mut time, mut page, mut output) = (None, None, None, None);
     let (mut json, mut proof, mut bleed, mut crop) = (false, false, true, None);
+    let mut validator = None;
     let mut flags = args[2..].iter();
     while let Some(flag) = flags.next() {
         let mut value = || {
@@ -175,6 +195,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--json" if !export => json = true,
             "--out" if export => output = Some(Path::new(value()?)),
             "--proof" if export => proof = true,
+            "--pdfx-validator" if export => validator = Some(value()?),
             "--no-bleed" if export => bleed = false,
             "--crop-marks" if export => crop = Some(true),
             "--no-crop-marks" if export => crop = Some(false),
@@ -249,17 +270,36 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         root: Some(base),
         bleed,
         proof,
+        profiles: if proof {
+            None
+        } else {
+            report.profiles.as_ref()
+        },
         crop: crop.unwrap_or(preflight::profile(&gir["document"])["crop_marks"] == true),
     };
+    if validator.is_some() && !job.profiles.is_some_and(|p| p.pdfx) {
+        return Err("--pdfx-validator requires a PDF/X-4 job without --proof".into());
+    }
     let bytes = job.render(options.page)?;
     let dir = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let mut tmp = tempfile::Builder::new().suffix(".pdf").tempfile_in(dir)?;
     tmp.write_all(&bytes)?;
     tmp.flush()?;
+    if let Some(checker) = validator {
+        let status = std::process::Command::new(checker)
+            .arg(tmp.path())
+            .status()?;
+        if !status.success() {
+            return Err(format!("PDF/X-4 validator rejected the staged PDF ({status})").into());
+        }
+        if fs::read(tmp.path())? != bytes {
+            return Err("PDF/X-4 validator modified the staged PDF".into());
+        }
+    }
     tmp.persist(out)?;
     Ok(true)
 }

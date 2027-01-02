@@ -19,6 +19,7 @@ pub struct Options {
 }
 
 pub struct Report {
+    pub profiles: Option<super::icc::Profiles>,
     pub errors: Vec<Value>,
     pub warnings: Vec<Value>,
     checks: usize,
@@ -350,6 +351,7 @@ pub fn inspect(gir: &Value, base: Option<&Path>, options: &Options) -> Result<Re
         strict_fonts: press["font_policy"] == "embed-required",
         fonts: None,
         report: Report {
+            profiles: None,
             errors: vec![],
             warnings: vec![],
             checks: 1,
@@ -364,13 +366,28 @@ pub fn inspect(gir: &Value, base: Option<&Path>, options: &Options) -> Result<Re
     {
         return Err("Expected positive finite resolutions and ink limit up to 400%".into());
     }
-    if pdfx || press["output_intent"].is_string() || d["working_profile"].is_string() {
+    let x4 = press["conformance"]
+        .as_str()
+        .is_some_and(|s| s.eq_ignore_ascii_case("PDF/X-4"));
+    if pdfx && !x4 {
         check.report.issue(
             true,
             "GSL-PRE-PROOF",
             id(d),
-            "Native PDF cannot preserve PDF/X or ICC output intent",
-        )
+            "Native PDF supports only PDF/X-4 among PDF/X variants",
+        );
+    }
+    match super::icc::resolve(d, press, check.root.as_deref(), x4) {
+        Ok(profiles) => check.report.profiles = profiles,
+        Err(message) => check.report.issue(true, "GSL-PRE-ICC", id(d), message),
+    }
+    if x4 {
+        check.report.issue(
+            false,
+            "GSL-PRE-PDFX",
+            id(d),
+            "PDF/X-4 output requires independent conformance validation",
+        );
     }
     let pages = items(&d["pages"]);
     if pages.is_empty() || options.page.is_some_and(|i| i >= pages.len()) {
@@ -397,7 +414,7 @@ pub fn inspect(gir: &Value, base: Option<&Path>, options: &Options) -> Result<Re
                 "Invalid trim, bleed or safe inset",
             )
         }
-        let plan = super::inks::Plan::page(gir, p);
+        let plan = super::inks::Plan::page(gir, p, check.report.profiles.is_some());
         for paint in plan.paints.values() {
             for ink in [paint.fill, paint.stroke].into_iter().flatten() {
                 if let super::inks::Ink::Spot {

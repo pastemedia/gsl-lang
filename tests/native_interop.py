@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 import shutil
 from io import BytesIO
 from pathlib import Path
@@ -162,18 +163,89 @@ class NativeInterop(unittest.TestCase):
             native("pdf", src, "--out", out, *options)
             self.assertEqual(len(PdfReader(out).pages), 1)
 
-    def test_native_pdfx_requires_explicit_proof(self):
+    def test_native_pdfx_output_intent_and_proof(self):
+        src = ROOT / "examples/business_card/card.gsl"
         with tempfile.TemporaryDirectory() as folder:
-            src = Path(folder) / "proof.gsl"
-            src.write_text("""@version 0.8; document d {size:60mm 40mm;
-              page p {rect ink {size:20mm 20mm;fill:#123456;}}
-              output press {format:pdf; conformance:"PDF/X-4";}}""")
-            pdf = src.with_suffix(".pdf")
-            with self.assertRaises(subprocess.CalledProcessError):
-                native("pdf", src, "--out", pdf)
-            self.assertFalse(pdf.exists())
+            pdf = Path(folder) / "card.pdf"
+            native("pdf", src, "--out", pdf)
+            reader = PdfReader(pdf, strict=True)
+            self.assertEqual(reader.pdf_header, "%PDF-1.6")
+            self.assertEqual(len(reader.trailer["/ID"]), 2)
+            self.assertEqual(reader.metadata["/GTS_PDFXVersion"], "PDF/X-4")
+            self.assertEqual(reader.metadata["/Trapped"], "/False")
+            catalog = reader.trailer["/Root"]
+            xml = ET.fromstring(catalog["/Metadata"].get_data())
+            self.assertEqual(xml.findtext(".//{http://www.npes.org/pdfx/ns/id/}GTS_PDFXVersion"), "PDF/X-4")
+            intent, = catalog["/OutputIntents"]
+            self.assertEqual(intent["/S"], "/GTS_PDFX")
+            profile = intent["/DestOutputProfile"]
+            self.assertEqual(profile["/N"], 4)
+            self.assertEqual(profile.get_data(), (ROOT / "gsl/profiles/default_cmyk.icc").read_bytes())
+            art = reader.pages[0]["/Resources"]["/XObject"]["/Artwork"]
+            self.assertIn(b"1 0.76 0 0.28 k", art.get_data())
+            self.assertIn(b"/Separation", pdf.read_bytes())
             native("pdf", src, "--proof", "--out", pdf)
             self.assertNotIn("/OutputIntents", PdfReader(pdf).trailer["/Root"])
+            self.assertNotIn(b"GTS_PDFXVersion", pdf.read_bytes())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX validator fixture")
+    def test_native_pdfx_validator_before_replacement(self):
+        src = ROOT / "examples/business_card/card.gsl"
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "output.pdf"
+            pdf.write_bytes(b"previous")
+            validator = Path(folder) / "validator"
+            validator.write_text("#!/bin/sh\nexit 1\n")
+            validator.chmod(0o700)
+            args = ("pdf", src, "--out", pdf, "--pdfx-validator", validator)
+            with self.assertRaises(subprocess.CalledProcessError):
+                native(*args)
+            self.assertEqual(pdf.read_bytes(), b"previous")
+            validator.write_text('#!/bin/sh\ntest "$#" = 1 && grep -aq GTS_PDFXVersion "$1"\n')
+            native(*args)
+            self.assertEqual(PdfReader(pdf).metadata["/GTS_PDFXVersion"], "PDF/X-4")
+            if os.environ.get("GSL_PDFX_VALIDATOR"):
+                native(*args[:-1], os.environ["GSL_PDFX_VALIDATOR"])
+
+    def test_native_icc_assets_and_managed_rgb(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            src = folder / "job.gsl"
+            pdf = folder / "job.pdf"
+            for name in ("srgb.icc", "default_cmyk.icc"):
+                shutil.copyfile(ROOT / "gsl/profiles" / name, folder / name)
+            Image.new("RGB", (150, 150), "orange").save(folder / "photo.png")
+            source = """@version 0.8; document d {size:60mm 40mm; working-profile:asset("srgb.icc");
+              page p {rect ink {size:20mm 20mm;fill:#123456;}
+                image photo {size:10mm 10mm;src:asset("photo.png");}}
+              output press {format:pdf; output-intent:asset("default_cmyk.icc");}}"""
+            src.write_text(source)
+            gir = src.with_suffix(".gir")
+            gir.write_text(native("gir", src))
+            for job in (src, gir):
+                native("pdf", job, "--out", pdf)
+                reader = PdfReader(pdf)
+                self.assertIn("/OutputIntents", reader.trailer["/Root"])
+                self.assertNotIn(b"GTS_PDFXVersion", pdf.read_bytes())
+                art = reader.pages[0]["/Resources"]["/XObject"]["/Artwork"]
+                self.assertIn(b"/WorkingRGB cs", art.get_data())
+                resources = art["/Resources"]
+                space = resources["/ColorSpace"]["/WorkingRGB"]
+                self.assertEqual(space[0], "/ICCBased")
+                self.assertEqual(space[1].get_object().get_data(), (folder / "srgb.icc").read_bytes())
+                image, = resources["/XObject"].values()
+                self.assertEqual(image.get_object()["/ColorSpace"], space)
+            previous = pdf.read_bytes()
+            (folder / "bad.icc").write_bytes(b"truncated")
+            (folder / "outside.icc").symlink_to(ROOT / "gsl/profiles/default_cmyk.icc")
+            for bad in ("bad.icc", "missing.icc", "outside.icc", "srgb.icc"):
+                src.write_text(source.replace("default_cmyk.icc", bad))
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    native("preflight", src, "--json")
+                self.assertEqual(json.loads(error.exception.output)["errors"][0]["code"], "GSL-PRE-ICC")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native("pdf", src, "--out", pdf)
+                self.assertEqual(pdf.read_bytes(), previous)
 
     def test_native_studio_http(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -212,6 +284,8 @@ class NativeInterop(unittest.TestCase):
                 journal = {"source": config["examples"]["Journal"]}
                 self.assertTrue(json.loads(request("/api/preflight", journal))["passed"])
                 self.assertEqual(len(request("/api/pdf", journal).pages), 2)
+                card = {"source": (ROOT / "examples/business_card/card.gsl").read_text()}
+                self.assertEqual(request("/api/pdf", card).metadata["/GTS_PDFXVersion"], "PDF/X-4")
                 preview = json.loads(request("/api/compile", payload))
                 self.assertIn("data:image/png;base64,", preview["svg"])
                 payload.update(expected_revision=preview["revision"], patches=[

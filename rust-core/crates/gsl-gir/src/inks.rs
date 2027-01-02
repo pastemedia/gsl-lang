@@ -114,7 +114,7 @@ fn resolve<'a>(color: &'a Value, plate: Option<&'a str>) -> Result<Option<Ink<'a
 }
 
 impl<'a> Plan<'a> {
-    pub fn page(gir: &'a Value, page: &'a Value) -> Self {
+    pub fn page(gir: &'a Value, page: &'a Value, managed: bool) -> Self {
         let mut plan = Self::default();
         for layer in page["layers"].as_array().into_iter().flatten() {
             if layer["visible"] == false || layer["opacity"].as_f64() == Some(0.) {
@@ -126,7 +126,7 @@ impl<'a> Plan<'a> {
             }
             plan.walk(&gir["plates"], layer, None, false);
         }
-        if !plan.paints.is_empty() {
+        if managed || !plan.paints.is_empty() {
             plan.unsupported.append(&mut plan.effects);
         }
         plan

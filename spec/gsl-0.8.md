@@ -37,7 +37,7 @@ gsl-cli pdf examples/adaptive/poster.gsl --variant square --no-bleed --out squar
 gsl-cli pdf examples/adaptive/motion.gsl --time 1 --out still.pdf
 ```
 
-The Rust PDF 1.7 writer places each page as a separate form XObject. It preserves vector artwork and clipped groups through the SVG renderer. Some text is outlined and some effects are rasterized. Each page has a MediaBox, TrimBox and BleedBox in PDF points. The default includes the artwork extending into bleed. Use `--no-bleed` to clip at trim. Crop marks follow the press profile unless overridden by `--crop-marks` or `--no-crop-marks`. Marks sit outside the bleed in an additional 8 mm margin.
+The Rust PDF writer places each page as a separate form XObject. It preserves vector artwork and clipped groups through the SVG renderer. Some text is outlined and some effects are rasterized. Each page has a MediaBox, TrimBox and BleedBox in PDF points. The default includes the artwork extending into bleed. Use `--no-bleed` to clip at trim. Crop marks follow the press profile unless overridden by `--crop-marks` or `--no-crop-marks`. Marks sit outside the bleed in an additional 8 mm margin.
 
 ### Diagnostics and limits
 
@@ -47,7 +47,7 @@ The Rust PDF 1.7 writer places each page as a separate form XObject. It preserve
 - `preflight --json` returns counts and per-object diagnostics. Exit status 0 means no errors, 4 means preflight errors, and 2 indicates a command, compilation or export failure. PDF export runs preflight before replacing the destination and stages the complete file in the destination directory.
 - Solid CMYK fills and strokes use DeviceCMYK. Each named spot ink gets a Separation color space with a CMYK alternate. A tint of 50% prints half strength. A plate on an object or group assigns its ink name to the painted shapes. Overprint uses mode 1 for fills and strokes. See [the two-ink and foil example](../examples/adaptive/inks.gsl).
 - The exporter outlines text on ink pages. Color images and other RGB artwork may remain RGB. No ICC conversion is applied. Invalid components, reserved separation names and conflicting alternates for one ink fail preflight even in proof mode.
-- PDF/X conformance, ICC output intents, plate layers, choke, plate images and effects such as gradients or translucent vector objects on ink pages are unsupported. The CLI blocks those jobs unless you request an RGB proof with `--proof`. That flag only bypasses `GSL-PRE-PROOF` diagnostics. Use the Python production workflow and an independent validator for press delivery.
+- PDF/X variants other than PDF/X-4, plate layers, choke, plate images and effects such as gradients or translucent vector objects on ink or ICC-managed pages are unsupported. The CLI blocks those jobs unless you request an RGB proof with `--proof`. That flag only bypasses `GSL-PRE-PROOF` diagnostics.
 
 ## Expressions
 
@@ -179,3 +179,22 @@ Changes stay in the browser. Use **Undo** and **Redo** during editing, **Downloa
 Run `gsl studio` for the reference compiler, formatting, design generation and critique. Type a variant name and press Enter or leave the field, or scrub the preview time. Drag editable, explicitly positioned objects on the default artboard at time zero. Dragging submits a revision-checked patch and recompiles the updated source. Managed positions, generated fragments and generated instance IDs should be edited through their source declarations. The standalone offline preview retains the legacy parser.
 
 See [WebAssembly SDK](../sdk/wasm/README.md) for deployment in browsers and Node.
+
+### ICC profiles and PDF/X-4
+
+The Rust CLI and Studio use PDF 1.7 by default. A press output with `conformance: PDF/X-4` selects PDF 1.6, adds XMP and document information, and embeds a CMYK output intent. The default profiles are Artifex sRGB and CMYK SWOP. Confirm the printing condition with the printer. To supply project profiles, put the following declarations inside the document alongside its pages.
+
+```gsl
+working-profile: asset("profiles/working.icc");
+output press {
+  format: pdf;
+  conformance: PDF/X-4;
+  output-intent: asset("profiles/press.icc");
+}
+```
+
+Profiles must be project-local ICC v2 or v4 files up to 16 MiB. The working profile must be RGB and the printer profile must be CMYK with bidirectional tables. Invalid profiles fail preflight. An explicit output intent without a conformance declaration embeds the printer profile without claiming PDF/X-4.
+
+The writer assigns the working profile to RGB vector colors and decoded RGB image samples. Prepare images in that working space before export. The printer or RIP performs the conversion to the output condition. Explicit CMYK values and named separations remain intact. `--proof` omits profiles, separations and PDF/X identification.
+
+Preflight checks inputs. It cannot certify ISO conformance. Use `gsl-cli pdf examples/business_card/card.gsl --out card.pdf --pdfx-validator /path/to/checker` to pass the staged PDF as the only argument to an independent validator. The checker must leave the file unchanged and exit with status zero. Failure preserves any previous destination.
