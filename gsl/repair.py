@@ -1,0 +1,174 @@
+"""Bounded source corrections for design briefs. Never edit a shared definition."""
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+import os
+
+from .ast_nodes import ColorHexValue, Declaration, Directive, IdentValue, NumberValue, ReferenceValue
+from .diagnostics import Diagnostic, GSLError, ExitCode
+from .display import display_list, text_frames
+from .lowering import nodes
+from .parser import parse_file
+
+
+def _fail(message):
+    raise GSLError([Diagnostic("GSL-REPAIR-001", "error", message)], ExitCode.IO_OR_SECURITY_ERROR)
+
+
+def _targets(project):
+    # Match the actual source span as IDs can repeat across pages. Exclude
+    # generated copies, imported definitions, templates and masters.
+    path = (project.source_path or project.base_dir / "<memory>").resolve()
+    module = parse_file(path, source=project.source)
+    colors = {}
+    for block in module.items:
+        if isinstance(block, Directive) and block.name in ("tokens", "palette"):
+            for field in block.body or []:
+                if (isinstance(field, Declaration) and len(field.values) == 1
+                        and isinstance(field.values[0], ColorHexValue)):
+                    colors[f"{block.args[0].name}.{field.name}"] = field.values[0].raw.lower()
+    authored = {n.span: n for n in nodes(module.items) if n.kind == "text" and n.span.file == str(path)}
+    targets = {}
+    for page in project.gir.pages:
+        for layer in display_list(page):
+            if layer.locked or layer.opacity <= 0:
+                continue
+            direct = {id(n) for n in layer.nodes}
+            for node, _, _ in text_frames(layer.nodes):
+                source = authored.get(node.source_span)
+                if source and source.name == node.id:
+                    targets[page.id, node.id] = source, id(node) in direct, node
+    return targets, colors
+
+
+def _edits(project, report):
+    targets, colors = _targets(project)
+    source = project.source
+    starts = [0] + [i + 1 for i, c in enumerate(source) if c == "\n"]
+    edits, changes = [], []
+
+    def bounds(span):
+        return starts[span.line - 1] + span.col - 1, starts[span.end_line - 1] + span.end_col - 1
+
+    def declarations(node, key):
+        return [d for d in node.body if isinstance(d, Declaration) and d.name == key]
+
+    # Geometry can change the painted background. Recheck it before choosing colors.
+    moved = set()
+    for diagnostic in report["diagnostics"]:
+        rule = diagnostic.get("spacing")
+        if not rule:
+            continue
+        key = rule["page"], rule["second"]
+        if key not in targets or key in moved:
+            continue
+        node, direct, _ = targets[key]
+        at = declarations(node, "at")
+        if not direct or len(at) != 1 or len(at[0].values) != 2:
+            continue
+        values = at[0].values
+        if any(not isinstance(v, NumberValue) or v.unit != "mm" for v in values):
+            continue
+        for value, delta in zip(values, rule["move_second_mm"]):
+            if delta:
+                start, _ = bounds(value.span)
+                number = f"{value.value + delta:.6f}".rstrip("0").rstrip(".")
+                edits.append((start, start + len(value.raw), number))
+        moved.add(key)
+        changes.append({"page": key[0], "node_id": key[1], "move_mm": rule["move_second_mm"]})
+
+    if not moved:
+        for measurement in report["contrast"]:
+            color = measurement.get("suggested_fill")
+            key = measurement["page"], measurement["node_id"]
+            if not color or key not in targets:
+                continue
+            node, _, paint = targets.pop(key)
+            # A screen contrast suggestion cannot authorize a different ink separation.
+            if (paint.fill_gradient or paint.plate or paint.overprint or not paint.fill
+                    or paint.fill.space != "rgb" or paint.fill.alpha != 1):
+                continue
+            approved = (report["profile"] or {}).get("tokens", {})
+            color = next((ref for ref, literal in approved.items()
+                          if literal.lower() == color.lower() and colors.get(ref) == color.lower()), color)
+            fills = declarations(node, "fill")
+            if not fills:
+                end = bounds(node.span)[1] - 1
+                edits.append((end, end, f" fill: {color}; "))
+            elif len(fills) == 1 and len(fills[0].values) == 1:
+                value = fills[0].values[0]
+                if not isinstance(value, (ColorHexValue, IdentValue, ReferenceValue)):
+                    continue
+                start, end = bounds(value.span)
+                if "/*" in source[start:end] or "//" in source[start:end]:
+                    continue
+                edits.append((start, end, color))
+            else:
+                continue
+            changes.append({"page": key[0], "node_id": key[1], "fill": color})
+
+    for start, end, replacement in sorted(edits, reverse=True):
+        source = source[:start] + replacement + source[end:]
+    return source, changes
+
+
+def repair(project, *, brief, profile=None, expected_revision=None):
+    """Return a separate verified project or None, together with a JSON-ready report."""
+    from .sdk import GSLProject
+
+    if not brief:
+        _fail("Repair requires a design brief")
+    if expected_revision is not None and expected_revision != project.revision:
+        _fail("Stale source revision")
+    current = project
+    seen = {project.revision}
+    changes = []
+    report = current.review(brief=brief, profile=profile)
+    for _ in range(4):
+        if report["passed"]:
+            break
+        source, edits = _edits(current, report)
+        if not edits:
+            break
+        candidate = GSLProject(source, project.base_dir, project.source_path, project.variables,
+                               variant=project.variant, time_seconds=project.time_seconds)
+        if candidate.revision in seen:
+            break
+        seen.add(candidate.revision)
+        changes.extend(edits)
+        current = candidate
+        report = current.review(brief=brief, profile=profile)
+
+    report["passes"] = len(seen) - 1
+    report["input_revision"] = project.revision
+    report["attempted_changes"] = changes
+    if not report["passed"]:
+        return None, report
+    if current is project:
+        current = GSLProject(project.source, project.base_dir, project.source_path, project.variables,
+                             variant=project.variant, time_seconds=project.time_seconds)
+    return current, report
+
+
+def repair_file(path, out, **options):
+    """Publish a complete new sibling file without replacing an existing destination."""
+    from .sdk import GSLProject
+
+    try:
+        path, out = Path(path).resolve(), Path(out)
+        if path.suffix.lower() != ".gsl" or out.suffix.lower() != ".gsl" or out.parent.resolve() != path.parent:
+            _fail("Use a new .gsl file beside the input to preserve relative imports and assets")
+        if out.exists() or out.is_symlink():
+            _fail(f"Refusing to overwrite {out}")
+        project = GSLProject.open(path)
+        candidate, report = repair(project, **options)
+        if candidate is not None:
+            if path.read_text(encoding="utf-8") != project.source:
+                _fail("Source changed during review")
+            with NamedTemporaryFile("w", dir=out.parent, encoding="utf-8") as tmp:
+                tmp.write(candidate.source)
+                tmp.flush()
+                os.link(tmp.name, out)
+            report["output"] = str(out)
+        return report
+    except (OSError, UnicodeError) as exc:
+        _fail(str(exc))

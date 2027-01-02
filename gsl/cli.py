@@ -151,6 +151,13 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--variant")
     review.set_defaults(as_json=True)
 
+    repair = sub.add_parser("repair", help="Correct explicit spacing and contrast failures into a verified copy")
+    repair.add_argument("input", type=Path)
+    repair.add_argument("--brief", type=Path, required=True)
+    repair.add_argument("--profile", type=Path)
+    repair.add_argument("--expected-revision")
+    repair.add_argument("--out", type=Path, required=True, help="New .gsl file beside the source")
+
     p_fmt = sub.add_parser("fmt", help="Format a GSL file to canonical syntax")
     p_fmt.add_argument("input")
     p_fmt.add_argument("--write", action="store_true")
@@ -317,6 +324,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             out.write_text(TEMPLATES[args.template], encoding="utf-8")
             print(f"Created {out} from template '{args.template}'")
             return int(ExitCode.SUCCESS)
+
+        if args.command == "repair":
+            from .repair import repair_file
+            result = repair_file(args.input, args.out, brief=args.brief, profile=args.profile,
+                                 expected_revision=args.expected_revision)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 
         if args.command == "review":
             from .brief import review_design
@@ -577,7 +591,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return int(ExitCode.UNSUPPORTED_OUTPUT)
     except GSLError as exc:
-        if args.command == "review":
+        if args.command in ("review", "repair"):
             print(json.dumps({"passed": False, "pages": [], "diagnostics": [d.to_dict() for d in exc.diagnostics]}, ensure_ascii=False))
             return int(exc.exit_code)
         as_json = getattr(args, "as_json", False)

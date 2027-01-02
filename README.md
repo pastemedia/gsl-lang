@@ -13,6 +13,12 @@ gsl review examples/briefs/invitation.gsl --brief examples/briefs/exhibition.gsl
   --profile examples/briefs/gallery.gslbrand --previews review-01
 ```
 
+For a draft with spacing or contrast failures, [automatic repair](spec/ai-design.md#automatically-repair-a-reviewed-draft) can write a separate corrected copy after the brief and preflight checks pass.
+
+```bash
+gsl repair draft.gsl --brief job.gslbrief --out corrected.gsl
+```
+
 ## GSL 0.8 reference compiler
 
 The Python compiler adds dimension-aware expressions, flex and grid placement, automatic text height, named variants and component slots. See the [0.8 guide](spec/gsl-0.8.md) and [adaptive poster](examples/adaptive/poster.gsl). The native Rust CLI compiles the adaptive examples directly to GIR or SVG, including the [two-page journal](examples/adaptive/journal.gsl) with styled spans, columns, linked frames and a vector cutout. See the [native 0.8 subset](spec/gsl-0.8.md#native-rust-source) for supported features and limits.

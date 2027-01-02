@@ -77,6 +77,11 @@ class GSLProject:
         return review_design(gir, self._diagnostics, Path(brief) if brief else None,
                              Path(previews) if previews else None, profile)
 
+    def repair(self, *, brief, profile=None, expected_revision=None):
+        """Return (verified copy or None, review report) without modifying the source."""
+        from .repair import repair
+        return repair(self, brief=brief, profile=profile, expected_revision=expected_revision)
+
     def preflight(self, *, profile=None, **kwargs) -> PreflightReport:
         from .brand import preflight_options, read_profile
         options = preflight_options(read_profile(profile)) if profile else {}

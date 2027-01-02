@@ -76,6 +76,38 @@ gsl export art.gsl --format pdf --bleed --out invitation.pdf
 
 `review` runs strict compilation and preflight. It works without a brief too. Use `--variant NAME` to review a named layout. The JSON includes the source revision, trim sizes, diagnostics, and advisory findings. Previews are trimmed PNGs with a 1200 px long edge. Use a new directory for each pass. For a targeted change, edit the named node directly or use `gsl patch art.gsl --ops edits.json --expected-revision HASH --out revised.gsl` with the reported source revision and a JSON array such as `[{"op":"set-prop","node_id":"title","property":"font-size","value":"40pt"}]`.
 
+## Automatically repair a reviewed draft
+
+Use the Python CLI when a brief specifies text spacing or rendered contrast. Keep the original brief and the same brand profile throughout. Use a fresh output filename beside the source so relative assets and imports keep working.
+
+```bash
+gsl repair art.gsl --brief brief.gslbrief --profile gallery.gslbrand --out corrected.gsl
+gsl review corrected.gsl --brief brief.gslbrief --profile gallery.gslbrand --previews final-proof
+```
+
+Omit `--profile` when no profile is supplied. To guard against edits made since a previous review, pass its `revision` as `--expected-revision`. The CLI reviews the default layout. Check other variants separately before delivery.
+
+The command makes up to four correction passes. It first adjusts the second text frame of an explicit spacing rule when that frame has a direct page or layer placement with two literal millimeter coordinates. It then remeasures contrast on the updated layout. It can replace a simple opaque RGB text fill or add a local fill override for inherited color. It reuses a matching brand token from the project when possible. It leaves locked layers, imported nodes, shared definitions, calculated positions, spot and CMYK inks alone.
+
+Every pass recompiles and rechecks the artwork. The JSON records `input_revision`, `attempted_changes` and the last review. Only a passing result creates an output, including an unchanged copy if the draft passed initially. Existing files are never replaced. On failure, inspect the remaining diagnostics. The last attempted revision may differ from the input. Start subsequent edits from the original source and its revision. Check the final preview for visual issues outside the brief, especially new overlaps with unrelated objects.
+
+The Python SDK keeps corrections in memory until the caller chooses to save them.
+
+```python
+from gsl.sdk import GSLProject
+
+draft = GSLProject.open("art.gsl")
+corrected, report = draft.repair(
+    brief="brief.gslbrief", profile="gallery.gslbrand",
+    expected_revision=draft.revision,
+)
+if corrected is not None:
+    corrected.review(brief="brief.gslbrief", profile="gallery.gslbrand",
+                     previews="final-proof")
+else:
+    print(report["diagnostics"])
+```
+
 ## What the brief checks
 
 Exactly one quoted intent and a two-dimensional positive `size` in mm are required. Optional `pages` defaults to one. Each page must match the trim. Optional `bleed` and `safe-inset` are minima in mm and default to zero. The inset applies to visible text frame bounds on all four sides. Optional `min-font-size` defaults to 1pt. Optional `copy` lists exact strings, one per rendered text node, including repeated instances. Use it for discrete fields such as a phone number. Check flowing stories and styled spans separately because they can split into multiple rendered nodes.
