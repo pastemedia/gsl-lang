@@ -2,7 +2,9 @@
 import numpy as np
 from PIL import Image
 
-from .diagnostics import GSLError
+from .diagnostics import Diagnostic, GSLError
+from .exporters.image_layout import placement
+from .subjects import detect
 from .display import node_frames
 from .exporters.image_render import image_path
 from .image_orientation import oriented_copy
@@ -48,21 +50,75 @@ def _suggest(node, detail):
             "detail_fraction": {k: round(v, 4) for k, v in scores.items()}}
 
 
-def crop_suggestions(gir):
-    results = []
+def _fractions(node, subjects, anchor):
+    """Area retained by the same source-to-frame mapping used by exporters."""
+    x, y, w, h = placement(node.source_px_size, node.w_mm, node.h_mm, node.fit, anchor)
+    values = []
+    for subject in subjects:
+        left, top, right, bottom = subject["box"]
+        dx = min(right, (node.w_mm - x) / w) - max(left, -x / w)
+        dy = min(bottom, (node.h_mm - y) / h) - max(top, -y / h)
+        fraction = max(0., dx) * max(0., dy) / ((right - left) * (bottom - top))
+        values.append(round(min(1., fraction), 6))
+    return values
+
+
+def _subject_crop(node, subjects, required):
+    sw, sh = node.source_px_size
+    anchors = ("left", "right") if sw * node.h_mm > sh * node.w_mm else ("top", "bottom")
+    scores = {anchor: _fractions(node, subjects, anchor) for anchor in ("center", *anchors)}
+    current = scores["center"]
+    best = max(scores, key=lambda a: (min(scores[a]), sum(scores[a])))
+    if min(current) == 1:
+        return None
+    if required and min(scores[best]) < 1:
+        return {"fit": "contain", "subject_fraction": scores}
+    if best == "center" or any(new < old for new, old in zip(scores[best], current)):
+        return None
+    return {"anchor": best, "subject_fraction": scores}
+
+
+def inspect_crops(gir, rules, automatic, suggestions, measurements):
+    pending = {}
+    for rule in rules:
+        pending.setdefault((rule.page, rule.target), []).append(rule)
     for page in gir.pages:
         for layer in page.layers:
-            if layer.locked or not layer.visible or layer.opacity <= 0:
+            if not layer.visible or layer.opacity <= 0:
                 continue
             for node, _, _ in node_frames(layer.nodes):
-                if (node.kind != "image" or node.fit != "cover" or node.crop_anchor != "center"
-                        or node.crop_anchor_explicit or not node.source_px_size or min(node.w_mm, node.h_mm) <= 0):
+                if node.kind != "image" or not node.source_px_size or min(node.w_mm, node.h_mm) <= 0:
                     continue
+                required = pending.pop((page.id, node.id), [])
+                editable = (not layer.locked and node.fit == "cover" and node.crop_anchor == "center"
+                            and not node.crop_anchor_explicit)
+                if not required and not (automatic and editable):
+                    continue
+                info = {"page": page.id, "node_id": node.id}
                 try:
-                    suggestion = _suggest(node, _detail(image_path(gir.base_dir, node)))
-                except (GSLError, OSError, ValueError, Image.DecompressionBombError):
-                    # Preflight reports missing or undecodable assets separately.
+                    path = image_path(gir.base_dir, node)
+                    subjects, failures = detect(path, gir.base_dir, required)
+                    if not subjects and not required:
+                        detail = _suggest(node, _detail(path))
+                        if detail:
+                            suggestions.append({**info, **detail})
+                except (GSLError, OSError, ValueError, Image.DecompressionBombError) as exc:
+                    subjects, failures = [], [str(exc)]
+                for failure in failures:
+                    yield Diagnostic("GSL-CROP-001", "error" if required else "warning", failure,
+                                     node.source_span, node.id)
+                if not subjects:
                     continue
-                if suggestion:
-                    results.append({"page": page.id, **suggestion})
-    return results
+                coverage = _fractions(node, subjects, node.crop_anchor)
+                for subject, fraction in zip(subjects, coverage):
+                    measurements.append({**info, **subject, "retained": fraction, "required": bool(required)})
+                if required and min(coverage) < 1:
+                    yield Diagnostic("GSL-CROP-002", "error",
+                                     f"Crop on {page.id} retains only {min(coverage):.1%} of a required subject",
+                                     node.source_span, node.id, "Reframe the image or use fit: contain")
+                if editable and not failures:
+                    proposal = _subject_crop(node, subjects, bool(required))
+                    if proposal:
+                        suggestions.append({**info, **proposal, "required": bool(required)})
+    for page, target in pending:
+        yield Diagnostic("GSL-CROP-001", "error", f"Expected a visible raster image on {page}", node_id=target)

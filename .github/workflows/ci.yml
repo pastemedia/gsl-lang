@@ -18,7 +18,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ghostscript fonts-noto-core fonts-dejavu-core fonts-noto-cjk poppler-utils libpangocairo-1.0-0
-          pip install -e '.[scan,mcp]'
+          pip install -e '.[scan,mcp,vision]'
       - name: Verify wheel outside checkout
         run: |
           python -m pip wheel --no-deps . -w "$RUNNER_TEMP/wheels"

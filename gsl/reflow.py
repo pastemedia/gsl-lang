@@ -79,7 +79,7 @@ def _sized_frames(gir):
             if layer.visible for n, _, _ in node_frames(layer.nodes) if n.w_mm > 0 and n.h_mm > 0}
 
 
-def _review(project, source, brief, profile, seen):
+def _review(project, source, brief, profile, seen, *, auto_layout=True):
     from .sdk import GSLProject
 
     candidate = GSLProject(source, project.base_dir, project.source_path, project.variables,
@@ -87,7 +87,7 @@ def _review(project, source, brief, profile, seen):
     if candidate.revision in seen:
         return None
     try:
-        return candidate, candidate._review_draft(brief=brief, profile=profile, auto_layout=True)
+        return candidate, candidate._review_draft(brief=brief, profile=profile, auto_layout=auto_layout)
     except GSLError:
         return None
 
@@ -189,7 +189,7 @@ def _text_options(project, key, parents, node, fields, minimum):
             yield "fit-text", f"{floor:g}pt", "fit-text"
 
 
-def try_content(project, targets, report, brief, profile, seen):
+def try_content(project, targets, report, brief, profile, seen, *, auto_layout=True):
     """Try one text or image correction. Advisory crops must keep the design passing."""
     from .brief import read_brief
 
@@ -199,9 +199,11 @@ def try_content(project, targets, report, brief, profile, seen):
     crops = {(s["page"], s["node_id"]): s for s in report["crop_suggestions"]}
     for key, (owner, parents, node) in targets.items():
         fields = {d.name: d for d in owner.body if isinstance(d, Declaration)}
-        if report["passed"] and key in crops and "crop-anchor" not in fields:
-            options = [("crop-anchor", crops[key]["anchor"], "smart-crop")]
-        elif node.overflowed:
+        crop = crops.get(key)
+        if crop and (report["passed"] or crop.get("required")) and "crop-anchor" not in fields:
+            options = [("fit", crop["fit"], "smart-crop")] if "fit" in crop else [
+                ("crop-anchor", crop["anchor"], "smart-crop")]
+        elif auto_layout and node.overflowed:
             options = _text_options(project, key, parents, node, fields, minimum)
         else:
             continue
@@ -209,11 +211,11 @@ def try_content(project, targets, report, brief, profile, seen):
             patch = _replacement(project.source, starts, owner, fields, prop, value)
             if not patch:
                 continue
-            checked = _review(project, _apply(project.source, patch), brief, profile, seen)
+            checked = _review(project, _apply(project.source, patch), brief, profile, seen, auto_layout=auto_layout)
             if not checked:
                 continue
             candidate, result = checked
-            if reason == "smart-crop":
+            if reason == "smart-crop" and not crop.get("required"):
                 if not result["passed"]:
                     continue
             elif not _errors(result) < errors:
@@ -224,9 +226,10 @@ def try_content(project, targets, report, brief, profile, seen):
                 continue
             change = {"page": key[0], "node_id": key[1], "reason": reason, "property": prop, "value": value}
             if reason == "smart-crop":
-                if updated.crop_anchor != value:
+                if (updated.fit if prop == "fit" else updated.crop_anchor) != value:
                     continue
-                change["detail_fraction"] = crops[key]["detail_fraction"]
+                metric = "subject_fraction" if "subject_fraction" in crop else "detail_fraction"
+                change[metric] = crop[metric]
             else:
                 change["font_size_pt"] = round(updated.font_size_pt, 3)
             return candidate, result, change

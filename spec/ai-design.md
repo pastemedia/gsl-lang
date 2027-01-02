@@ -157,9 +157,40 @@ image feature {
 }
 ```
 
-Review returns advisory `crop_suggestions` based on the final frame aspect ratio. It measures edge detail and contrast on an orientation-corrected thumbnail, comparing the center with the two ends of the cropped axis. The winning crop must gain at least 15 percentage points of measured detail over center and beat the other end by at least 5 points. These fractions measure visual detail only. A textured background can score higher than a face or logo.
+When no subjects are detected, automatic review returns advisory `crop_suggestions` based on the final frame aspect ratio. It measures edge detail and contrast on an orientation-corrected thumbnail, comparing the center with the two ends of the cropped axis. The winning crop must gain at least 15 percentage points of measured detail over center and beat the other end by at least 5 points. These fractions measure visual detail only. A textured background can score higher than a face or logo.
 
 After required checks pass, repair tries the proposed anchor and verifies the page again. A passing change records `smart-crop` and writes a standard `crop-anchor` property. A rejected suggestion can remain in the report without blocking output. A required contrast check over the image can veto the crop. To keep a chosen composition, set an explicit anchor, including `crop-anchor: center;`. Locked layers and `fit: contain;` or `fit: fill;` images are skipped. Inspect faces, lettering and product edges in the preview. A narrow frame can still cut off important details at every available anchor.
+
+### Protect faces, products and logos
+
+Install local detection with `python -m pip install -e '.[vision]'` from the repository. With `--auto-layout`, the Python reviewer checks editable cover images for frontal faces and, when configured, supported product categories. It prefers crops that retain more of the detected subjects without reducing coverage for any of them. These suggestions are advisory. Detection runs locally and GSL downloads no models.
+
+To require a subject, add a page ID, image ID and detector to the brief. This example assumes a page named `front` with three raster image nodes.
+
+```gsl
+@brief "Preserve all subjects" {
+  size: 130mm 80mm;
+  protect-subject: front portrait face;
+  protect-subject: front motorcycle product;
+  protect-subject: front brand logo "assets/logo.png";
+}
+```
+
+Repeat the rule on an image to require several subjects. On that image GSL runs only the requested detectors. Required checks apply even without `--auto-layout`. Use the same brief for repair, review and checked PDF export.
+
+```bash
+gsl repair art.gsl --brief brief.gslbrief --auto-layout --out corrected.gsl
+gsl review corrected.gsl --brief brief.gslbrief --auto-layout --previews proof
+gsl export corrected.gsl --brief brief.gslbrief --format pdf --out checked.pdf
+```
+
+- `face` uses OpenCV's frontal face cascade. Profile views and small faces may be missed.
+- `logo "assets/logo.png"` and `product "assets/sku.png"` each locate the strongest upright match at multiple scales. Use a detailed, tightly cropped reference within the artwork directory, relative to the GSL source. Logos always need a reference. Rotation, perspective and background changes can prevent matching.
+- `product` without a reference requires [MobileNet-SSD](https://github.com/chuanqi305/MobileNet-SSD). Place trusted copies of `deploy.prototxt` and `mobilenet_iter_73000.caffemodel` together and set `GSL_MOBILENET_SSD` to that directory in the process running GSL. This detects bicycles, boats, bottles, buses, cars, chairs, dining tables, motorcycles, potted plants, sofas and monitors at a confidence threshold of 0.70. Use a reference for a particular item.
+
+The review JSON lists `subjects` with normalized `box` coordinates [left, top, right, bottom] in the oriented source and the fraction of each box `retained` in the frame. For each proposed crop, `subject_fraction` lists coverage by anchor in that image's detection order. Missing required detections, unavailable detectors and invalid references produce `GSL-CROP-001`. A partially cropped required box produces `GSL-CROP-002`. Both block checked export.
+
+Repair tries standard anchors for editable cover images. When no anchor preserves every required box, it tries `fit: contain;`, which can leave space around the image. Explicit anchors and locked layers remain unchanged. Check the rendered proof for false matches, missed details, masks and overlapping artwork. The retained fraction measures framing alone. Use `visible-area` for an additional check on the whole image.
 
 ## Automatically repair a reviewed draft
 

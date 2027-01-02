@@ -8,6 +8,7 @@ from .diagnostics import Diagnostic, GSLError
 from .display import node_frames
 from .spacing import Composition, Frame, Inside, Spacing, composition_issues, inside_issues, spacing_issues
 from .visual import Contrast, VisibleArea, check_contrast, check_visible_area
+from .subjects import Subject
 from .parser import parse_source
 from .preflight import run_preflight
 
@@ -29,6 +30,7 @@ class Brief:
     inside: tuple[Inside, ...] = ()
     visible_area: tuple[VisibleArea, ...] = ()
     allowed_overlaps: frozenset[tuple[str, frozenset[str]]] = frozenset()
+    subjects: tuple[Subject, ...] = ()
 
 
 def read_brief(path: Path) -> Brief:
@@ -56,8 +58,20 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     compositions = []
     inside, visibility = [], []
     allowed = set()
+    subjects = []
     contrast_all = None
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name == "protect-subject":
+            values = decl.values
+            if (len(values) not in (3, 4) or not all(isinstance(v, IdentValue) for v in values[:3])
+                    or values[2].name not in {"face", "product", "logo"}
+                    or (len(values) == 4 and (not isinstance(values[3], StringValue)
+                        or not values[3].value.strip() or values[2].name == "face"))
+                    or (len(values) == 3 and values[2].name == "logo")):
+                reject("Expected page ID, image ID and face, product or logo. Supply a quoted reference for logos", decl)
+            subjects.append(Subject(values[0].name, values[1].name, values[2].name,
+                                    values[3].value if len(values) == 4 else None))
+            continue
         if isinstance(decl, Declaration) and decl.name == "allow-overlap":
             values = decl.values
             if (len(values) != 3 or not all(isinstance(v, IdentValue) for v in values)
@@ -122,7 +136,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                                  first.name, second.name, gap.value, decl.span))
             continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, inside, visible-area, allow-overlap, contrast, contrast-all, clearance, above or left-of", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, inside, visible-area, protect-subject, allow-overlap, contrast, contrast-all, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values
@@ -151,7 +165,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
-                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility), frozenset(allowed))
+                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility), frozenset(allowed), tuple(subjects))
 
 
 def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, palette=None):
@@ -223,7 +237,7 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
     return issues
 
 
-def _evaluate(gir, diagnostics, brief_path, profile_path):
+def _evaluate(gir, diagnostics, brief_path, profile_path, *, automatic=False, crops=None, subjects=None):
     from .brand import preflight_options, read_profile
 
     brief = read_brief(brief_path) if brief_path else None
@@ -233,6 +247,10 @@ def _evaluate(gir, diagnostics, brief_path, profile_path):
     issues = check_brief(brief, gir, report=report, measurements=measurements, visibility=visibility,
                          palette=(profile or {}).get("allowed_colors")) if brief else report.errors + report.warnings
     issues = [*diagnostics, *issues]
+    if automatic or (brief and brief.subjects):
+        from .smart_crop import inspect_crops
+        issues.extend(inspect_crops(gir, brief.subjects if brief else (), automatic,
+                                    crops if crops is not None else [], subjects if subjects is not None else []))
     return brief, profile, measurements, visibility, issues
 
 
@@ -253,7 +271,9 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
     from .ai_design import critique_gir
     from .exporters.raster_exporter import render_raster
 
-    brief, profile, measurements, visibility, issues = _evaluate(gir, diagnostics, brief_path, profile_path)
+    crops, subjects = [], []
+    brief, profile, measurements, visibility, issues = _evaluate(
+        gir, diagnostics, brief_path, profile_path, automatic=auto_layout, crops=crops, subjects=subjects)
     pages = []
     try:
         if previews:
@@ -268,11 +288,9 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
             pages.append(entry)
     except OSError as exc:
         raise GSLError([Diagnostic("GSL-REVIEW-001", "error", str(exc))]) from exc
-    overlaps, preserved, crops = [], [], []
+    overlaps, preserved = [], []
     if auto_layout:
         from .auto_layout import inspect_overlaps
-        from .smart_crop import crop_suggestions
-        crops = crop_suggestions(gir)
         overlaps = inspect_overlaps(gir, brief.inset if brief else 0.,
                                     allowed=brief.allowed_overlaps if brief else (), preserved=preserved)
     return {
@@ -285,6 +303,7 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
         "visible_area": visibility,
         "preserved_overlaps": preserved,
         "crop_suggestions": crops,
+        "subjects": subjects,
         "diagnostics": [d.to_dict() for d in issues] + overlaps,
         "advisory": critique_gir(gir, measured={(m["page"], m["node_id"]) for m in measurements})["findings"],
     }

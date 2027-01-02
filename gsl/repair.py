@@ -9,6 +9,7 @@ from .diagnostics import Diagnostic, GSLError, ExitCode
 from .display import display_list
 from .lowering import nodes
 from .parser import parse_file
+from .subjects import detection_session
 
 
 def _fail(message):
@@ -164,6 +165,7 @@ def _edits(project, report):
     return source, changes
 
 
+@detection_session()
 def repair(project, *, brief=None, profile=None, expected_revision=None, auto_layout=False):
     """Return a separate verified project or None, together with a JSON-ready report."""
     from .sdk import GSLProject
@@ -189,10 +191,11 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
                 changes.extend(reflow_edits)
                 seen.add(current.revision)
                 continue
-        if auto_layout and (report["passed"] or any(d["code"] == "GSL-PRE-020" for d in report["diagnostics"])):
+        if (any(c.get("required") for c in report["crop_suggestions"])
+                or auto_layout and (report["passed"] or any(d["code"] == "GSL-PRE-020" for d in report["diagnostics"]))):
             from .reflow import try_content
             targets, _ = _targets(current)
-            content = try_content(current, targets, report, brief, profile, seen)
+            content = try_content(current, targets, report, brief, profile, seen, auto_layout=auto_layout)
             if content:
                 current, report, change = content
                 changes.append(change)
