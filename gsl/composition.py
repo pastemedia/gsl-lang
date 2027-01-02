@@ -231,7 +231,10 @@ def compose_pages(pages, compiler, doc, document):
             if n.inline_direction:
                 continue
             fields = compiler.layout_fields.get(id(n), {})
-            if ({"hyphens", "hanging-indent", "first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
+            if n.kind == "text" and "fit-text" in fields:
+                from .text_layout import fit_text
+                fit_text(n, fields["fit-text"])
+            elif ({"hyphens", "hanging-indent", "first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
                     & fields.keys() or n.text_align == "justify"):
                 compose(n, compiler, fields, siblings)
             elif n.children:

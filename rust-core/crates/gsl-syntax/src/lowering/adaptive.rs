@@ -178,6 +178,7 @@ fn validate_language(n: &NodeAst) -> Result<(), String> {
 }
 fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<(), String> {
     publishing::navigation::validate(n)?;
+    publishing::fit::validate(n)?;
     if let Some(raw) = get(&n.props, "reading-order") {
         if !raw.bytes().all(|b| b.is_ascii_digit())
             || !matches!(raw.parse::<u32>(), Ok(1..=1000000))

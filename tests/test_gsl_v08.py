@@ -50,6 +50,43 @@ class Layout(unittest.TestCase):
         mark = group.children[0].children[0]
         self.assertEqual((mark.x_mm, mark.y_mm), (45, 25))
 
+    def test_fit_text(self):
+        title, fixed = compile_nodes("""
+          group g { size:60mm 30mm; layout:grid; areas:"title" "fixed";
+            text title {font-size:44pt; fit-text:10pt 1; content:"OPEN STUDIOS"; overflow:error;}
+            text fixed {font-size:14pt; fit-text:10pt; content:"Hi";}
+          }""")[0].children
+        self.assertEqual(title.wrapped_lines, ["OPEN STUDIOS"])
+        self.assertTrue(10 <= title.font_size_pt < 44)
+        self.assertFalse(title.overflowed)
+        self.assertEqual(fixed.font_size_pt, 14)
+        multi = compile_nodes('text t {size:80mm 12mm; font-size:32pt; fit-text:8pt; content:"A\\nB";}')[0]
+        self.assertEqual(multi.wrapped_lines, ["A", "B"])
+        self.assertAlmostEqual(multi.font_size_pt, 12 * 72 / 25.4 / 2 / 1.25, delta=.01)
+
+    def test_fitted_title_pdf_copy(self):
+        import shutil
+        import subprocess
+        from gsl.exporters.pdf_exporter import export_pdf
+        from pypdf import PdfReader
+
+        gir = GSLProject(ART.with_name("areas.gsl").read_text()).compile(strict=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "cover.pdf"
+            export_pdf(gir, pdf)
+            page = PdfReader(pdf).pages[0]
+            self.assertIn("/GSLAnchor", page["/Resources"]["/Font"])
+            if shutil.which("pdftotext"):
+                text = subprocess.check_output(["pdftotext", str(pdf), "-"], text=True)
+                self.assertEqual(text.count("OPEN STUDIOS"), 1)
+
+    def test_fit_text_limits(self):
+        for value in ["0pt", "25pt", "8mm", "9pt 0", "9pt 1.5", "9pt 2 3", "9pt; columns: 2"]:
+            with self.subTest(value=value), self.assertRaises(GSLError):
+                compile_nodes('text t {size:80mm 30mm; content:"Hello"; font-size:24pt; fit-text:' + value + ';}')
+        with self.assertRaisesRegex(GSLError, "cannot fit at"):
+            compile_nodes('text t {size:12mm 2mm; content:"Hello"; font-size:24pt; fit-text:10pt;}')
+
     def test_named_grid(self):
         group = compile_nodes("""group grid {size:100mm 60mm; layout:grid;
             areas:"a a b" "c . b"; gap:2mm; rect b {} rect a {} rect c {} }""")[0]

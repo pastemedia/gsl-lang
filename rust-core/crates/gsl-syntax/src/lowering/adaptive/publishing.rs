@@ -4,6 +4,7 @@ mod cjk;
 mod composition;
 mod contents;
 mod cursive;
+pub(super) mod fit;
 mod hyphenation;
 mod inline;
 pub(super) mod navigation;
@@ -786,6 +787,7 @@ impl Composer {
         let display = get(&n.props, "@elongated")
             .map(str::to_owned)
             .unwrap_or_else(|| transformed(n));
+        self.fit_text(n, &display)?;
         let layout = self.layout(n, &display, wrap_width)?;
         let height = metrics(n)?.1 * layout.starts.len() as f64;
         check_height(n, h, height)?;
@@ -893,6 +895,47 @@ mod tests {
             "@version 0.8; document d {{ page p {{ {body} }} }}"
         ))
     }
+    #[test]
+    fn fit_text_after_placement() {
+        let doc = compile(
+            r#"group g { size:60mm 30mm; layout:grid; areas:"title" "fixed";
+            text title {font-size:44pt; fit-text:10pt 1; content:"OPEN STUDIOS"; overflow:error;}
+            text fixed {font-size:14pt; fit-text:10pt; content:"Hi";}
+        }"#,
+        )
+        .unwrap();
+        let nodes = &doc.pages[0].layers[0].nodes[0].children;
+        assert_eq!(get(&nodes[0].props, "@lines"), Some("OPEN STUDIOS"));
+        let size = metrics(&nodes[0]).unwrap().0;
+        assert!((length("10pt").unwrap()..length("44pt").unwrap()).contains(&size));
+        assert_eq!(metrics(&nodes[1]).unwrap().0, length("14pt").unwrap());
+        let doc =
+            compile("text t {size:80mm 12mm; font-size:32pt; fit-text:8pt; content:\"A\nB\";}")
+                .unwrap();
+        let size = metrics(&doc.pages[0].layers[0].nodes[0]).unwrap().0;
+        assert!((size - 4.8).abs() < 0.004);
+    }
+
+    #[test]
+    fn fit_text_limits() {
+        for value in [
+            "0pt",
+            "25pt",
+            "8mm",
+            "9pt 0",
+            "9pt 1.5",
+            "9pt 2 3",
+            "9pt; columns: 2",
+        ] {
+            assert!(compile(&format!(r#"text t {{size:80mm 30mm; content:"Hello"; font-size:24pt; fit-text:{value};}}"#)).is_err(), "{value}");
+        }
+        assert!(compile(
+            r#"text t {size:12mm 2mm; content:"Hello"; font-size:24pt; fit-text:10pt;}"#
+        )
+        .unwrap_err()
+        .contains("cannot fit at"));
+    }
+
     #[test]
     fn generated_footnote_frames_only_on_pages_with_notes() {
         let doc = compile("text t {size:90mm 8mm; baseline-grid:8mm; paginate:true; span a {content:\"First\u{2028}Middle\u{2028}Last\";footnote:\"Final.\";}} text notes {size:90mm 20mm;footnotes:true;}").unwrap();

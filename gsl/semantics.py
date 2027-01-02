@@ -317,6 +317,9 @@ class SemanticCompiler:
     def remeasure(self, node: GIRNode, *, final=False) -> None:
         fields = self.layout_fields.get(id(node), {})
         if node.kind == "text":
+            # Fit once after grid/flex placement and content resolution.
+            if "fit-text" in fields:
+                return
             auto = keyword(fields, "auto-height", "false", ("true", "false")) == "true"
             if auto:
                 node.h_mm = 0.
@@ -758,6 +761,12 @@ class SemanticCompiler:
                 reject(gn, "Use a frame without shape exclusions for balancing or optical margins")
             composed = use_inline or gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
                        "wrap-gap", "hanging-indent", "first-line-indent", "paragraph-gap"} & decls.keys())
+            if "fit-text" in decls:
+                if (self.gsl_version != "0.8" or inline_run or composed or "content" not in decls
+                        or any(isinstance(s, Node) for s in ast_node.body)
+                        or {"auto-height", "columns", "paginate", "next-frame", "footnote", "footnotes",
+                            "endnote", "endnotes", "toc", "bibliography", "index-list"} & decls.keys()):
+                    reject(gn, "fit-text requires a plain GSL 0.8 content frame with fixed dimensions")
             if not composed and not any(isinstance(s, Node) and s.kind == "span" for s in ast_node.body):
                 rtl = is_rtl(gn.direction, gn.content)
                 if rtl and self.gsl_version == "0.8":

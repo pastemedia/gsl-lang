@@ -102,6 +102,26 @@ By default each axis uses equal fractional tracks inferred from the map. Overrid
 
 The [programme cover](../examples/adaptive/areas.gsl) changes the map and row sizes in its portrait variant while keeping all artwork and text in one source file.
 
+### Automatic text fitting
+
+Use `fit-text` on a plain horizontal text frame whose final width and height are positive. The first value is the minimum size in points. An optional second value limits the number of lines to an integer from 1 to 10000. With no line limit, text may wrap within the available height.
+
+```gsl
+text headline {
+  size: 85mm 16mm;
+  content: "OPEN STUDIOS";
+  font-family: "DejaVu Sans";
+  font-size: 42pt;
+  fit-text: 18pt 1;
+}
+```
+
+The compiler measures the preferred `font-size` after grid or flex placement. If it fits, that size stays unchanged. Otherwise, the compiler tries the minimum and searches between the two sizes to within 0.01pt or 24 iterations. The resolved point size and lines are available in GIR. A frame that cannot fit at the minimum fails compilation even with `overflow: visible`. Enlarge the frame or relax the line limit to preserve the copy. Set a positive minimum no larger than the preferred size.
+
+Use this for standalone titles, labels and variable-length names. Keep automatic height, linked stories, pagination, styled spans, columns, vertical text and paragraph composition features such as balancing and hyphenation on separate frames. Fitting measures advances and line heights. Inspect actual ink and overhangs in the proof. Results depend on available fonts and shaping engines. The string-only WebAssembly compiler estimates widths without a font database.
+
+See the [programme cover](../examples/adaptive/areas.gsl) for a single title fitted to two different grid areas. For searchable reader PDFs, use tagged export with the document language, for example `gsl-cli pdf examples/adaptive/areas.gsl --tagged --language en --out reader.pdf`. Native press output can draw shaped text as outlines. The Python PDF exporter includes ActualText for outlined text in ordinary exports as well.
+
 ## Artboards and components
 
 Define a top-level `@variant square { size: 140mm 140mm; #tiles { columns: repeat(2, 1fr); } }`. Select with `--variant square` on check, compile, render, export, impose or preflight, or use `GSLProject.open(path, variant="square")`. Omitting the variant uses the original source. Overrides replace matching document declarations or explicit properties on named source nodes before component expansion and constraint evaluation.

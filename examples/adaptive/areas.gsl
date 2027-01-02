@@ -18,7 +18,8 @@ document programme {
         content: "OPEN STUDIOS";
         font-family: "DejaVu Sans";
         font-weight: 700;
-        font-size: 8vw;
+        font-size: 52pt;
+        fit-text: 18pt 1;
         fill: #182745;
       }
       text date {

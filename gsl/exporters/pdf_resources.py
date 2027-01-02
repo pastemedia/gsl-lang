@@ -182,7 +182,14 @@ class PageResources:
     inks: dict = field(default_factory=dict)
     blends: set = field(default_factory=set)
     masks: list = field(default_factory=list)
+    anchor: bool = False
 
     def attach(self, writer, page):
         _attach_spot_separations(writer, page, self.inks, self.blends)
         _attach_gradient_masks(writer, page, self.masks)
+        if self.anchor:
+            from .pdf_tags import _anchor_font
+            resources = page["/Resources"]
+            if "/Font" not in resources:
+                resources[NameObject("/Font")] = DictionaryObject()
+            resources["/Font"][NameObject("/GSLAnchor")] = _anchor_font(writer)

@@ -364,6 +364,13 @@
       "default": "Noto Sans",
       "description": "Font family name."
     },
+    "fit-text": {
+      "type": "length",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": null,
+      "description": "Shrink plain text to fit its final frame, with a minimum size in pt and optional maximum line count."
+    },
     "font-size": {
       "type": "length",
       "applies_to": [

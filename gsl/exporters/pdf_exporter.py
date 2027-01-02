@@ -156,7 +156,7 @@ def _draw_node_pdf(
     spot_registry: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
     blend_registry: Optional[set] = None,
     image_ppi: float = DEFAULT_PRESS_PPI,
-    tags=None, parent=None,
+    tags=None, parent=None, untagged_resources=None,
 ) -> None:
     if not node.visible:
         return
@@ -187,9 +187,16 @@ def _draw_node_pdf(
     # Keep the same transform at BDC and EMC so ActualText selection
     # follows the rotated word in readers that use the closing matrix.
     marked = False
+    from .pdf_tags import begin, needs_anchor
     if tags is not None:
-        from .pdf_tags import begin, needs_anchor
         marked = begin(c, tags, node, eff_op, parent)
+    elif untagged_resources is not None and eff_op > 0 and needs_anchor(node):
+        # Shaped titles are outlines. Retain searchable copy without inventing
+        # document structure or requiring a language on an ordinary export.
+        logical = node.reading_text if node.reading_text is not None else node.content
+        c.addLiteral(f"/Span <</ActualText <FEFF{logical.encode('utf-16-be').hex()}>>> BDC")
+        untagged_resources.anchor = True
+        marked = True
     if marked and eff_op > 0 and needs_anchor(node):
         # Poppler needs a text-showing operator inside the ActualText sequence.
         size = node.font_size_pt
@@ -425,6 +432,7 @@ def _draw_node_pdf(
                 spot_registry=spot_registry,
                 blend_registry=blend_registry, image_ppi=image_ppi,
                 tags=None if marked else tags, parent=node,
+                untagged_resources=None if marked else untagged_resources,
             )
 
     if marked:
@@ -445,7 +453,8 @@ def draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources, tags=Non
         for node in layer.nodes:
             _draw_node_pdf(c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
                            plates=gir.plates, alpha_shadings=resources.masks,
-                           spot_registry=resources.inks, blend_registry=resources.blends, image_ppi=image_ppi, tags=tags)
+                           spot_registry=resources.inks, blend_registry=resources.blends, image_ppi=image_ppi, tags=tags,
+                           untagged_resources=resources if tags is None else None)
         c.restoreState()
 
 

@@ -79,6 +79,10 @@ Exactly one quoted intent and a two-dimensional positive `size` in mm are requir
 
 A passing report means the measured checks passed. Free-form intent, additional copy, rotations, clipping, occlusion, and actual contrast over complex backgrounds need visual review. Advisory findings use heuristics and do not block a pass. A declared bleed does not prove that artwork reaches its edge. Check the exported PDF with bleed.
 
+## Fit variable copy without losing words
+
+For a plain title, set a preferred size and a readable lower bound, for example `font-size: 42pt; fit-text: 18pt 1;`. The last number keeps the title on one line. Use `fit-text: 18pt;` to allow wrapping. The frame needs a fixed size or a resolved grid or flex cell. Keep the minimum at or above the brief's `min-font-size`. If the compiler reports that the text cannot fit, give the frame more space or allow more lines. Preserve exact copy. Use linked frames for long articles.
+
 ## Specify spacing that the agent must preserve
 
 Add any number of these rules inside a brief. The Python review command measures the named frames after layout, including nested group translations and rotations. Use a page ID before the pair to restrict the rule to one page. Without it, the two visible IDs must occur together on exactly one page.
