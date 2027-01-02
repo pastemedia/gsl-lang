@@ -190,3 +190,33 @@ Use a sized group with `layout: grid;` and `areas: "title title date" "image ima
 | Book | Confirm binding, trim, inner margins, chapter openings and printer cover dimensions. Keep interior pages in reading order. | Check pagination, contents, references, widows, orphans and font embedding. Build the cover separately using confirmed spine width. |
 
 More source examples in the repository include [large format](../examples/briefs/flex.gsl), [linked editorial pages](../examples/adaptive/journal.gsl), [responsive poster](../examples/adaptive/poster.gsl) and [multilingual artwork](../examples/multilingual/label.gsl). See the [language reference](gsl-0.8.md) for supported constructs and native compiler differences.
+
+## Connect a local MCP client
+
+Install the optional server from the repository with `python -m pip install -e '.[mcp]'`. For an assistant that supports local MCP over standard input and output, configure one server per job. Replace the example paths with absolute paths to your installed Python and project files. Omit both profile arguments for projects without a brand profile.
+
+```json
+{
+  "mcpServers": {
+    "gsl": {
+      "command": "/path/to/gsl-lang/.venv/bin/python",
+      "args": [
+        "-m", "gsl.mcp_server",
+        "/path/to/gsl-lang/examples/briefs/invitation.gsl",
+        "--brief", "/path/to/gsl-lang/examples/briefs/exhibition.gslbrief",
+        "--profile", "/path/to/gsl-lang/examples/briefs/gallery.gslbrand"
+      ]
+    }
+  }
+}
+```
+
+Use trusted projects. The server runs with your local file permissions and resolves imports and assets like the CLI. It opens no network listener. The connected assistant can receive design text, file locations, brand data and page images. Check your client's data handling before connecting confidential work.
+
+1. Call `gsl_design` for the source, original brief, optional profile and revision. For a new job, an agent with file access can first create the brief and draft using the examples above.
+2. Call `gsl_review` after each save. Inspect diagnostics, measurements and advisory findings. If the revision differs from your copy, read the design again.
+3. Call `gsl_preview` with `page` starting at 1 and `expected_revision` from review. Inspect each returned PNG.
+4. Call `gsl_repair` with the same `expected_revision`. When `source` is present, compare it with the draft and call `gsl_preview` with `repaired: true` and the original revision to inspect the proposed result. A null source means some required checks remain unresolved.
+5. The tools leave project files unchanged. Save the selected source using the agent's file editor or return it to the user. Review the saved version before export.
+
+The revision tracks the main source only. Each call reads the current project and a repaired preview recomputes the proposal. Keep imports, assets, fonts, brief and profile stable during comparisons.

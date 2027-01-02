@@ -26,6 +26,7 @@ dependencies = [
 
 [project.optional-dependencies]
 scan = ["zxing-cpp>=3.0,<4"]
+mcp = ["mcp>=1.12,<2"]
 
 [project.scripts]
 gsl = "gsl.cli:main"
