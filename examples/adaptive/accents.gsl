@@ -1,0 +1,20 @@
+@version 0.8;
+document accents {
+  size: 140mm 108mm;
+  page specimen {
+    text welcome { reading-order: 1;
+      at: 10mm 10mm; size: 120mm 25mm;
+      language: "ar"; direction: rtl; font-family: "DejaVu Sans"; font-size: 32pt;
+      span first { content: "بِ"; fill: #163954; }
+      span middle { content: "داية"; font-weight: 700; font-family: "Noto Naskh Arabic"; fill: #a33c18; }
+    }
+    text board {
+      at: 10mm 37mm; size: 120mm 60mm; reading-order: 2;
+      first-line-indent: 8mm; baseline-grid: 9mm; paragraph-gap: 4mm;
+      direction: auto; font-family: "DejaVu Sans"; font-size: 19pt;
+      span english { language: "en"; content: "Welcome to the library"; fill: #163954; }
+      span arabic { language: "ar"; content: " أهلا وسهلا بكم"; fill: #a33c18; }
+      span french { language: "fr"; content: " Bienvenue à la bibliothèque"; fill: #163954; }
+    }
+  }
+}

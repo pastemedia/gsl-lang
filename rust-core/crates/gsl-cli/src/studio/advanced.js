@@ -830,6 +830,24 @@ const advanced = (() => {
       return value === strings[i] ? [] : [prop(c, "content", quote(value))];
     });
   }
+  // An unexpected script warrants review. A script alone cannot identify a language.
+  const scripts = [
+    ["Arab", "Arabic", /\p{Script=Arabic}/u],
+    ["Hebr", "Hebrew", /\p{Script=Hebrew}/u],
+    ["Deva", "Devanagari", /\p{Script=Devanagari}/u],
+    ["Beng", "Bengali", /\p{Script=Bengali}/u],
+    ["Cyrl", "Cyrillic", /\p{Script=Cyrillic}/u],
+    ["Grek", "Greek", /\p{Script=Greek}/u],
+  ];
+  function unexpectedScript(text, tag) {
+    if (!tag || !Intl.Locale) return null;
+    let expected;
+    try { expected = new Intl.Locale(tag).maximize().script; }
+    catch { return null; }
+    if (!expected) return null;
+    const letters = (text || "").replace(/[^\p{L}]/gu, "");
+    return scripts.find(([code, , pattern]) => code !== expected && pattern.test(letters))?.[1];
+  }
   function languageValue(tag) {
     requireThat(/^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i.test(tag) && !/^und(-|$)/i.test(tag),
       "Enter a defined language tag such as ar, he or en-GB.");
@@ -917,7 +935,7 @@ const advanced = (() => {
       return save("alt", quote(alt));
     });
     if (fix === "language") return options("Language of " + b.id, [
-      ["language", "Language tag", "text", ""],
+      ["language", "Language tag", "text", raw(b, "language").slice(1, -1)],
     ], v => save("language", languageValue(v.language.trim())));
     return options("Improve contrast of " + b.id, [
       ["fill", "Suggested text colour", "color", fix],
@@ -1000,6 +1018,8 @@ const advanced = (() => {
         if (!n.inline_direction && (run.missing_glyphs || n.children?.some(c => c.text?.missing_glyphs)))
           add(n, "Choose a font covering every character.", "font");
         if (/^und(-|$)/i.test(n.language)) add(n, "Set a defined text language.", "language");
+        const script = !n.inline_direction && n.text && unexpectedScript(reading, n.language);
+        if (script) add(n, "Review " + n.language + " for " + script + " text.", "language");
         if (run.direction === "rtl" && !n.language) add(n, "Check that the document language matches this RTL text.", "language");
       }
     }
@@ -1021,19 +1041,25 @@ const advanced = (() => {
             continue;
           }
           const authored = new Map(children(frame).filter(b => b.kind === "span").map(b => [b.id, b]));
-          const seen = new Set(), missing = new Set();
+          const seen = new Set(), missing = new Set(), languages = new Set();
           for (const c of n.children) {
             const id = c.id.replace(/__\d+$/, "");
             if (c.text.missing_glyphs && authored.has(id) && !missing.has(id)) {
               add(n, "Choose a font for missing characters in " + id + ".", "font", authored.get(id));
               missing.add(id);
             }
+            if (!languages.has(id) && authored.has(id)) {
+              const script = unexpectedScript(c.text.content, c.language);
+              if (script || /^und(-|$)/i.test(c.language) || (!c.language && c.text.direction === "rtl")) {
+                const note = script ? "Review " + c.language + " for " + script + " text in " : "Check the language of span ";
+                add(n, note + id + ".", "language", authored.get(id));
+                languages.add(id);
+              }
+            }
             if (seen.has(id)) continue;
             seen.add(id);
             const span = authored.get(id);
             if (!span) continue;
-            if (/^und(-|$)/i.test(c.language) || (!c.language && c.text.direction === "rtl"))
-              add(n, "Check the language of span " + id + ".", "language", span);
             const result = contrast({ ...n, fill: c.fill }, behind);
             const size = Math.round(c.text.font_size_pt * 1000) / 1000;
             const minimum = size >= 18 || (c.text.font_weight >= 700 && size >= 14) ? 3 : 4.5;

@@ -19,6 +19,27 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_joining_stroke_with_overlapping_contours(self):
+        from gsl.publishing import _stroke_centre
+        stroke = [(-.1, 1), (.02, -1)]
+        overlap = stroke + [(-.6, 1), (-.5, -1), (-.03, 1), (0, -1)]
+        counter = [(-.3, 1), (-.22, -1)] + stroke
+        self.assertAlmostEqual(_stroke_centre([stroke, overlap, []]), -.04)
+        self.assertAlmostEqual(_stroke_centre([stroke, counter, stroke]), -.04)
+        self.assertIsNone(_stroke_centre([counter] * 3))
+
+    def test_styled_grid_and_indent_constraints(self):
+        for setting in ("first-line-indent:40mm", "paragraph-gap:-1mm", "baseline-grid:5mm"):
+            with self.assertRaises(GSLError):
+                project(f'text t {{size:40mm 50mm; {setting}; span s {{font-size:20pt; content:"Test";}}}}').compile(True)
+        doc = project('text t {size:42mm 80mm; first-line-indent:20mm; baseline-grid:10mm; '
+                      'font-family:"DejaVu Sans"; font-size:12pt; '
+                      'span a {content:"hello ";} span b {content:"world"; font-size:18pt;}}').compile(True)
+        a, b = doc.pages[0].layers[0].nodes[0].children
+        self.assertEqual((a.x_mm, b.x_mm), (20, 0))
+        baseline = lambda c: c.y_mm + .85 * c.font_size_pt * 25.4 / 72
+        self.assertAlmostEqual(baseline(b) - baseline(a), 10)
+
     def test_grid_clearance_and_paragraphs(self):
         doc = GSLProject.open(BOOK).compile(True)
         self.assertEqual([p.layers[0].nodes[0].x_mm for p in doc.pages], [13, 10, 13])

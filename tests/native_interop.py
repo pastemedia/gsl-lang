@@ -35,6 +35,71 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_multilingual_mixed_paragraph_retains_span_languages(self):
+        source = '''@version 0.8; document d {size:100mm 80mm; page p {
+          text flow {size:42mm 70mm; at:10mm 10mm; baseline-grid:10mm; first-line-indent:20mm;
+            font-family:"DejaVu Sans"; font-size:12pt;
+            span a {language:"en"; content:"hello ";}
+            span b {language:"fr"; content:"monde"; font-size:18pt;}
+          }
+        }}'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "mixed.gsl"
+            src.write_text(source)
+            out = src.with_suffix(".pdf")
+            project = GSLProject.open(src)
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    native("pdf", src, "--tagged", "--language", "en", "--out", str(out))
+                else:
+                    doc = project.compile(True)
+                    project.export_pdf(out, tagged=True, language="en")
+                a, b = doc.pages[0].layers[0].nodes[0].children
+                self.assertEqual((a.x_mm, b.x_mm), (20, 0))
+                self.assertAlmostEqual(b.y_mm - a.y_mm + (b.font_size_pt - a.font_size_pt) * .85 * 25.4 / 72, 10)
+                root = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]["/K"]
+                if isinstance(root, list):
+                    root = root[0].get_object()
+                para = root["/K"][0].get_object()["/K"][0].get_object()
+                self.assertNotIn("/Lang", para)
+                self.assertEqual([s.get_object()["/Lang"] for s in para["/K"]], ["en", "fr"])
+
+    def test_complex_join_and_multilingual_grid(self):
+        src = ROOT / "examples/adaptive/accents.gsl"
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "accents.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "en", "--out", str(out))
+                else:
+                    doc = GSLProject.open(src).compile(True)
+                    export_pdf(doc, out, language="en", tagged=True, pdf_ua=bool(validator), ua_validator=validator)
+                word, board = doc.pages[0].layers[0].nodes
+                first, rest = word.children
+                self.assertEqual(first.content, "بِ")
+                self.assertAlmostEqual(rest.x_mm + rest.w_mm, first.x_mm, places=4)
+                if shutil.which("fc-match") and all(subprocess.check_output(
+                        ["fc-match", "-f", "%{family}", name], text=True) == name
+                        for name in ("DejaVu Sans", "Noto Naskh Arabic")):
+                    # The kasra cuts through the same scan line as the joining stroke.
+                    self.assertAlmostEqual(rest.y_mm - first.y_mm, .27, delta=.08)
+                english, arabic, french = [c for c in board.children if c.paragraph_direction]
+                self.assertEqual([english.x_mm, french.x_mm], [8, 8])
+                self.assertAlmostEqual(arabic.x_mm + arabic.w_mm, 112, places=4)
+                continuation = next(c for c in board.children if c.content == "بكم")
+                self.assertAlmostEqual(continuation.x_mm + continuation.w_mm, 120, places=4)
+                self.assertEqual([english.y_mm, arabic.y_mm, continuation.y_mm, french.y_mm], [0, 18, 27, 45])
+                root = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]["/K"]
+                if isinstance(root, list):
+                    root = root[0].get_object()
+                paragraphs = [ref.get_object() for ref in root["/K"][0].get_object()["/K"]]
+                self.assertEqual([p["/Lang"] for p in paragraphs], ["ar", "en", "ar", "fr"])
+                self.assertEqual("".join(s.get_object()["/ActualText"] for s in paragraphs[0]["/K"]), "بِداية")
+
     def test_multilingual_paragraphs_and_cursive_strokes(self):
         src = ROOT / "examples/adaptive/crossings.gsl"
         project = GSLProject.open(src)

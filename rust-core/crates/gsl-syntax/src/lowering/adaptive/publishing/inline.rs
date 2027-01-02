@@ -100,6 +100,15 @@ fn positions(line: &[Piece], rtl: bool) -> Vec<f64> {
 impl Composer {
     pub(super) fn inline(&mut self, n: &mut NodeAst) -> Result<(), String> {
         let [w, h] = dimensions(n)?;
+        let value = |key| composition::nonnegative(get(&n.props, key).unwrap_or("0mm"));
+        let indent = value("first-line-indent")?;
+        let mut paragraph_gap = value("paragraph-gap")?;
+        let grid = get(&n.props, "baseline-grid")
+            .map(composition::nonnegative)
+            .transpose()?;
+        if indent > 0. && indent >= w {
+            return Err("First-line indent must fit the frame".into());
+        }
         let mut lines: Vec<Vec<Piece>> = vec![Vec::new()];
         let mut word_start = 0;
         let (mut used, mut space) = (0., 0.);
@@ -125,6 +134,13 @@ impl Composer {
             let text = transformed(&run);
             story.push_str(&text);
             runs.push((span_id, direction, run, size, step, story.len()));
+        }
+        let largest = runs.iter().map(|r| r.3).fold(metrics(n)?.0, f64::max);
+        if let Some(step) = grid {
+            if step <= 0. || step + 1e-9 < largest {
+                return Err("Baseline interval must fit the largest span".into());
+            }
+            paragraph_gap = (paragraph_gap / step - 1e-9).ceil() * step;
         }
         // The style of the first scalar owns an entire grapheme, even if a
         // source boundary lands inside a combining or emoji sequence.
@@ -286,7 +302,12 @@ impl Composer {
                 if space > 0. || breaks.contains(&start) {
                     word_start = lines.last().unwrap().len();
                 }
-                if w > 0. && word_start > 0 && used + space + width > w {
+                let inset = if paragraph_lines.last().unwrap().0 == lines.len() - 1 {
+                    indent
+                } else {
+                    0.
+                };
+                if w > 0. && word_start > 0 && used + space + width > w - inset {
                     // Carry all adjacent styled fragments of the unbroken word.
                     wrapped.insert(lines.len() - 1);
                     let mut carry = lines.last_mut().unwrap().split_off(word_start);
@@ -350,6 +371,9 @@ impl Composer {
         let justify = get(&n.props, "text-align") == Some("justify");
         for (i, mut line) in lines.into_iter().enumerate() {
             if let Some(&base) = paragraphs.get(&i) {
+                if i > 0 {
+                    y += paragraph_gap;
+                }
                 rtl = base;
                 paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
             }
@@ -360,13 +384,22 @@ impl Composer {
                 "end" if !rtl => 1.,
                 _ => 0.,
             };
-            let max = line.iter().map(|r| r.size).fold(0., f64::max);
+            let inset = if paragraphs.contains_key(&i) {
+                indent
+            } else {
+                0.
+            };
+            let max = if grid.is_some() {
+                largest
+            } else {
+                line.iter().map(|r| r.size).fold(0., f64::max)
+            };
             let height = line
                 .iter()
                 .map(|r| r.step)
                 .reduce(f64::max)
                 .unwrap_or(metrics(n)?.1);
-            let spare = (w - line.iter().map(|r| r.gap + r.width).sum::<f64>()).max(0.);
+            let spare = (w - inset - line.iter().map(|r| r.gap + r.width).sum::<f64>()).max(0.);
             let gaps = line.iter().skip(1).filter(|r| r.gap > 0.).count();
             let shift = if justify && wrapped.contains(&i) && gaps > 0 {
                 for part in line.iter_mut().skip(1).filter(|r| r.gap > 0.) {
@@ -376,6 +409,7 @@ impl Composer {
             } else {
                 spare * align
             };
+            let shift = shift + if rtl { 0. } else { inset };
             let xs = positions(&line, rtl);
             for (mut part, x) in line.into_iter().zip(xs) {
                 if let Some(base) = paragraph_start.take() {
@@ -392,7 +426,7 @@ impl Composer {
                 );
                 n.children.push(part.node);
             }
-            y += height;
+            y += grid.unwrap_or(height);
         }
         if let Some(last) = n.children.last_mut() {
             let text = format!(
@@ -402,7 +436,12 @@ impl Composer {
             set(&mut last.props, "@reading", text);
         }
         check_height(n, h, y)?;
-        n.props.retain(|p| p.key != "text-align");
+        n.props.retain(|p| {
+            !matches!(
+                p.key.as_str(),
+                "text-align" | "paragraph-gap" | "first-line-indent" | "baseline-grid"
+            )
+        });
         set(
             &mut n.props,
             "@inline",

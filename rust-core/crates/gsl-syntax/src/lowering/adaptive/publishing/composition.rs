@@ -18,7 +18,7 @@ fn visual_words(words: &[String], rtl: bool) -> Vec<usize> {
     BidiInfo::reorder_visual(&levels)
 }
 
-fn nonnegative(raw: &str) -> Result<f64, String> {
+pub(super) fn nonnegative(raw: &str) -> Result<f64, String> {
     let v = length(raw)?;
     if v.is_finite() && v >= 0. {
         Ok(v)

@@ -100,6 +100,8 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 ### Bidirectional text and accessibility
 
+Try [Accents](examples/adaptive/accents.gsl) for Arabic joins beside vowel marks, direction-aware first-line indents and a multilingual baseline grid. Studio’s **Accessibility** panel can flag text whose script differs from its language tag.
+
 Open [Crossings](examples/adaptive/crossings.gsl) to see cursive stroke alignment across three typefaces and automatic direction changes between English, Arabic and French paragraphs.
 
 Open [Faces](examples/adaptive/faces.gsl) in Studio to change fonts and weights inside Arabic and Latin words. Try [Context](examples/adaptive/context.gsl) for Arabic joining and Latin ligatures across colour changes, plus Japanese line wrapping.

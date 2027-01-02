@@ -382,6 +382,22 @@ impl Tags {
                 self.paragraph = Some((id.into(), idx));
             }
             parent = self.paragraph.as_ref().unwrap().1;
+            // Without a frame language, promote a common span language.
+            // As soon as spans disagree, leave language on the spans alone.
+            if group["language"].is_null() {
+                let paragraph = &mut self.elements[parent];
+                let language = v["language"].as_str();
+                if paragraph.children.is_empty() {
+                    paragraph.language = language.map(str::to_owned);
+                } else if !paragraph
+                    .language
+                    .as_deref()
+                    .zip(language)
+                    .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                {
+                    paragraph.language = None;
+                }
+            }
             "Span".into()
         } else if let Some((table, rank)) = paint.table {
             let cell = &v["cell"];

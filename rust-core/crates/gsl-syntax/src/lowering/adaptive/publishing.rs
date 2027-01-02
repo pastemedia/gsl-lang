@@ -371,7 +371,9 @@ impl Composer {
                 || columns.is_some()
                 || linked
                 || paginate
-                || composition_fields
+                || n.props
+                    .iter()
+                    .any(|p| matches!(p.key.as_str(), "hyphens" | "wrap-around" | "wrap-gap"))
             {
                 return Err("Use spans in a single plain frame without content".into());
             }

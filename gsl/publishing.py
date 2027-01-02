@@ -623,12 +623,29 @@ def _font_edges(runs, story, graphemes, edges):
     return joins
 
 
+def _stroke_centre(samples):
+    """Find the one continuous stroke after applying nonzero winding."""
+    def bands(hits):
+        winding = 0
+        for y, delta in sorted(hits, key=lambda hit: hit[0]):
+            if not winding:
+                top = y
+            winding += delta
+            if not winding and top >= -.35 and y <= .15 and .008 <= y - top <= .24:
+                yield (top + y) / 2
+
+    outer, middle, inner = (list(bands(hits)) for hits in samples)
+    neighbours = outer + inner
+    candidates = [y for y in middle if any(abs(y - other) <= .025 for other in neighbours)]
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def _stroke_centres(ctx, line, pc, size_mm):
     """Measure unambiguous joining strokes just inside the two advance edges."""
     pc.layout_path(ctx, line)
     width = line.get_size()[0] / 131072
     baseline = line.get_baseline() / 131072
-    hits = [[], []]
+    hits = [[[], [], []], [[], [], []]]
     first = previous = (0., 0.)
     for op, points in ctx.copy_path_flat():
         if op == 0:
@@ -636,19 +653,13 @@ def _stroke_centres(ctx, line, pc, size_mm):
             continue
         x, y = previous
         u, v = first if op == 3 else (points[0] / 128, points[1] / 128 - baseline)
-        for side, at in enumerate((.012, width - .012)):
-            if (x <= at) != (u <= at):
-                hits[side].append(y + (v - y) * (at - x) / (u - x))
+        for i, inset in enumerate((.006, .012, .024)):
+            for side, at in enumerate((inset, width - inset)):
+                if (x <= at) != (u <= at):
+                    hits[side][i].append((y + (v - y) * (at - x) / (u - x), 1 if u > x else -1))
         previous = u, v
 
-    def centre(ys):
-        if len(ys) == 2:
-            a, b = sorted(ys)
-            if -.35 <= a <= b <= .15 and b - a <= .24:
-                return (a + b) * .5 * size_mm
-        return None
-
-    return tuple(map(centre, hits))
+    return tuple(None if y is None else y * size_mm for y in map(_stroke_centre, hits))
 
 
 def _context_width(run, whole, start, end, direction):
@@ -682,6 +693,18 @@ def inline(node, runs, compiler):
     if node.content or node.text_columns > 1:
         reject(node, "Use spans in a single plain frame without content")
     import regex
+    from .composition import length
+    fields = compiler.layout_fields[id(node)]
+    indent = length(compiler, node, fields, "first-line-indent")
+    paragraph_gap = length(compiler, node, fields, "paragraph-gap")
+    grid = length(compiler, node, fields, "baseline-grid")
+    largest = max([node.font_size_pt] + [run.font_size_pt for run in runs])
+    if indent and indent >= node.w_mm:
+        reject(node, "First-line indent must fit the frame")
+    if "baseline-grid" in fields:
+        if grid <= 0 or grid + 1e-9 < largest * 25.4 / 72:
+            reject(node, "Baseline interval must fit the largest span")
+        paragraph_gap = math.ceil(paragraph_gap / grid - 1e-9) * grid
     story = "".join(r.content for r in runs)
     paragraphs = re.split(r"\r\n|[\r\n\x85\u2029]", story)
     rtl = is_rtl(node.direction, paragraphs[0])
@@ -765,7 +788,8 @@ def inline(node, runs, compiler):
                 continue
             if space or start in breaks:
                 word_start = len(lines[-1])
-            if node.w_mm and word_start and used + space + width > node.w_mm:
+            inset = indent if len(lines) - 1 in paragraph_lines else 0.
+            if node.w_mm and word_start and used + space + width > node.w_mm - inset:
                 # A change of style inside a word does not create a break.
                 wrapped.add(len(lines) - 1)
                 carry = lines[-1][word_start:]
@@ -784,17 +808,22 @@ def inline(node, runs, compiler):
     paragraph_start = None
     for i, line in enumerate(lines):
         if i in paragraph_lines:
+            if i:
+                y += paragraph_gap
             rtl = paragraph_lines[i]
             paragraph_start = "rtl" if rtl else "ltr"
-        size = max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
+        inset = indent if i in paragraph_lines else 0.
+        size = largest if grid else max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
         extent = sum(gap + width for _, _, gap, width, *_ in line)
-        spare = max(0., node.w_mm - extent)
+        spare = max(0., node.w_mm - inset - extent)
         shift = spare * {"center": .5, "right": 1, "start": rtl, "justify": rtl, "end": not rtl}.get(node.text_align, 0)
         gaps = sum(part[2] > 0 for part in line[1:])
         if i in wrapped and node.text_align == "justify" and gaps:
             line = [line[0]] + [(r, word, gap + spare / gaps if gap else 0., width, direction, reading, context)
                                 for r, word, gap, width, direction, reading, context in line[1:]]
             shift = 0.
+        if not rtl:
+            shift += inset
         positions = _inline_positions(node, line, rtl)
         for (run, word, _, width, direction, reading, context), x in zip(line, positions):
             if len(node.children) >= 50000:
@@ -808,7 +837,7 @@ def inline(node, runs, compiler):
             compiler._layout_text_node(fragment)
             fragment.w_mm = width
             node.children.append(fragment)
-        y += max((line_mm(r) for r, *_ in line), default=line_mm(node))
+        y += grid or max((line_mm(r) for r, *_ in line), default=line_mm(node))
     if node.children:
         node.children[-1].reading_text += pending
     if node.h_mm and y > node.h_mm and node.overflow == "error":

@@ -732,8 +732,7 @@ class SemanticCompiler:
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
             spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
             if spans:
-                if {"hyphens", "baseline-grid", "wrap-around", "wrap-gap", "first-line-indent",
-                    "paragraph-gap", "next-frame", "paginate", "columns"} & decls.keys():
+                if {"hyphens", "wrap-around", "wrap-gap", "next-frame", "paginate", "columns"} & decls.keys():
                     reject(gn, "Use spans in a single plain frame without content")
                 runs = []
                 for span in spans:

@@ -230,6 +230,21 @@ def exercise(page):
     save()
     assert 'content: "Office\u2029Middle\u2029End";' in editor.input_value()
 
+    page.select_option("#templateSelect", "Accents")
+    page.locator("#canvasFrame #first__0").wait_for()
+    editor.fill(editor.input_value().replace('span arabic { language: "ar"', 'span arabic { language: "en"')
+                .replace("#163954", "#143052"))
+    page.locator('#canvasFrame #first__0[fill="#143052"]').wait_for()
+    page.click("#accessibility")
+    page.locator("#accessReview .accessFix", has_text="Fix arabic language").click()
+    expect(page.locator('[name="language"]')).to_have_value("en")
+    page.fill('[name="language"]', "ar")
+    save()
+    assert 'span arabic { language: "ar"' in editor.input_value()
+    page.click("#accessibility")
+    expect(page.locator("#accessReview .accessFix", has_text="Fix arabic language")).to_have_count(0)
+    page.keyboard.press("Escape")
+
 
 def main():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

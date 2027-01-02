@@ -225,6 +225,14 @@ def attach(writer, records, language, title, pdf_ua=False):
                     if parent.language:
                         paragraph.get_object()[Name("/Lang")] = Text(parent.language)
                     ordered.append((parent.reading_order, paragraph, parent))
+                # Promote a common span language only when the author left
+                # the frame language open. Mixed paragraphs keep local tags.
+                if not parent.language:
+                    elem = paragraph.get_object()
+                    if not elem["/K"] and node.language:
+                        elem[Name("/Lang")] = Text(node.language)
+                    elif elem.get("/Lang", "").lower() != (node.language or "").lower():
+                        elem.pop("/Lang", None)
                 container = paragraph
             if node.cell:
                 r, _, rs, cs = node.cell

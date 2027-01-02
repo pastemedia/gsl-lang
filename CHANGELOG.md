@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Improved cursive joining around vowel marks and overlapping outlines. Styled frames now support direction-aware indents, paragraph gaps and baseline grids.
+- Added Studio language review for six scripts and paragraph language tags for uniformly tagged spans in PDF exports.
 - Aligned connecting strokes across typefaces using glyph outlines in Rust and Python. Styled frames now resolve automatic direction per paragraph and preserve it in tagged PDFs.
 - Added Studio repairs for individual invisible paragraphs and stricter PDF/UA checks for text containing only invisible characters.
 - Added Unicode joining across font and weight changes, separate ligatures for different fonts and explicit Unicode line breaks in styled frames.
