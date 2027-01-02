@@ -30,9 +30,28 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual([group.children[i].x_mm for i in (0, 2, 4, 9)], expected)
             self.assertEqual([group.children[i].y_mm for i in (0, 2, 4, 9)], [3, 11, 8, 11])
         for bad in (story.replace("20mm 20mm", "20mm 12mm"), story.replace("center", "justify"),
-                    story.replace("center", "start; paginate:true")):
+                    story.replace("center", "start; paginate:true;next-frame:b")):
             with self.subTest(bad=bad), self.assertRaises(GSLError):
                 project(bad).compile(True)
+
+    def test_linked_ruby_skips_short_frames(self):
+        story = """text a {size:8mm 10mm; writing-mode:vertical-lr; font-size:5mm; next-frame:b;
+                    span pre {content:"朝の";} span word {content:"東京";ruby:"とうきょう";}}
+                    text b {size:8mm 10mm;next-frame:c;} text c {size:8mm 14mm;}"""
+        frames = project(story).compile(True).pages[0].layers[0].nodes
+        self.assertEqual([len(f.children) for f in frames], [2, 0, 7])
+        self.assertEqual(frames[2].children[0].id, "word__2")
+        for bad in (story.replace("14mm", "10mm"), story.replace("next-frame:b", "paginate:true"),
+                    story.replace("next-frame:b", "paginate:true;next-frame:b")):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                project(bad).compile(True)
+
+    def test_vertical_plain_pagination(self):
+        story = """text t {size:5mm 10mm; writing-mode:vertical-rl; font-size:5mm;
+                           paginate:true; content:"がきくけこ";}"""
+        pages = project(story).compile(True).pages
+        self.assertEqual(["".join(g.content for g in page.layers[0].nodes[0].children)
+                          for page in pages], ["がき", "くけ", "こ"])
 
     def test_vertical_columns_and_limits(self):
         frame = 'text t {size:40mm 15mm; font-size:5mm; writing-mode:vertical-lr; content:"がきく。";}'

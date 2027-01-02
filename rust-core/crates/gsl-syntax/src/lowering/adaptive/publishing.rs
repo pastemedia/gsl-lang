@@ -368,7 +368,18 @@ impl Composer {
             }
         }
         if grid {
-            return cjk::compose(n, &mode);
+            if get(&n.props, "next-frame").is_some() {
+                if n.id.is_empty() || get(&n.props, "paginate").is_some_and(|v| v != "false") {
+                    return Err("Use a named linked CJK story without pagination".into());
+                }
+                set(&mut n.props, "@grid-mode", mode);
+                return Ok(());
+            }
+            let breaks = cjk::compose(n, &mode, &mut [])?;
+            if !breaks.is_empty() {
+                self.inline_breaks.insert(n.id.clone(), breaks);
+            }
+            return Ok(());
         }
         if n.children.is_empty() {
             apply_kerning(n)?;
@@ -695,7 +706,12 @@ impl Composer {
                     name = next;
                     visited += 1;
                 }
-                self.inline(source, &mut targets)?;
+                if let Some(mode) = get(&source.props, "@grid-mode").map(str::to_owned) {
+                    source.props.retain(|p| p.key != "@grid-mode");
+                    cjk::compose(source, &mode, &mut targets)?;
+                } else {
+                    self.inline(source, &mut targets)?;
+                }
                 for frame in std::iter::once(source).chain(targets) {
                     frame
                         .props

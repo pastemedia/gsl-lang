@@ -814,7 +814,10 @@ class SemanticCompiler:
                     from .cjk import compose_grid
                     if self.gsl_version != "0.8" or incompatible & decls.keys():
                         reject(gn, "Use a fixed GSL 0.8 text frame for CJK composition")
-                    compose_grid(gn, runs, self, mode)
+                    if "next-frame" in decls:
+                        gn.writing_mode = mode
+                    else:
+                        compose_grid(gn, runs, self, mode)
                 else:
                     for run in runs:
                         mark_span(run, self)

@@ -592,7 +592,13 @@ def thread_frames(pages, compiler, numbered=False):
                 visited.add(name)
                 name = links[name]
                 targets.append(frames[name])
-            inline(frames[head], compiler.linked_spans[id(frames[head])], compiler, targets)
+            source = frames[head]
+            runs = compiler.linked_spans[id(source)]
+            if source.writing_mode:
+                from .cjk import compose_grid
+                compose_grid(source, runs, compiler, source.writing_mode, targets)
+            else:
+                inline(source, runs, compiler, targets)
             continue
         remaining = frames[name].content
         while name in links:

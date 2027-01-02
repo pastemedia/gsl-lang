@@ -27,8 +27,8 @@ fn incompatible(n: &NodeAst) -> bool {
         matches!(
             p.key.as_str(),
             "columns"
-                | "paginate"
-                | "next-frame"
+                | "widows"
+                | "orphans"
                 | "wrap-around"
                 | "wrap-gap"
                 | "footnote"
@@ -47,11 +47,26 @@ fn incompatible(n: &NodeAst) -> bool {
     }) || !matches!(get(&n.props, "direction"), None | Some("auto" | "ltr"))
 }
 
-pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
-    let [w, h] = dimensions(n)?;
+pub(super) fn compose(
+    n: &mut NodeAst,
+    mode: &str,
+    targets: &mut [&mut NodeAst],
+) -> Result<Vec<usize>, String> {
+    let paginate = match get(&n.props, "paginate") {
+        Some("true") if !n.id.is_empty() && targets.is_empty() => true,
+        None | Some("false") => false,
+        _ => return Err("Use paginate: true or false on a named, unlinked CJK frame".into()),
+    };
     let (em, leading) = metrics(n)?;
     let horizontal = mode == "horizontal-tb";
-    let (measure, extent) = if horizontal { (w, h) } else { (h, w) };
+    let mut regions = Vec::new();
+    for frame in std::iter::once(&*n).chain(targets.iter().map(|t| &**t)) {
+        let [w, h] = dimensions(frame)?;
+        if incompatible(frame) || auto(frame) || w <= 0. || h <= 0. {
+            return Err("Use a fixed CJK frame without paragraph flow options".into());
+        }
+        regions.push(if horizontal { (w, h) } else { (h, w) });
+    }
     let align = match get(&n.props, "text-align").unwrap_or("start") {
         "start" => 0.,
         "center" => 0.5,
@@ -60,7 +75,7 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
         "right" if horizontal => 1.,
         _ => return Err("Use start, center or end alignment in a CJK frame".into()),
     };
-    if incompatible(n) || w <= 0. || h <= 0. || get(&n.props, "content").is_some() {
+    if get(&n.props, "content").is_some() {
         return Err("Use a fixed CJK frame without paragraph flow options".into());
     }
     let mut runs = vec![];
@@ -71,6 +86,8 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
             || span.id.is_empty()
             || !span.children.is_empty()
             || incompatible(span)
+            || get(&span.props, "paginate").is_some()
+            || get(&span.props, "next-frame").is_some()
         {
             return Err("Expected named upright spans".into());
         }
@@ -140,14 +157,25 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
         em
     };
     let step = thickness.max(leading);
+    let mut region = 0;
+    let mut ends = Vec::new();
     let mut offset = 0.;
     let mut start = 0;
     let mut children = vec![];
     let mut pending = String::new();
     let mut paragraph = true;
     while start < units.len() {
+        let (measure, extent) = regions[region];
         if offset + thickness > extent + 1e-8 {
-            return Err("CJK text exceeds frame bounds".into());
+            if region + 1 < regions.len() {
+                region += 1;
+            } else if !paginate || offset == 0. {
+                return Err("CJK text exceeds frame bounds".into());
+            }
+            ends.push(children.len());
+            offset = 0.;
+            paragraph = true;
+            continue;
         }
         let origin = if mode == "vertical-rl" {
             extent - thickness - offset
@@ -167,12 +195,20 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
                 while end > start && !units[end].can_follow(&units[end - 1]) {
                     end -= 1;
                 }
-                if end == start {
-                    return Err("CJK group or punctuation exceeds line length".into());
-                }
                 break;
             }
             end += 1;
+        }
+        if end == start && !units[start].newline() {
+            // Repeating the same line length cannot fit an indivisible group.
+            if region + 1 == regions.len() {
+                return Err("CJK group or punctuation exceeds line length".into());
+            }
+            region += 1;
+            ends.push(children.len());
+            offset = 0.;
+            paragraph = true;
+            continue;
         }
         // Recompute after backtracking over prohibited punctuation breaks.
         let row = &units[start..end];
@@ -241,11 +277,31 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
         );
         set(&mut last.props, "@reading", text);
     }
-    n.children = children;
-    finish_group(n, w, h, h);
-    set(&mut n.props, "@inline", "ltr".into());
-    set(&mut n.props, "@writing-mode", mode.into());
-    Ok(())
+    let language = get(&n.props, "language").map(str::to_owned);
+    let page_ends = if paginate {
+        ends.push(children.len());
+        std::mem::take(&mut ends)
+    } else {
+        vec![]
+    };
+    ends.resize(targets.len() + 1, children.len());
+    let mut parts = children.into_iter();
+    let mut first = 0;
+    for (frame, end) in std::iter::once(n)
+        .chain(targets.iter_mut().map(|t| &mut **t))
+        .zip(ends)
+    {
+        frame.children = parts.by_ref().take(end - first).collect();
+        first = end;
+        let [w, h] = dimensions(frame)?;
+        finish_group(frame, w, h, h);
+        set(&mut frame.props, "@inline", "ltr".into());
+        set(&mut frame.props, "@writing-mode", mode.into());
+        if let Some(lang) = &language {
+            set(&mut frame.props, "language", lang.clone());
+        }
+    }
+    Ok(page_ends)
 }
 
 #[cfg(test)]
@@ -270,6 +326,50 @@ mod tests {
         assert_eq!(at(2), [2.5, 11.]);
         assert_eq!(at(4), [1.25, 8.]);
         assert_eq!(at(9), [13.75, 11.]);
+    }
+
+    #[test]
+    fn linked_ruby_skips_short_frames_and_preserves_ids() {
+        let compile = |body: &str| {
+            crate::parse_document(&format!(
+                "@version 0.8; document d {{page p {{ {body} }} }}"
+            ))
+        };
+        let story = r#"text a {size:8mm 10mm; writing-mode:vertical-lr; font-size:5mm; next-frame:b;
+            span pre {content:"朝の";} span word {content:"東京";ruby:"とうきょう";}}
+            text b {size:8mm 10mm;next-frame:c;} text c {size:8mm 14mm;}"#;
+        let doc = compile(story).unwrap();
+        let frames = &doc.pages[0].layers[0].nodes;
+        assert_eq!(frames[0].children.len(), 2);
+        assert!(frames[1].children.is_empty());
+        assert_eq!(frames[2].children.len(), 7);
+        assert_eq!(frames[2].children[0].id, "word__2");
+        assert!(compile(&story.replace("14mm", "10mm")).is_err());
+        assert!(compile(&story.replace("next-frame:b", "paginate:true")).is_err());
+        assert!(compile(&story.replace("next-frame:b", "paginate:true;next-frame:b")).is_err());
+    }
+
+    #[test]
+    fn vertical_plain_pagination_keeps_graphemes() {
+        let doc = crate::parse_document(
+            r#"@version 0.8; document d {page p {
+            text t {size:5mm 10mm; writing-mode:vertical-rl; font-size:5mm;
+                paginate:true; content:"がきくけこ";}
+        }}"#,
+        )
+        .unwrap();
+        let pages: Vec<String> = doc
+            .pages
+            .iter()
+            .map(|page| {
+                page.layers[0].nodes[0]
+                    .children
+                    .iter()
+                    .map(content)
+                    .collect()
+            })
+            .collect();
+        assert_eq!(pages, ["がき", "くけ", "こ"]);
     }
 
     #[test]

@@ -4,24 +4,35 @@ from dataclasses import replace
 import regex
 
 from .ast_nodes import StringValue
+from .layout import keyword
 from .publishing import reject
 
 _OPEN = "「『（［【〈《〔"
 _CLOSE = "」』）］】〉》〕。、！？：；ーぁぃぅぇぉっゃゅょァィゥェォッャュョ"
-_UNSUPPORTED = {"columns", "paginate", "next-frame", "wrap-around", "wrap-gap", "footnote",
+_UNSUPPORTED = {"columns", "widows", "orphans", "wrap-around", "wrap-gap", "footnote",
                 "endnote", "href", "hyphens", "baseline-grid", "paragraph-gap", "first-line-indent",
                 "hanging-indent", "letter-spacing", "text-justify", "text-wrap", "optical-margin"}
 
 
-def compose_grid(frame, runs, compiler, mode):
+def compose_grid(frame, runs, compiler, mode, targets=()):
     em = frame.font_size_pt * 25.4 / 72
     horizontal = mode == "horizontal-tb"
-    measure, extent = (frame.w_mm, frame.h_mm) if horizontal else (frame.h_mm, frame.w_mm)
+    fields = compiler.layout_fields[id(frame)]
+    paginate = keyword(fields, "paginate", "false", ("true", "false")) == "true"
+    if paginate and (targets or not frame.id):
+        reject(frame, "Use a named CJK story with either pagination or linked frames")
+    frames = [frame, *targets]
+    regions = []
+    for region in frames:
+        props = compiler.layout_fields[id(region)]
+        if (min(region.w_mm, region.h_mm) <= 0 or _UNSUPPORTED & props.keys()
+                or "auto-height" in props or region.direction == "rtl"):
+            reject(region, "Use a fixed CJK frame without paragraph flow options")
+        regions.append((region.w_mm, region.h_mm) if horizontal else (region.h_mm, region.w_mm))
     align = {"start": 0, "center": .5, "end": 1}
     if horizontal:
         align.update(left=0, right=1)
-    if (frame.content or min(em, measure, extent) <= 0 or frame.text_align not in align
-            or _UNSUPPORTED & compiler.layout_fields[id(frame)].keys() or frame.direction == "rtl"):
+    if frame.content or em <= 0 or frame.text_align not in align:
         reject(frame, "Use a fixed CJK frame with start, center or end alignment and no paragraph flow options")
     units = []
     count = 0
@@ -29,7 +40,7 @@ def compose_grid(frame, runs, compiler, mode):
     for run in runs:
         fields = compiler.layout_fields[id(run)]
         if (abs(run.font_size_pt - frame.font_size_pt) > 1e-7 or run.direction == "rtl"
-                or _UNSUPPORTED & fields.keys() or not run.content):
+                or (_UNSUPPORTED | {"next-frame", "paginate"}) & fields.keys() or not run.content):
             reject(run, "Use nonempty upright spans at the frame font size")
         base = regex.findall(r"\X", run.content)
         count += len(base)
@@ -49,13 +60,24 @@ def compose_grid(frame, runs, compiler, mode):
 
     thickness = em * (1.6 if annotated else 1)
     step = max(thickness, em * frame.line_height)
-    start = line = 0
+    start = line = region = 0
+    breaks = [0]
     children = []
     pending = ""
     paragraph = True
     while start < len(units):
+        measure, extent = regions[region]
         if line * step + thickness > extent + 1e-8:
-            reject(frame, "CJK text exceeds frame bounds")
+            if paginate and line:
+                breaks.append(len(children))
+            elif region + 1 < len(regions):
+                region += 1
+                breaks.append(len(children))
+            else:
+                reject(frames[region], "CJK text exceeds frame bounds")
+            line = 0
+            paragraph = True
+            continue
         origin = extent - thickness - line * step if mode == "vertical-rl" else line * step
         base_axis = origin + .6 * em if horizontal else origin
         ruby_axis = origin if horizontal else origin + 1.1 * em
@@ -66,10 +88,17 @@ def compose_grid(frame, runs, compiler, mode):
             if used * em / 2 > measure + 1e-8:
                 while end > start and (units[end][1][0][0] in _CLOSE or units[end-1][1][-1][0] in _OPEN):
                     end -= 1
-                if end == start:
-                    reject(frame, "CJK group or punctuation exceeds line length")
                 break
             end += 1
+        if end == start and units[start][1][0] not in ("\n", "\r\n", "\u2028"):
+            # Repeating the same line length cannot fit an indivisible group.
+            if region + 1 == len(regions):
+                reject(frames[region], "CJK group or punctuation exceeds line length")
+            region += 1
+            breaks.append(len(children))
+            line = 0
+            paragraph = True
+            continue
         # Recompute after backtracking over prohibited punctuation breaks.
         row = units[start:end]
         cursor = (measure - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
@@ -105,5 +134,11 @@ def compose_grid(frame, runs, compiler, mode):
     if not children:
         reject(frame, "CJK text needs visible content")
     children[-1].reading_text += pending
-    frame.kind, frame.children, frame.fill = "group", children, None
-    frame.inline_direction, frame.writing_mode = "ltr", mode
+    if paginate:
+        compiler.inline_breaks[id(frame)] = breaks
+        breaks = [0]
+    breaks.extend([len(children)] * (len(frames) + 1 - len(breaks)))
+    for target, first, end in zip(frames, breaks, breaks[1:]):
+        target.kind, target.children, target.fill = "group", children[first:end], None
+        target.inline_direction, target.writing_mode = "ltr", mode
+        target.language = frame.language or target.language

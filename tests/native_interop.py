@@ -232,6 +232,50 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len({c.id for c in fragments}), len(fragments))
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
+    def test_ruby_continuations(self):
+        validator = os.environ.get("GSL_VERAPDF")
+        examples = ROOT / "examples/adaptive"
+        with tempfile.TemporaryDirectory() as tmp:
+            paged = Path(tmp) / "paged.gsl"
+            paged.write_text((examples / "ruby.gsl").read_text().replace("102mm 56mm;", "102mm 16mm; paginate:true;"))
+            pdf = Path(tmp) / "reader.pdf"
+            for src, expected in (
+                (examples / "river.gsl", ["川に朝が来る。", "日本橋にほんばしをくぐり、小さな舟が東京湾とうきょうわんへ向かう。"]),
+                (paged, ["古池ふるいけや", "蛙かわず飛びこむ", "水みずの音"]),
+            ):
+                layouts = []
+                for engine in ("rust", "python"):
+                    if engine == "rust":
+                        doc = GIRDocument.from_json(native("gir", src))
+                        flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                        native("pdf", src, *flags, "--language", "ja", "--out", str(pdf))
+                    else:
+                        doc = GIRDocument.from_json(GSLProject.open(src).compile(True).to_json())
+                        export_pdf(doc, pdf, tagged=True, language="ja", pdf_ua=bool(validator), ua_validator=validator)
+                    frames = [n for page in doc.pages for layer in page.layers for n in layer.nodes if n.writing_mode]
+                    self.assertEqual(["".join(g.reading_text for g in f.children).strip() for f in frames], expected)
+                    self.assertEqual(len(doc.pages), len(expected))
+                    layouts.append([(g.id, round(g.x_mm, 4), round(g.y_mm, 4))
+                                    for f in frames for g in f.children])
+                    reader = PdfReader(pdf)
+                    self.assertEqual(len(reader.pages), len(expected))
+                    readings = {page.indirect_reference.idnum: "" for page in reader.pages}
+
+                    def collect(obj):
+                        if hasattr(obj, "get_object"):
+                            obj = obj.get_object()
+                        if isinstance(obj, list):
+                            for item in obj:
+                                collect(item)
+                        elif isinstance(obj, dict):
+                            if obj.get("/S") == "/Span":
+                                readings[obj.raw_get("/Pg").idnum] += obj["/ActualText"]
+                            collect(obj.get("/K"))
+
+                    collect(reader.trailer["/Root"]["/StructTreeRoot"])
+                    self.assertEqual([v.strip() for v in readings.values()], expected)
+                self.assertEqual(*layouts)
+
     def test_vertical_ruby(self):
         self.check_ruby("vertical", "vertical-rl", "/TbRl", 2, "東京とうきょう")
 

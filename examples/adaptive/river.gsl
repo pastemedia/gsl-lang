@@ -1,0 +1,25 @@
+@version 0.8;
+document river {
+  size: 80mm 96mm;
+  page morning {
+    rect sky { at: 0mm 0mm; size: 80mm 96mm; fill: #f8f4e7; }
+    rect sun { at: 14mm 18mm; size: 16mm 16mm; fill: #cb563e; }
+    text story {
+      at: 48mm 12mm; size: 16mm 64mm;
+      language: "ja"; writing-mode: vertical-rl; next-frame: bank;
+      font-family: "Noto Sans CJK JP"; font-size: 8mm; line-height: 2;
+      fill: #173448;
+      span opening { content: "川に朝が来る。"; }
+      span bridge { content: "日本橋"; ruby: "にほんばし"; fill: #a53b2e; }
+      span boats { content: "をくぐり、小さな舟が"; }
+      span sea { content: "東京湾"; ruby: "とうきょうわん"; fill: #a53b2e; }
+      span ending { content: "へ向かう。"; }
+    }
+    text number { at: 12mm 82mm; size: 56mm 8mm; page-number: both; }
+  }
+  page water {
+    rect paper { at: 0mm 0mm; size: 80mm 96mm; fill: #f8f4e7; }
+    text bank { at: 14mm 12mm; size: 50mm 68mm; }
+    text folio { at: 12mm 82mm; size: 56mm 8mm; page-number: both; }
+  }
+}
