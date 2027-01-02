@@ -34,6 +34,9 @@ class CreationServerTests(unittest.TestCase):
                 await client.initialize()
                 info = (await client.call_tool("gsl_design")).structuredContent
                 args = {"expected_revision": info["revision"]}
+                plan = (await client.call_tool("gsl_image_plan", args)).structuredContent
+                self.assertTrue(plan["ready"])
+                self.assertEqual(plan["requests"][0]["suggested_pixels"], [300, 300])
                 for image_id in ("../event.gsldesign", "scene.jpg", "title"):
                     self.assertTrue((await client.call_tool("gsl_asset", dict(args, image_id=image_id))).isError)
                 result = await client.call_tool("gsl_asset", dict(args, image_id="scene"))

@@ -89,6 +89,16 @@ def make_creation_server(design, profile=None, destination=None, *, style=None):
         """Read the configured semantic source, optional brand profile, style and input revision."""
         return inputs()
 
+    @server.tool()
+    def gsl_image_plan(expected_revision: str) -> dict[str, object]:
+        """List required images and candidate frame sizes for this design or campaign without generation."""
+        from .image_plan import image_plan
+        with lock:
+            info = inputs()
+            if info["revision"] != expected_revision:
+                raise ValueError("Stale design revision")
+            return image_plan(design, profile, source=info["source"])
+
     @server.tool(structured_output=False)
     def gsl_asset(expected_revision: str, image_id: str):
         """Inspect an oriented, uncropped image by design or campaign role ID. Returns SHA-256 and PNG."""

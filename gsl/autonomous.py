@@ -91,6 +91,12 @@ def parse_design(source, filename="<design>", *, multipage=False):
             elements.append(Element(key, name, values[1].value))
         elif key in ("language", "direction"):
             locale_field(field, options, fail)
+        elif key == "image-prompt" and not multipage:
+            prompts = options.setdefault(key, {})
+            if (len(values) != 2 or not isinstance(values[0], IdentValue) or values[0].name in prompts
+                    or not isinstance(values[1], StringValue) or not 1 <= len(values[1].value.strip()) <= 4000):
+                fail('Expected one image-prompt: image-id "description" per generated image', field)
+            prompts[values[0].name] = values[1].value.strip()
         elif key == "motif":
             motifs.read_motif(field, options, fail)
         elif key == "palette-from":
@@ -129,6 +135,11 @@ def parse_design(source, filename="<design>", *, multipage=False):
     for key in ("language", "direction"):
         if set(options.get(key, {})) - {None} - {e.name for e in elements if e.role in TEXT}:
             fail(f"Expected a text ID for {key}", block)
+    for name in options.get("image-prompt", {}):
+        image = next((e for e in elements if e.name == name and e.role in ("hero", "supporting")), None)
+        if (not image or Path(image.value).suffix.lower() != ".png"
+                or sum(Path(e.value) == Path(image.value) for e in elements if e.role in IMAGES) != 1):
+            fail("image-prompt requires a hero or supporting image with its own PNG path", block)
     if "palette-from" in options and options["palette-from"] not in {e.name for e in elements if e.role in IMAGES}:
         fail("palette-from requires an image role in the design", block)
     if not 1 <= len(elements) <= 32:
@@ -434,7 +445,7 @@ def _annotate(brief, regions, items, assets):
     return brief.rstrip()[:-1] + "\n".join(lines) + "\n}\n"
 
 
-def create(path, out, profile=None, *, critic=None, regions=None, style=None):
+def create(path, out, profile=None, *, critic=None, regions=None, style=None, image_provider=None):
     """Stage candidates privately and publish only a verified package."""
     path, out = Path(path).resolve(), Path(out).absolute()
     try:
@@ -446,6 +457,10 @@ def create(path, out, profile=None, *, critic=None, regions=None, style=None):
             from .formatter import format_module
             module = design_style.attach(module, style)
             source = format_module(module)
+        generated = None
+        if image_provider is not None:
+            from .image_plan import generate
+            generated = generate(path, profile, source, image_provider)
         if regions and any(isinstance(d, Directive) and d.name in ("brochure", "publication", "catalogue")
                            for d in module.items):
             fail("Asset regions require a design or campaign")
@@ -460,8 +475,8 @@ def create(path, out, profile=None, *, critic=None, regions=None, style=None):
             return publish(module, path, out, profile, critic)
         if any(isinstance(d, Directive) and d.name == "campaign" for d in module.items):
             from .campaign import campaign
-            return campaign(module, path, out, profile, critic, regions)
-        return _create(source, path, out, profile, critic, regions)
+            return campaign(module, path, out, profile, critic, regions, generated)
+        return _create(source, path, out, profile, critic, regions, generated)
     except (OSError, UnicodeError) as exc:
         fail(str(exc))
 
@@ -474,18 +489,22 @@ def local_raster(path, ref):
     return asset
 
 
-def stage_assets(path, root, refs, pixels=None):
+def stage_assets(path, root, refs, pixels=None, generated=None):
     for ref in refs:
         if pixels and Path(ref).as_posix().casefold() == "design.png":
             fail("Move design.png into an asset subdirectory to avoid replacing it")
+        if generated and ref in generated:
+            (root / ref).parent.mkdir(parents=True, exist_ok=True)
+            (root / ref).write_bytes(generated[ref])
+            continue
         asset = local_raster(path, ref)
         (root / ref).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(asset, root / ref)
     return inspect_assets(root, refs)
 
 
-def _create(source, path, out, profile, critic, regions=None):
-    report = _compose_design(source, path, out, profile, critic, regions)
+def _create(source, path, out, profile, critic, regions=None, generated=None):
+    report = _compose_design(source, path, out, profile, critic, regions, generated)
     if report["passed"] or "style_choices" not in report:
         return report
     # Retry only technical failures. Never bypass or repeat a visual review.
@@ -497,11 +516,11 @@ def _create(source, path, out, profile, critic, regions=None):
     errors = {d["code"] for c in concepts for d in c.get("diagnostics", [])}
     if not fonts or not errors.intersection({"GSL-FIT-001", "GSL-PRE-020", "GSL-PRE-023"}):
         return report
-    return _compose_design(source, path, out, profile, critic, regions,
+    return _compose_design(source, path, out, profile, critic, regions, generated,
                            retry={"fonts": fonts, "diagnostics": sorted(errors)})
 
 
-def _compose_design(source, path, out, profile, critic, regions, retry=None):
+def _compose_design(source, path, out, profile, critic, regions, generated, retry=None):
     items, options, brief, spec = parse_design(source, str(path))
     if retry:
         options["style_choices"]["retry"] = retry
@@ -521,7 +540,9 @@ def _compose_design(source, path, out, profile, critic, regions, retry=None):
             ppi = 96
         rules = root / "checks.gslbrief"
         refs = [e.value for e in items if e.role in IMAGES] + [s.reference for s in spec.subjects if s.reference]
-        assets = stage_assets(path, root, refs, pixels)
+        assets = stage_assets(path, root, refs, pixels, generated)
+        for ref in generated or {}:
+            assets[ref]["generated"] = True
         if regions is not None:
             brief = _annotate(brief, regions, items, assets)
             spec = parse_brief(brief)

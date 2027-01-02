@@ -156,10 +156,14 @@ def build_parser() -> argparse.ArgumentParser:
     assets = sub.add_parser("analyse-assets", help="Report image colors, dimensions, print sizes and duplicates")
     assets.add_argument("directory", type=Path)
 
+    plan = sub.add_parser("plan-images", help="Plan local and generated images for a design or campaign")
+    plan.add_argument("input", type=Path)
+    plan.add_argument("--profile", type=Path)
     create = sub.add_parser("create", help="Compose, repair and proof a semantic GSL design")
     create.add_argument("input", type=Path)
     create.add_argument("--out", type=Path, required=True)
     create.add_argument("--profile", type=Path)
+    create.add_argument("--image-provider", type=Path, help="Trusted executable returning PNG for each missing prompted image")
     create.add_argument("--style", type=Path, help="Apply a reusable @style to a design or campaign")
     save = sub.add_parser("save-style", help="Save preferences from selected reviewed designs")
     save.add_argument("packages", type=Path, nargs="+")
@@ -358,11 +362,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps({"passed": True, "style": settings}, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS)
 
+        if args.command == "plan-images":
+            from .image_plan import image_plan
+            print(json.dumps(image_plan(args.input, args.profile), ensure_ascii=False, indent=2))
+            return int(ExitCode.SUCCESS)
+
         if args.command == "create":
+            from .image_plan import command_provider
             from .autonomous import create
             from .design_critic import command_critic, file_critic
             critic = command_critic(args.critic) if args.critic else file_critic(args.feedback) if args.feedback else None
-            result = create(args.input, args.out, args.profile, critic=critic, style=args.style)
+            result = create(args.input, args.out, args.profile, critic=critic, style=args.style,
+                            image_provider=command_provider(args.image_provider) if args.image_provider else None)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 
@@ -640,7 +651,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return int(ExitCode.UNSUPPORTED_OUTPUT)
     except GSLError as exc:
-        if args.command in ("review", "repair", "create", "save-style", "analyse-assets"):
+        if args.command in ("review", "repair", "create", "save-style", "analyse-assets", "plan-images"):
             print(json.dumps({"passed": False, "pages": [], "diagnostics": [d.to_dict() for d in exc.diagnostics]}, ensure_ascii=False))
             return int(exc.exit_code)
         as_json = getattr(args, "as_json", False)

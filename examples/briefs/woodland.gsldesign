@@ -1,0 +1,10 @@
+@version 0.9;
+@campaign "Woodland walks" {
+    output: poster 148mm 210mm 3mm;
+    output: landscape 1200px 630px;
+    hero: trail "images/trail.png";
+    image-prompt: trail "Editorial photograph of a winding woodland trail in spring mist. Keep the path near the centre, with quiet dark foliage along the left edge for type. No lettering.";
+    palette-from: trail;
+    headline: title "WOODLAND WALKS";
+    action: meet "Sunday at 9 am";
+}
