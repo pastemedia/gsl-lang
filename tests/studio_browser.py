@@ -442,6 +442,10 @@ def exercise_search(page):
     expect(sample).to_have_text("مَ")
     search.fill("café")
     expect(status).to_have_text("No matches")
+    page.get_by_label("Match case").uncheck()
+    expect(status).to_have_text("1 of 3")
+    expect(sample).to_have_text("Cafe\u0301")
+    page.get_by_label("Match case").check()
     search.fill("Café")
     expect(status).to_have_text("1 of 3")
     expect(sample).to_have_text("Cafe\u0301")
@@ -484,6 +488,61 @@ def exercise_search(page):
     page.click("#studioOptions .primary")
     expect(page.locator("#studioOptions")).not_to_be_visible(timeout=20000)
     assert editor.input_value().count('content:"Tea"') == 1
+    # Folding may change UTF-16 length. Matches still address the original
+    # text, including when a word is split across differently styled spans.
+    editor.fill("""@version 0.8; document words {size:160mm 100mm; page p {
+      text labels {size:150mm 70mm; font-family:"DejaVu Sans"; language:"de";
+        span first {content:"Stra"; fill:#776344;}
+        span rest {content:"ße STRASSE Hauptstraße ẞ Σος ΣΟΣ القط قط"; fill:#364857;}
+      }
+      text names {at:0mm 72mm; size:150mm 20mm; font-family:"DejaVu Sans";
+        language:"tr"; content:"İzmir izmir IĞDIR ığdır";}
+    }}""")
+    page.locator('#canvasFrame [fill="#776344"]').first.wait_for()
+    page.select_option("#objectList", "labels")
+    page.click("#editRange")
+    match_case = page.get_by_label("Match case")
+    whole = page.get_by_label("Whole words")
+    expect(match_case).to_be_checked()
+    search.fill("STRASSE")
+    expect(status).to_have_text("1 of 1")
+    match_case.uncheck()
+    expect(status).to_have_text("1 of 3")
+    expect(sample).to_have_text("Straße")
+    all_matches.check()
+    whole.check()
+    expect(all_matches).not_to_be_checked()
+    expect(status).to_have_text("1 of 2")
+    search.fill("s")
+    expect(status).to_have_text("No matches")
+    search.fill("ss")
+    expect(sample).to_have_text("ẞ")
+    search.fill("σοσ")
+    expect(status).to_have_text("1 of 2")
+    search.fill("قط")
+    expect(status).to_have_text("1 of 1")
+    whole.uncheck()
+    expect(status).to_have_text("1 of 2")
+    search.fill("strasse")
+    whole.check()
+    all_matches.check()
+    page.fill('[name="replacement"]', "Weg")
+    page.click("#studioOptions .primary")
+    expect(page.locator("#studioOptions")).not_to_be_visible(timeout=20000)
+    changed = editor.input_value()
+    assert 'content:"Weg"; fill:#776344;' in changed
+    assert 'content:" Weg Hauptstraße ẞ Σος ΣΟΣ القط قط"; fill:#364857;' in changed
+    page.select_option("#objectList", "names")
+    page.click("#editRange")
+    match_case.uncheck()
+    whole.check()
+    search.fill("izmir")
+    expect(status).to_have_text("1 of 2")
+    search.fill("ığdır")
+    expect(status).to_have_text("1 of 2")
+    search.fill("iğdir")
+    expect(status).to_have_text("No matches")
+    page.click("#studioOptions footer button:text-is('Cancel')")
     editor.fill(original)
     page.locator("#canvasFrame #obstacle").wait_for()
 

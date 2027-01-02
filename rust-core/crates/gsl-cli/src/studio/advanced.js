@@ -626,6 +626,61 @@ const advanced = (() => {
     });
   }
   byId("properties").onclick = () => run(() => properties(index.get(objectList.value)));
+  function storyMatcher(story, language, boundaries) {
+    let locale;
+    try { locale = Intl.getCanonicalLocales(language)[0]; }
+    catch { /* An unsupported language tag uses browser defaults. */ }
+    const turkic = /^(tr|az)(-|$)/i.test(locale || "");
+    let matchCase, indexed = "", words;
+    const offsets = new Map();
+    function key(text) {
+      let value = text.normalize();
+      if (matchCase) return value;
+      // Fold per scalar to handle final sigma and both forms of sharp S.
+      // Dotless i stays distinct, with dotted I tailored to Turkish and Azeri.
+      if (turkic) value = value.replaceAll("I", "ı").replaceAll("İ", "i");
+      return value.replace(/[^ı]/gu, c => c.toLowerCase().toUpperCase()).normalize();
+    }
+    return (text, sensitive, whole) => {
+      if (!text) return [];
+      if (matchCase !== sensitive) {
+        // Normalization and case expansion can change UTF-16 length. Map
+        // only complete graphemes back to positions in the authored story.
+        matchCase = sensitive;
+        indexed = "";
+        offsets.clear();
+        offsets.set(0, 0);
+        let start = 0;
+        for (const end of boundaries) {
+          if (end === 0) continue;
+          indexed += key(story.slice(start, end));
+          offsets.set(indexed.length, end);
+          start = end;
+        }
+      }
+      if (whole && !words) {
+        words = {starts: new Set(), ends: new Set()};
+        const splitter = new Intl.Segmenter(locale, {granularity: "word"});
+        for (const {index, segment, isWordLike} of splitter.segment(story)) {
+          if (!isWordLike) continue;
+          words.starts.add(index);
+          words.ends.add(index + segment.length);
+        }
+      }
+      const query = key(text);
+      const matches = [];
+      for (let i = 0; (i = indexed.indexOf(query, i)) !== -1;) {
+        const limit = i + query.length;
+        const start = offsets.get(i), end = offsets.get(limit);
+        if (start !== undefined && end !== undefined &&
+            (!whole || (words.starts.has(start) && words.ends.has(end)))) {
+          matches.push({start, end});
+          i = limit;
+        } else i++;
+      }
+      return matches;
+    };
+  }
   // Work in logical UTF-16 offsets, like the outline. Rendered fragments can
   // include generated markers, reordered glyphs and discretionary hyphens.
   function rangeEditor(frame, hit) {
@@ -644,16 +699,10 @@ const advanced = (() => {
     });
     requireThat(!story.includes("\r"), "Use LF line endings for range editing.");
     requireThat(typeof Intl.Segmenter === "function", "This browser needs Unicode segmentation support.");
-    const boundaries = new Set([story.length]);
-    // NFC can change UTF-16 length. Map only complete grapheme boundaries
-    // back to authored offsets so matches never split a combining sequence.
-    let normalized = "";
-    const offsets = new Map([[0, 0]]);
-    for (const {index, segment} of new Intl.Segmenter().segment(story)) {
-      boundaries.add(index);
-      normalized += segment.normalize();
-      offsets.set(normalized.length, index + segment.length);
-    }
+    const boundaries = new Set([0]);
+    for (const {index, segment} of new Intl.Segmenter().segment(story))
+      boundaries.add(index + segment.length);
+    const findMatches = storyMatcher(story, raw(frame, "language").slice(1, -1), boundaries);
     // Preview each grapheme in its first span's style. Keep the original
     // UTF-16 ranges for source edits and lock checks.
     let consumed = 0;
@@ -786,9 +835,14 @@ const advanced = (() => {
     expand.textContent = "Expand to whole characters";
     const search = document.createElement("div");
     search.id = "storySearch";
-    search.innerHTML = `<input type="search" dir="auto" aria-label="Find in story" placeholder="Find in story · case-sensitive">
+    search.innerHTML = `<input type="search" dir="auto" aria-label="Find in story" placeholder="Find in story">
       <button type="button" disabled>Previous</button><button type="button" disabled>Next</button>
-      <span role="status"></span><label><input type="checkbox" disabled> Apply to all matches</label>`;
+      <span role="status"></span>
+      <div class="searchFlags">
+        <label><input type="checkbox" checked> Match case</label>
+        <label><input type="checkbox"> Whole words</label>
+        <label><input type="checkbox" disabled> Apply to all matches</label>
+      </div>`;
     const excerpt = document.createElement("div");
     excerpt.id = "matchExcerpt";
     excerpt.dir = area.dir;
@@ -797,7 +851,7 @@ const advanced = (() => {
     const find = search.querySelector("input");
     const [prev, next] = search.querySelectorAll("button");
     const status = search.querySelector("span");
-    const applyAll = search.querySelector('[type="checkbox"]');
+    const [matchCase, wholeWords, applyAll] = search.querySelectorAll('[type="checkbox"]');
     area.parentElement.after(expand, sample);
     const controls = dialog.querySelector("form").elements;
     const preview = () => {
@@ -842,17 +896,9 @@ const advanced = (() => {
       status.textContent = (current + 1) + " of " + matches.length;
       preview();
     };
-    find.oninput = () => {
-      const query = find.value.normalize();
-      matches = [];
+    find.oninput = matchCase.onchange = wholeWords.onchange = () => {
+      matches = findMatches(find.value, matchCase.checked, wholeWords.checked);
       current = -1;
-      for (let i = 0; query && (i = normalized.indexOf(query, i)) !== -1;) {
-        const limit = i + query.length;
-        if (offsets.has(i) && offsets.has(limit)) {
-          matches.push({start: offsets.get(i), end: offsets.get(limit)});
-          i = limit;
-        } else i++;
-      }
       dialog.querySelector("output").textContent = "";
       prev.disabled = next.disabled = matches.length < 2;
       applyAll.checked = false;
@@ -860,7 +906,7 @@ const advanced = (() => {
       if (matches.length) navigate(1);
       else {
         excerpt.hidden = true;
-        status.textContent = query ? "No matches" : "";
+        status.textContent = find.value ? "No matches" : "";
         area.setSelectionRange(0, 0);
         preview();
       }
