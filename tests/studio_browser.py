@@ -30,6 +30,50 @@ document art {
 """
 
 
+def exercise_assets(page):
+    editor = page.locator("#editor")
+    expect(editor).to_have_value(ART)
+    broken = """@version 0.8;
+document art {
+  size: 80mm 60mm;
+  page first {
+    image one {at:1mm 1mm;size:20mm 20mm;src:asset("old/sample.png");}
+    image two {at:35mm 1mm;size:20mm 20mm;src:asset("old/photo.jpg");}
+  }
+  page last {
+    image three {at:1mm 1mm;size:20mm 20mm;src:asset("old/sample.png");}
+  }
+}"""
+    editor.fill(broken)
+    expect(page.locator("#statusText")).to_contain_text("missing asset")
+    page.click("#btnAssets")
+    status = page.locator("#assetStatus")
+    expect(status).to_contain_text("2 need attention")
+    expect(page.locator("#assetList")).to_contain_text("2 references")
+    page.fill("#assetFolder", "new")
+    page.click("#moveAssets")
+    sample = page.get_by_label("Replacement for old/sample.png")
+    expect(sample).to_have_value("new/sample.png")
+    sample.fill("../sample.png")
+    page.click("#applyAssets")
+    expect(status).to_contain_text("project-relative")
+    expect(editor).to_have_value(broken)
+    sample.fill("new/sample.png")
+    page.click("#applyAssets")
+    fixed = broken.replace("old/", "new/")
+    expect(editor).to_have_value(fixed)
+    page.locator("#canvasFrame #one").wait_for()
+    page.click("#btnAssets")
+    expect(status).to_contain_text("0 need attention")
+    expect(page.locator("#assetList")).to_contain_text("JPEG · 30 × 45 px")
+    page.keyboard.press("Escape")
+    page.click("#btnUndo")
+    expect(editor).to_have_value(broken)
+    page.click("#btnRedo")
+    expect(editor).to_have_value(fixed)
+    page.reload()
+
+
 def exercise_history(page):
     editor = page.locator("#editor")
     history = page.locator("#btnHistory")
@@ -743,6 +787,9 @@ def main():
         path = Path(tmp) / "studio.gsl"
         path.write_text(ART)
         Image.new("RGB", (60, 60), "red").save(path.with_name("sample.png"))
+        (path.parent / "new").mkdir()
+        shutil.copy(path.with_name("sample.png"), path.parent / "new/sample.png")
+        Image.new("RGB", (30, 45), "blue").save(path.parent / "new/photo.jpg")
         binary = os.environ.get("GSL_CLI", ROOT / "rust-core/target/debug/gsl-cli")
         server = subprocess.Popen([binary, "studio", path, "--port", "0"], stdout=subprocess.PIPE, text=True)
         try:
@@ -752,6 +799,7 @@ def main():
             errors = []
             page.on("pageerror", errors.append)
             page.goto(url)
+            exercise_assets(page)
             exercise_history(page)
             exercise_masters(page)
             exercise_styles(page)

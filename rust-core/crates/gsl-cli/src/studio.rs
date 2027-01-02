@@ -1,4 +1,5 @@
 //! Loopback-only editor. Project files are read once and changes stay in the browser.
+mod assets;
 mod edits;
 mod outline;
 mod pages;
@@ -223,7 +224,7 @@ impl Studio<'_> {
             }
             (
                 &Method::Post,
-                "/api/compile" | "/api/pages" | "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout"
+                "/api/assets" | "/api/compile" | "/api/pages" | "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout"
                 | "/api/batch",
             ) => false,
             (&Method::Post, "/api/patch") => true,
@@ -276,7 +277,9 @@ impl Studio<'_> {
             }
             return;
         }
-        let result = if req.url() == "/api/pages" {
+        let result = if req.url() == "/api/assets" {
+            assets::links(&value, self.root)
+        } else if req.url() == "/api/pages" {
             pages::render(&value, self.root)
         } else {
             compile(&value, patch, self.root)
@@ -320,7 +323,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
         host: server.server_addr().to_string(),
         root: input.as_deref().and_then(Path::parent),
         html,
-        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/history.js"), "\n", include_str!("studio/masters.js"), "\n", include_str!("studio/styles.js"), "\n", include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
+        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/assets.js"), "\n", include_str!("studio/history.js"), "\n", include_str!("studio/masters.js"), "\n", include_str!("studio/styles.js"), "\n", include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
         config: json!({"project":project,"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
             .to_string(),
     };

@@ -1638,6 +1638,13 @@ document notebook {
                 self.assertRegex(config["project"], r"^[a-f0-9]{64}$")
                 self.assertEqual(config["project"], json.loads(request("/api/studio"))["project"])
                 payload = {"source": source}
+                links = json.loads(request("/api/assets", payload))["links"]
+                self.assertEqual(links[0]["detail"], "PNG · 10 × 10 px")
+                broken = {"source": source.replace("photo.png", "missing.png")}
+                self.assertFalse(json.loads(request("/api/assets", broken))["links"][0]["available"])
+                fixed = json.loads(request("/api/assets", dict(broken, changes={"missing.png": "photo.png"})))
+                self.assertEqual(fixed["source"], source)
+                self.assertEqual(project.read_text(), source)
                 thumbnails = json.loads(request("/api/pages", dict(payload, page=0, facing=False)))
                 preview = thumbnails["pages"][0]
                 self.assertEqual(preview["id"], "front")

@@ -36,6 +36,8 @@ Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the p
 cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio examples/adaptive/journal.gsl
 ```
 
+If an image goes missing, open [**Linked images**](spec/gsl-0.8.md#relink-project-images) even when the preview fails. Change individual paths or set a new folder for all images, review the replacements and choose **Relink**.
+
 ## Native PDF export and print preflight
 
 Build the Rust CLI and run these commands from the repository root.

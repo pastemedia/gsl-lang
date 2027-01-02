@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added linked-image inspection and bulk relinking to native Studio. Repair missing PNG and JPEG paths even when the preview cannot render.
 - Added browser-local source snapshots, opt-in autosave and draft recovery to native Studio. Undo and redo now track the active template across switches.
 - Added master page creation, assignment and canvas editing in native Studio. Rust and Python now scope repeated GSL 0.8 master artwork and its local references to each authored page.
 - Added a shared styles panel to native Studio. Inspect property sources, apply or remove classes across a selection, create reusable classes and edit type, class and ID rules across pages.

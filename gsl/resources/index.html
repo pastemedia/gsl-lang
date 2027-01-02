@@ -286,11 +286,17 @@
   #batchDialog p, #batchPreview .toolbar { margin:14px 0; }
   #recordNumber { width:72px; background:var(--panel); color:var(--text); padding:6px; border:1px solid var(--border); border-radius:6px; }
   #recordImage { display:block; width:100%; max-height:48vh; object-fit:contain; }
-  #historyDialog { width:min(680px,95vw); }
-  #historyDialog p, #historyDialog .toolbar { margin:12px 0; }
+  #assetList { max-height:43vh; overflow:auto; }
+  #assetList label { display:grid; gap:5px; padding:10px 4px; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+  #assetList span { font-size:13px; }
+  #assetList .assetWarning { color:#fbbf24; }
+  #assetsDialog input { min-width:0; padding:7px; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; }
+  #assetFolder { flex:1; }
+  #assetsDialog, #historyDialog { width:min(680px,95vw); }
+  #assetsDialog p, #assetsDialog .toolbar, #historyDialog p, #historyDialog .toolbar { margin:12px 0; }
   #historyPreview { width:100%; background:var(--panel); color:var(--text); padding:8px; }
-  #historyDialog, #batchDialog, #sheetDialog, #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
-  #historyDialog::backdrop, #batchDialog::backdrop, #sheetDialog::backdrop, #proofDialog::backdrop { background:#0009; }
+  #assetsDialog, #historyDialog, #batchDialog, #sheetDialog, #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
+  #assetsDialog::backdrop, #historyDialog::backdrop, #batchDialog::backdrop, #sheetDialog::backdrop, #proofDialog::backdrop { background:#0009; }
   #heatLegend { margin:0 0 12px; font-size:12px; }
   #proofMessage { margin:12px 0; }
   #proofImage:not([hidden]) { display:block; max-width:80vw; max-height:65vh; margin:12px auto; }
@@ -311,6 +317,7 @@
     </select>
     <button id="btnUndo" title="Undo">Undo</button>
     <button id="btnRedo" title="Redo">Redo</button>
+    <button id="btnAssets" hidden>Linked images</button>
     <button id="btnHistory" hidden>History</button>
     <button id="btnFormat" title="Canonical format">Format</button>
     <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Guides</label>
@@ -454,6 +461,22 @@
   <span>ADR-001 • 1 in = 25.4 mm = 72 pt = 96 px</span>
 </footer>
 
+<dialog id="assetsDialog" aria-labelledby="assetsTitle">
+  <h2 id="assetsTitle">Linked images</h2>
+  <p>Edit project-relative paths below. Each replacement updates every reference to that path. No files are moved.</p>
+  <div class="toolbar">
+    <label for="assetFolder">Folder</label>
+    <input id="assetFolder" placeholder="Leave blank for project root">
+    <button id="moveAssets">Set folder for all</button>
+  </div>
+  <p id="assetStatus" role="status"></p>
+  <div id="assetList"></div>
+  <form class="toolbar" method="dialog">
+    <button type="button" id="applyAssets" class="primary">Relink</button>
+    <button type="button" id="refreshAssets">Reset and rescan</button>
+    <button>Close</button>
+  </form>
+</dialog>
 <dialog id="historyDialog" aria-labelledby="historyTitle">
   <h2 id="historyTitle"></h2>
   <p>Keep up to 12 recent source snapshots in this browser on this port. Other apps served at this address can read them. Download .gsl for a permanent copy.</p>
@@ -1944,6 +1967,7 @@ async function startStudio() {
     selector.replaceChildren(...Object.keys(config.examples).map(name => new Option(name, name)));
     selector.value = initial;
     editor.value = TEMPLATES[initial];
+    setupAssets();
     drafts = projectHistory(config.project ?? "examples", initial);
     playTime.hidden = false;
     document.getElementById("btnBatch").hidden = false;

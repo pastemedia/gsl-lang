@@ -432,6 +432,16 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading opens the initial source. Use **History** to recover saved edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
 
+### Relink project images
+
+Launch native Studio with a project file. **Linked images** scans the current source independently of the preview, so you can repair a missing image that prevents rendering. Each row shows the authored path, number of references, first source line and either an issue or the image format and pixel dimensions. **Reset and rescan** discards pending replacements and checks the files again.
+
+Edit a path to change all its references. If a folder moved, enter the new project-relative folder and choose **Set folder for all**. This keeps each filename and replaces its entire directory. A blank folder uses the project root. Check the proposed paths, particularly when different directories contain files with the same name. You can adjust individual paths before applying.
+
+**Relink** checks all changed paths before updating the source in a single undo step. Use forward slashes and PNG or JPEG files inside the project directory. A failed check leaves the source unchanged. The check reads image headers, so rendering and preflight may still report decoding or print issues. Relinking never copies or moves files.
+
+The panel groups up to 512 distinct literal `src: asset("…");` paths across authored pages, styles and masters. It counts declarations before expansion, skips variable-data placeholders such as `{{photo}}` and leaves output profiles and computed sources alone.
+
 ### Recover a Studio draft
 
 In native Studio, open **History** and choose **Save snapshot** to keep the current source in this browser. **Autosave edits** also saves the current source when enabled, then saves after 700 ms without edits, on switching templates and when the page becomes hidden. This includes unfinished source that fails to compile. Source snapshots exclude linked files, the current selection, and the undo stack.
