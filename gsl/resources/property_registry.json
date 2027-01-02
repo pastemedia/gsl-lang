@@ -1,5 +1,5 @@
 {
-  "spec_version": "0.7",
+  "spec_version": "0.8",
   "properties": {
     "size": {
       "type": "length_pair",
@@ -121,7 +121,7 @@
       "inherited": false,
       "default": 2,
       "min": 1,
-      "description": "Number of columns when flow: grid or multi-column text."
+      "description": "Column count or grid column tracks."
     },
     "gap": {
       "type": "length",
@@ -789,11 +789,12 @@
     "rows": {
       "type": "string",
       "applies_to": [
-        "table"
+        "table",
+        "group"
       ],
       "inherited": false,
       "default": "",
-      "description": "Pipe-and-newline delimited table rows (first row is header)."
+      "description": "Table rows or grid row tracks."
     },
     "header-fill": {
       "type": "color",
@@ -982,16 +983,134 @@
     "direction": {
       "type": "enum",
       "applies_to": [
-        "text"
+        "text",
+        "group"
       ],
       "default": "auto",
-      "description": "Base paragraph direction",
+      "description": "Base paragraph direction or flex main axis.",
       "inherited": false,
       "values": [
         "auto",
         "ltr",
-        "rtl"
+        "rtl",
+        "row",
+        "column",
+        "row-reverse",
+        "column-reverse"
       ]
+    },
+    "layout": {
+      "type": "enum",
+      "values": [
+        "flex",
+        "grid"
+      ],
+      "applies_to": [
+        "group"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Group layout for automatic placement."
+    },
+    "justify": {
+      "type": "enum",
+      "values": [
+        "start",
+        "center",
+        "end",
+        "space-between",
+        "space-around",
+        "space-evenly"
+      ],
+      "applies_to": [
+        "group"
+      ],
+      "inherited": false,
+      "default": "start",
+      "description": "Group justify for automatic placement."
+    },
+    "align": {
+      "type": "enum",
+      "values": [
+        "start",
+        "center",
+        "end",
+        "stretch"
+      ],
+      "applies_to": [
+        "group"
+      ],
+      "inherited": false,
+      "default": "start",
+      "description": "Group align for automatic placement."
+    },
+    "wrap": {
+      "type": "enum",
+      "values": [
+        "nowrap",
+        "wrap"
+      ],
+      "applies_to": [
+        "group"
+      ],
+      "inherited": false,
+      "default": "nowrap",
+      "description": "Group wrap for automatic placement."
+    },
+    "grow": {
+      "type": "number",
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "image",
+        "group",
+        "mask",
+        "qrcode",
+        "barcode",
+        "use",
+        "table",
+        "polygon",
+        "star"
+      ],
+      "inherited": false,
+      "default": 0,
+      "description": "Flex grow factor."
+    },
+    "shrink": {
+      "type": "number",
+      "applies_to": [
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "text",
+        "image",
+        "group",
+        "mask",
+        "qrcode",
+        "barcode",
+        "use",
+        "table",
+        "polygon",
+        "star"
+      ],
+      "inherited": false,
+      "default": 1,
+      "description": "Flex shrink factor."
+    },
+    "auto-height": {
+      "type": "boolean",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": false,
+      "description": "Fit text frame height to wrapped lines."
     }
   }
 }

@@ -44,6 +44,10 @@ def _fmt_value(v: ValueExpr) -> str:
     if isinstance(v, ReferenceValue):
         return f"{v.namespace}.{v.member}"
     if isinstance(v, FunctionValue):
+        if v.name in ("+", "-", "*", "/"):
+            return f"{_fmt_value(v.args[0])} {v.name} {_fmt_value(v.args[1])}"
+        if v.name == "()":
+            return f"({_fmt_value(v.args[0])})"
         args_str = ", ".join(_fmt_value(a) for a in v.args)
         return f"{v.name}({args_str})"
     return str(v)

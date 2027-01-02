@@ -1,4 +1,4 @@
-(* GSL — Graphic Styling Language v0.7 Formal Grammar (ISO EBNF) *)
+(* GSL — Graphic Styling Language v0.8 Formal Grammar (ISO EBNF) *)
 
 module      = { directive | declaration | node | rule } ;
 
@@ -7,7 +7,7 @@ directive   = "@" IDENT { value } ( ";" | block ) ;
 node        = node_kind IDENT block ;
 node_kind   = "document" | "page" | "layer" | "group"
             | "rect" | "circle" | "ellipse" | "line" | "path"
-            | "text" | "image" | "mask" | "output" | "instance" | "use"
+            | "text" | "image" | "mask" | "output" | "slot" | "instance" | "use"
             | "table" | "star" | "polygon" | "barcode" | "qrcode" ;
 
 rule        = selector block ;
@@ -28,14 +28,18 @@ value       = NUMBER [ UNIT ]
             | function
             | IDENT ;
 
-function    = IDENT "(" [ value_list ] ")" ;
+function    = IDENT "(" [ value_list ] ")" | math ;
+math        = ("calc" | "min" | "max" | "clamp") "(" sum { "," sum } ")" ;
+sum         = product { ("+" | "-") product } ;
+product     = factor { ("*" | "/") factor } ;
+factor      = NUMBER [ UNIT ] | reference | IDENT | math | "(" sum ")" ;
 
 reference   = IDENT "." IDENT ;
 
 (* Lexical tokens *)
 IDENT       = ( LETTER | "_" ) { LETTER | DIGIT | "_" | "-" | "/" ( LETTER | DIGIT ) } ;
 NUMBER      = [ "-" | "+" ] DIGIT { DIGIT } [ "." DIGIT { DIGIT } ] ;
-UNIT        = "mm" | "cm" | "in" | "pt" | "px" | "ppi" | "deg" | "rad" | "%" ;
+UNIT        = "mm" | "cm" | "in" | "pt" | "px" | "ppi" | "deg" | "rad" | "%" | "fr" | "vw" | "vh" ;
 COLOR_HEX   = "#" HEX_DIGIT HEX_DIGIT HEX_DIGIT
               [ HEX_DIGIT [ HEX_DIGIT HEX_DIGIT [ HEX_DIGIT HEX_DIGIT ] ] ] ;
 STRING      = '"' { CHAR_NOT_QUOTE | ESCAPE_SEQ } '"' ;

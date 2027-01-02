@@ -29,6 +29,16 @@ def native(command, source):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_v08_resolved_grid_to_native_svg(self):
+        with tempfile.TemporaryDirectory() as folder:
+            gir = Path(folder) / "layout.gir"
+            project = GSLProject.open(ROOT / "examples/adaptive/poster.gsl", variant="square")
+            gir.write_text(project.compile(strict=True).to_json())
+            root = ET.fromstring(native("svg", gir))
+            tile = root.find(".//*[@id='ochre']")
+            self.assertAlmostEqual(float(tile.get("y")), 53.5)
+            self.assertAlmostEqual(float(tile.get("width")), 60.5)
+
     def test_native_camera_orientation(self):
         def decode(element):
             return Image.open(BytesIO(base64.b64decode(element.get("href").split(",")[1])))

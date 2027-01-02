@@ -81,6 +81,11 @@ def tokenize(source: str, filename: str = "<memory>") -> List[Token]:
 
         s_line, s_col = line, col
 
+        if ch in "*/":
+            advance()
+            tokens.append(Token("OP", ch, make_span(s_line, s_col)))
+            continue
+
         # Single-char punctuation
         if ch == "@":
             advance()
@@ -259,7 +264,7 @@ def tokenize(source: str, filename: str = "<memory>") -> List[Token]:
             while i < n:
                 if _is_ident_cont(source[i]):
                     advance()
-                elif source[i] == "/" and i + 1 < n and source[i + 1].isalnum():
+                elif source[i] == "/" and i + 1 < n and source[i + 1].isalpha():
                     advance()
                 else:
                     break

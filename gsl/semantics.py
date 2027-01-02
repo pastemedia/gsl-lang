@@ -39,6 +39,7 @@ from .gir import (
     GIRPlate,
     GIRShadow,
 )
+from .layout import arrange, keyword
 from .registry import load_property_registry
 from .swatches import PRINT_SWATCHES
 from .units import Length
@@ -56,7 +57,9 @@ class SemanticCompiler:
         base_dir: str | Path = ".",
         strict: bool = False,
         variables: Optional[Dict[str, str]] = None,
+        variant: Optional[str] = None,
     ):
+        self.variant = variant
         self.base_dir = Path(base_dir).resolve()
         self.strict = strict
         self.registry = load_property_registry()["properties"]
@@ -69,6 +72,7 @@ class SemanticCompiler:
         self.templates: Dict[str, Directive] = {}
         self.variables: Dict[str, str] = dict(variables or {})
         self.rules: List[Rule] = []
+        self.layout_fields = {}
         self.gsl_version: str = "0.2"
 
     def _error(self, code: str, message: str, span: Optional[SourceSpan] = None, node_id: Optional[str] = None) -> None:
@@ -290,6 +294,18 @@ class SemanticCompiler:
     def _layout_text_node(self, node: GIRNode) -> None:
         layout_text(node, self._error)
 
+    def remeasure(self, node: GIRNode) -> None:
+        fields = self.layout_fields.get(id(node), {})
+        if node.kind == "text":
+            auto = keyword(fields, "auto-height", "false", ("true", "false")) == "true"
+            if auto:
+                node.h_mm = 0.
+            self._layout_text_node(node)
+            if auto:
+                node.h_mm = len(node.wrapped_lines) * node.line_height * node.font_size_pt * 25.4 / 72
+        elif node.kind == "image" and node.source_px_size:
+            node.effective_ppi = effective_ppi(node, node.source_px_size)
+
     def resolve_native_resources(self, gir: GIRDocument) -> None:
         """Measure imported text and images using the local rendering environment."""
         pending = [n for page in gir.pages for layer in page.layers for n in layer.nodes]
@@ -411,6 +427,7 @@ class SemanticCompiler:
         child_inherited = self._extract_inherited(decls)
 
         gn = GIRNode(id=ast_node.name, kind=ast_node.kind, source_span=ast_node.span)
+        self.layout_fields[id(gn)] = decls
 
         if "at" in decls:
             gn.x_mm, gn.y_mm = self.eval_length_pair_mm(decls["at"].values, decls["at"].span, ast_node.name)
@@ -683,7 +700,7 @@ class SemanticCompiler:
                     self._layout_text_node(col_node)
                     gn.children.append(col_node)
             else:
-                self._layout_text_node(gn)
+                self.remeasure(gn)
 
         if ast_node.kind == "image":
             if "src" in decls:
@@ -709,7 +726,10 @@ class SemanticCompiler:
                 gn.children.append(self._compile_graphic_node(item, child_inherited, local_vars))
 
         if ast_node.kind == "group":
-            self._apply_group_flow(gn, decls)
+            if "layout" in decls:
+                arrange(gn, decls, self)
+            else:
+                self._apply_group_flow(gn, decls)
 
         return gn
 

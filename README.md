@@ -1,8 +1,10 @@
-# GSL — Graphic Styling Language (v0.7.0)
+# GSL — Graphic Styling Language (v0.8.0)
 
 **Standalone-first, HTML-compatible, print-native, AI-friendly graphic composition and styling language.**
 
-## GSL 0.7 reference compiler
+## GSL 0.8 reference compiler
+
+The Python compiler adds dimension-aware expressions, flex and grid placement, automatic text height, named variants and component slots. See the [0.8 guide](spec/gsl-0.8.md) and [adaptive poster](examples/adaptive/poster.gsl). The native Rust CLI can render compiled 0.8 GIR. Its direct source parser supports through 0.7.
 
 See the [language and compatibility guide](spec/gsl-0.7.md) and [multilingual example](examples/multilingual/label.gsl). Install Python 3.10+, Pango 1.50+, Cairo and the relevant fonts. The renderer integration test uses Poppler.
 

@@ -23,7 +23,8 @@ from .separations import SeparationReport, generate_separations
 class GSLProject:
     """Ergonomic programmatic interface for compiling, patching, proofing, imposing, and exporting GSL."""
 
-    def __init__(self, source: str, base_dir: str | Path = ".", source_path: Optional[Path] = None, variables: Optional[Dict[str, str]] = None):
+    def __init__(self, source: str, base_dir: str | Path = ".", source_path: Optional[Path] = None, variables: Optional[Dict[str, str]] = None, *, variant: Optional[str] = None):
+        self.variant = variant
         self.source = source
         self.base_dir = Path(base_dir).resolve()
         self.source_path = source_path
@@ -31,13 +32,13 @@ class GSLProject:
         self._gir: Optional[GIRDocument] = None
 
     @classmethod
-    def open(cls, path: str | Path, variables: Optional[Dict[str, str]] = None) -> "GSLProject":
+    def open(cls, path: str | Path, variables: Optional[Dict[str, str]] = None, *, variant: Optional[str] = None) -> "GSLProject":
         p = Path(path).resolve()
-        return cls(source=p.read_text(encoding="utf-8"), base_dir=p.parent, source_path=p, variables=variables)
+        return cls(source=p.read_text(encoding="utf-8"), base_dir=p.parent, source_path=p, variables=variables, variant=variant)
 
     def compile(self, strict: bool = False) -> GIRDocument:
         mod = parse_file(self.source_path or self.base_dir / "<memory>", source=self.source)
-        comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables)
+        comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables, variant=self.variant)
         self._gir = comp.compile(mod, raw_source=self.source)
         return self._gir
 

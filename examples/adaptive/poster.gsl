@@ -1,0 +1,47 @@
+@version 0.8;
+@variant square {
+  size: 140mm 140mm;
+  #tiles { columns: repeat(2, 1fr); rows: repeat(2, 1fr); }
+}
+@tokens theme {
+  inset: 8mm;
+  ink: #142e30;
+}
+document exhibition {
+  size: 200mm 120mm;
+  page poster {
+    rect paper { width: parent.width; height: parent.height; fill: #f6f1e4; }
+    group header {
+      at: theme.inset theme.inset;
+      width: calc(parent.width - theme.inset * 2);
+      height: 14mm;
+      layout: flex;
+      justify: space-between;
+      align: center;
+      text title {
+        content: "FORM / FIELD";
+        font-family: "DejaVu Sans";
+        font-weight: 700;
+        font-size: clamp(16pt, 5vw, 28pt);
+        width: 86mm;
+        height: auto;
+        fill: theme.ink;
+      }
+      rect mark { size: 12mm 3mm; fill: theme.ink; }
+    }
+    group tiles {
+      left: header.left;
+      top: header.bottom + 6mm;
+      width: header.width;
+      height: calc(parent.height - header.bottom - 14mm);
+      layout: grid;
+      columns: 2fr repeat(3, 1fr);
+      rows: 1fr;
+      gap: 3mm;
+      rect coral { fill: #eb5835; }
+      rect teal { fill: #19786b; }
+      rect ochre { fill: #eeb642; }
+      rect midnight { fill: theme.ink; }
+    }
+  }
+}

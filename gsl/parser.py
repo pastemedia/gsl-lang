@@ -44,6 +44,7 @@ NODE_KINDS = frozenset(
         "output",
         "use",
         "instance",
+        "slot",
     }
 )
 
@@ -210,6 +211,21 @@ class Parser:
         span = SourceSpan(self.filename, name_tok.span.line, name_tok.span.col, semi.span.end_line, semi.span.end_col)
         return Declaration(name=name_tok.value, values=values, span=span)
 
+    def parse_math(self, precedence: int = 0) -> ValueExpr:
+        if self.peek().kind == "LPAREN":
+            start = self.advance()
+            left = FunctionValue("()", [self.parse_math()], start.span)
+            self.expect("RPAREN")
+        else:
+            left = self.parse_value()
+        while self.peek().kind in ("OFFSET", "OP"):
+            level = 1 if self.peek().kind == "OFFSET" else 2
+            if level <= precedence:
+                break
+            op = self.advance()
+            left = FunctionValue(op.value, [left, self.parse_math(level)], op.span)
+        return left
+
     def parse_value(self) -> ValueExpr:
         tok = self.peek()
 
@@ -238,7 +254,12 @@ class Parser:
                 self.advance()
                 args: List[ValueExpr] = []
                 while self.peek().kind not in ("RPAREN", "EOF"):
-                    args.append(self.parse_value())
+                    if tok.value in ("calc", "min", "max", "clamp"):
+                        args.append(self.parse_math())
+                        if self.peek().kind != "COMMA":
+                            break
+                    else:
+                        args.append(self.parse_value())
                     if self.peek().kind == "COMMA":
                         self.advance()
                 rparen = self.expect("RPAREN", f"Expected ')' after arguments to '{tok.value}()'")

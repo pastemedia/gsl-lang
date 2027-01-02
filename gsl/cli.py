@@ -1,4 +1,4 @@
-"""GSL CLI — Graphic Styling Language v0.7 command-line compiler, proofing, duplex imposition, separations, VDP, and AI-first patcher."""
+"""GSL CLI — Graphic Styling Language v0.8 command-line compiler, proofing, duplex imposition, separations, VDP, and AI-first patcher."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from .separations import generate_separations
 from .vdp import run_vdp_batch_pdf
 
 TEMPLATES = {
-    "a4-poster": """@version 0.7;
+    "a4-poster": """@version 0.8;
 
 @palette brand {
   ink: cmyk(100%, 76%, 0%, 18%);
@@ -82,7 +82,10 @@ def _load_gir(
     svg_path: Optional[str] = None,
     strict: bool = False,
     variables: Optional[Dict[str, str]] = None,
+    variant: Optional[str] = None,
 ):
+    if variant and (html_path or svg_path or not source_path or Path(source_path).suffix.lower() == ".gir"):
+        raise GSLError([Diagnostic("GSL-VARIANT-002", "error", "Variants require GSL source")])
     if html_path:
         hp = Path(html_path).resolve()
         if not hp.exists():
@@ -112,7 +115,7 @@ def _load_gir(
 
     source = p.read_text(encoding="utf-8") if p.is_file() else None
     mod = parse_file(p, source=source)
-    comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables)
+    comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables, variant=variant)
     gir = comp.compile(mod, raw_source=source)
     return gir, comp.diagnostics
 
@@ -126,7 +129,7 @@ def _emit_diagnostics(diags: List[Diagnostic], as_json: bool) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="gsl", description="GSL — Graphic Styling Language v0.7 CLI")
+    p = argparse.ArgumentParser(prog="gsl", description="GSL — Graphic Styling Language v0.8 CLI")
     p.add_argument("--version", action="version", version=f"gsl {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -219,6 +222,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--strict", action="store_true", help="Require strict compilation and preflight of imposed pages")
     p_imp.add_argument("--out", required=True)
 
+    for command in (p_chk, p_cmp, p_exp, p_ren, p_pre, p_imp):
+        command.add_argument("--variant", help="Apply a named GSL artboard variant")
+
     p_sep = sub.add_parser("separate", help="Generate CMYK + Spot separation plates and TAC ink heatmap")
     p_sep.add_argument("input")
     p_sep.add_argument("--out-dir", required=True)
@@ -286,7 +292,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "check":
-            gir, diags = _load_gir(args.input, strict=args.strict)
+            gir, diags = _load_gir(args.input, variant=args.variant, strict=args.strict)
             if args.as_json:
                 print(json.dumps({"status": "ok", "document_id": gir.id, "diagnostics": [d.to_dict() for d in diags]}, indent=2, ensure_ascii=False))
             else:
@@ -306,7 +312,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "compile":
-            gir, diags = _load_gir(args.input, html_path=args.html, style_path=args.style, svg_path=args.svg, strict=args.strict, variables=_parse_kv_vars(args.var))
+            gir, diags = _load_gir(args.input, variant=args.variant, html_path=args.html, style_path=args.style, svg_path=args.svg, strict=args.strict, variables=_parse_kv_vars(args.var))
             out = Path(args.out)
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(gir.to_json(indent=2), encoding="utf-8")
@@ -315,7 +321,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "render":
-            gir, _ = _load_gir(args.input, variables=_parse_kv_vars(args.var))
+            gir, _ = _load_gir(args.input, variant=args.variant, variables=_parse_kv_vars(args.var))
             notices = []
             try:
                 out, (pw, ph) = render_raster(
@@ -328,7 +334,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "export":
-            gir, _ = _load_gir(args.input, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
+            gir, _ = _load_gir(args.input, variant=args.variant, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
             if args.pdfx_validator and args.format != "pdf":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "PDF/X validation requires PDF output")])
             if args.format == "svg":
@@ -347,7 +353,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "preflight":
-            gir, _ = _load_gir(args.input)
+            gir, _ = _load_gir(args.input, variant=args.variant)
             kwargs = {}
             if args.profile:
                 prof_data = json.loads(Path(args.profile).read_text(encoding="utf-8"))
@@ -400,7 +406,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "impose":
-            gir, _ = _load_gir(args.input, strict=args.strict)
+            gir, _ = _load_gir(args.input, variant=args.variant, strict=args.strict)
             if args.mode == "step-and-repeat":
                 summary = impose_step_and_repeat(
                     gir,

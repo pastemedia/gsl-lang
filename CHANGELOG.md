@@ -1,6 +1,10 @@
 # Changelog
 
-## v0.7.0 (unreleased)
+## v0.8.0 (unreleased)
+- Added design expressions, viewport units, parent dimensions, flex and grid group layout, automatic text height, variants and component slots in the Python reference compiler.
+- Kept GIR 0.2 compatible with native SVG. See the [0.8 guide](spec/gsl-0.8.md).
+
+## v0.7.0
 - Bundled the property registry, GIR schema and Studio HTML in wheels. CI checks installation outside the repository.
 - Shared visible artwork and rotation pivots across Python renderers. Standalone PDF and imposition now share plate, blend and transparency resources.
 - Separated process and spot paints on the same shape. Separation and TAC analysis now require Ghostscript with tiffsep.

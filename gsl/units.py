@@ -16,7 +16,7 @@ LENGTH_UNITS = frozenset({"mm", "cm", "in", "pt", "px"})
 DENSITY_UNITS = frozenset({"ppi"})
 ANGLE_UNITS = frozenset({"deg", "rad"})
 PERCENT_UNIT = "%"
-ALL_UNITS = LENGTH_UNITS | DENSITY_UNITS | ANGLE_UNITS | {PERCENT_UNIT}
+ALL_UNITS = LENGTH_UNITS | DENSITY_UNITS | ANGLE_UNITS | {PERCENT_UNIT, "fr", "vw", "vh"}
 
 # Exact conversion factors to millimetres using rational Fractions
 _MM_PER_UNIT = {

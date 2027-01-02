@@ -3,9 +3,10 @@ from copy import deepcopy
 
 from .ast_nodes import (Declaration, Directive, FunctionValue, IdentValue, Node,
                         NumberValue, ReferenceValue, Rule)
+from .expressions import resolve_math
 from .diagnostics import Diagnostic, ExitCode, GSLError
 
-SUPPORTED = frozenset(f"0.{minor}" for minor in range(1, 8))
+SUPPORTED = frozenset(f"0.{minor}" for minor in range(1, 9))
 
 
 def fail(item, message):
@@ -38,8 +39,38 @@ def unique(items, *, global_ids=False):
     visit(items)
 
 
+def select_variant(items, selected):
+    variants = {}
+    for entry in items:
+        if not isinstance(entry, Directive) or entry.name != "variant":
+            continue
+        if len(entry.args) != 1 or not isinstance(entry.args[0], IdentValue) or not entry.body:
+            fail(entry, "Expected a named variant block")
+        key = entry.args[0].name
+        if key in variants:
+            fail(entry, f"Duplicate variant {key}")
+        variants[key] = entry
+    if selected and selected not in variants:
+        raise GSLError([Diagnostic("GSL-VARIANT-001", "error", f"Unknown variant {selected}")])
+    if selected:
+        document = next((n for n in items if isinstance(n, Node) and n.kind == "document"), None)
+        if not document:
+            fail(variants[selected], "Variant requires a document")
+        targets = {n.name: n for n in nodes([document])}
+        for item in variants[selected].body:
+            if isinstance(item, Declaration):
+                target, overrides = document, [item]
+            elif isinstance(item, Rule) and item.selector_kind == "id" and item.selector[1:] in targets:
+                target, overrides = targets[item.selector[1:]], item.body
+            else:
+                fail(item, "Expected document properties or an existing #id selector")
+            names = {d.name for d in overrides}
+            target.body = [d for d in target.body if not isinstance(d, Declaration) or d.name not in names] + overrides
+    return [i for i in items if not (isinstance(i, Directive) and i.name == "variant")]
+
+
 def lower(module, compiler):
-    items = deepcopy(module.items)
+    items = select_variant(deepcopy(module.items), compiler.variant)
     tokens, components = {}, {}
     version = None
     for item in items:
@@ -50,7 +81,7 @@ def lower(module, compiler):
                 fail(item, "Expected one @version number")
             version = item.args[0]
             if not isinstance(version, NumberValue) or version.unit or version.raw not in SUPPORTED:
-                compiler._warn("GSL-VERSION-001", "Unsupported GSL version (expected 0.1–0.7)", item.span)
+                compiler._warn("GSL-VERSION-001", "Unsupported GSL version (expected 0.1–0.8)", item.span)
         if item.name in ("template", "master", "component"):
             unique(item.body or [])
         if item.name not in ("component", "tokens"):
@@ -96,7 +127,8 @@ def lower(module, compiler):
                 item.values = [resolve(v, env) for v in item.values]
             elif isinstance(item, Node) and item.kind == "instance":
                 fields = {d.name: d for d in item.body if isinstance(d, Declaration)}
-                if len(fields) != len(item.body) or "component" not in fields:
+                slots = {n.name: n for n in item.body if isinstance(n, Node) and n.kind == "slot"}
+                if len(fields) + len(slots) != len(item.body) or "component" not in fields:
                     fail(item, "Expected component and named arguments")
                 name = fields.pop("component").values
                 if len(name) != 1 or not isinstance(name[0], IdentValue) or name[0].name not in components:
@@ -113,38 +145,62 @@ def lower(module, compiler):
                 if remaining < 0:
                     fail(item, "Component expansion exceeds 50000 nodes")
                 children = deepcopy(template)
+                for slot in nodes(children):
+                    if slot.kind != "slot":
+                        continue
+                    slot.kind = "group"
+                    if slot.name in slots:
+                        slot.body = slots.pop(slot.name).body
+                if slots:
+                    fail(item, f"Unknown component slot {next(iter(slots))}")
                 expand(children, args, stack + (key,))
                 names = {n.name: item.name + "__" + n.name for n in nodes(children)}
                 for child in nodes(children):
                     child.name = names[child.name]
                     for d in child.body:
                         if isinstance(d, Declaration):
-                            for v in d.values:
+                            pending = list(d.values)
+                            while pending:
+                                v = pending.pop()
+                                if isinstance(v, FunctionValue):
+                                    pending.extend(v.args)
                                 if isinstance(v, ReferenceValue) and v.namespace in names:
                                     v.namespace = names[v.namespace]
                 if at:
                     expand([at], env)
                 item.kind, item.body = "group", ([at] if at else []) + children
+            elif isinstance(item, Node) and item.kind == "slot":
+                fail(item, "Slots require a component or instance")
             elif isinstance(item, (Node, Rule, Directive)) and item.body:
                 expand(item.body, env, stack)
-        constraints(body, compiler)
+
 
     result = [i for i in items if not (isinstance(i, Directive) and i.name in ("tokens", "component"))]
-    unique(result)
     for block in tokens.values():
         for value in block.values():
             resolve(deepcopy(value), {})
     expand(result, {})
-    unique(result, global_ids=getattr(version, "raw", None) == "0.7")
+    unique(result, global_ids=getattr(version, "raw", None) in ("0.7", "0.8"))
+    constraints(result, compiler)
     return result
 
 
-def constraints(body, compiler):
+def constraints(body, compiler, parent=None, viewport=(210., 297.)):
     """Resolve explicit sibling frames in local coordinates, including forward edges."""
     fields = {n.name: {d.name: d for d in n.body if isinstance(d, Declaration)}
               for n in body if isinstance(n, Node)}
     axes = {"at": ("left", "top"), "size": ("width", "height")}
     active, cache = set(), {}
+
+    def reference(v):
+        if v.namespace == "parent" and v.member in ("width", "height") and "parent" not in fields:
+            if parent is None:
+                fail(v, "Parent frame requires explicit dimensions")
+            return parent[int(v.member == "height")]
+        return get(v.namespace, v.member, v)
+
+    def math_value(v):
+        return resolve_math(v, reference, viewport, fail)
 
     def get(name, axis, origin):
         key = name, axis
@@ -163,26 +219,50 @@ def constraints(body, compiler):
             if len(vals) > 2 or (len(vals) == 2 and not isinstance(first, ReferenceValue)):
                 fail(origin, "Expected one length or a frame reference with optional offset")
             if isinstance(first, ReferenceValue):
-                value = get(first.namespace, first.member, first)
+                value = reference(first)
                 if len(vals) == 2:
                     value += compiler.eval_length_mm(vals[1], name)
             else:
-                value = compiler.eval_length_mm(first, name)
+                value = compiler.eval_length_mm(math_value(first), name)
         else:
             pair = next((p for p, keys in axes.items() if axis in keys), None)
             if not pair or (pair == "size" and pair not in f):
                 fail(origin, f"Undefined frame dimension {name}.{axis}")
             if pair in f and len(f[pair].values) != 2:
                 fail(origin, "Expected two frame dimensions")
-            value = compiler.eval_length_mm(f[pair].values[axes[pair].index(axis)], name) if pair in f else 0
+            value = 0
+            if pair in f:
+                expr = f[pair].values[axes[pair].index(axis)]
+                value = reference(expr) if isinstance(expr, ReferenceValue) else compiler.eval_length_mm(math_value(expr), name)
         active.remove(key)
         cache[key] = value
         return value
 
     for n in body:
         if not isinstance(n, Node):
+            if isinstance(n, (Rule, Directive)) and n.body:
+                constraints(n.body, compiler, parent, viewport)
+            elif isinstance(n, Declaration):
+                n.values = [math_value(v) for v in n.values]
             continue
         f = fields[n.name]
+        for d in f.values():
+            d.values = [math_value(v) for v in d.values]
+            if d.name in axes:
+                for i, value in enumerate(d.values):
+                    if isinstance(value, ReferenceValue):
+                        x = reference(value)
+                        d.values[i] = NumberValue(x, str(x), "mm", value.span)
+        if "size" in f and any(isinstance(v, NumberValue) and v.value < 0 for v in f["size"].values):
+            fail(f["size"], "Negative frame dimension")
+        if (n.kind == "text" and "height" in f and len(f["height"].values) == 1
+                and getattr(f["height"].values[0], "name", "") == "auto"):
+            if "size" in f:
+                fail(n, "Conflicting size and auto height")
+            d = f["height"]
+            n.body.remove(d)
+            del f["height"]
+            n.body.append(Declaration("auto-height", [IdentValue("true", d.span)], d.span))
         for pair, keys in axes.items():
             if not (f.keys() & set(keys)):
                 continue
@@ -195,4 +275,17 @@ def constraints(body, compiler):
             if pair == "size" and min(values) < 0:
                 fail(n, "Negative frame dimension")
             n.body = [d for d in n.body if not isinstance(d, Declaration) or d.name not in keys]
-            n.body.append(Declaration(pair, [NumberValue(v, f"{v:.12f}", "mm", n.span) for v in values], n.span))
+            f[pair] = Declaration(pair, [NumberValue(v, f"{v:.12f}", "mm", n.span) for v in values], n.span)
+            n.body.append(f[pair])
+
+        frame = parent
+        if n.kind in ("document", "page", "group"):
+            if "size" in f and len(f["size"].values) == 2:
+                frame = tuple(compiler.eval_length_mm(v, n.name) for v in f["size"].values)
+            elif n.kind == "group":
+                frame = None
+            elif n.kind == "document":
+                frame = viewport
+        children = [i for i in n.body if not isinstance(i, Declaration)]
+        if children:
+            constraints(children, compiler, frame, frame if n.kind in ("document", "page") else viewport)

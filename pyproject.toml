@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gsl-lang"
-version = "0.7.0"
+version = "0.8.0"
 description = "GSL — Graphic Styling Language: standalone-first, HTML-compatible, print-native graphic composition language"
 readme = "README.md"
 requires-python = ">=3.10"
