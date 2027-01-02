@@ -155,7 +155,7 @@ python3 -m gsl export examples/adaptive/spreads.gsl --format epub --language en 
 
 ### Reference books and EPUB
 
-Use [shared artwork styles](examples/adaptive/styles.gsl) to set type, class and ID defaults. Assign text classes in Studio under **More options**.
+Use [shared artwork styles](examples/adaptive/styles.gsl) to set type, class and ID defaults. In native Studio open the **Styles** example, select **caption** and choose **Styles** to inspect local overrides, apply classes or edit shared rules across pages. See the [shared styles guide](spec/gsl-0.8.md#shared-styles-in-native-studio).
 
 The [Table example](examples/adaptive/table.gsl) uses `rows-per-page` to repeat column headings across three pages. Create and edit [paginated tables](spec/gsl-0.8.md#tables-with-repeated-headers) in Rust Studio.
 

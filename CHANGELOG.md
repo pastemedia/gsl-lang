@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added a shared styles panel to native Studio. Inspect property sources, apply or remove classes across a selection, create reusable classes and edit type, class and ID rules across pages.
 - Added page thumbnails, facing-page previews and live text overflow navigation to native Studio. The page browser distinguishes authored pages from generated continuations.
 - Added on-canvas path editing in native Studio. Drag anchors and Bézier controls, nudge points with the keyboard and split line or curve segments without changing their shape.
 - Added Studio range editing for literal text. Select across styled spans to change typography, preview the selection or replace words within a span. Edits preserve footnotes and support undo and redo.

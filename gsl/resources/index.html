@@ -222,6 +222,17 @@
   #tools #smart, #tools #rulers { width:auto; }
   #tools output, #studioOptions output { color:#fb923c; }
   #studioOptions { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; width:min(420px,90vw); }
+  #studioOptions:has(#styleInfo) { width:min(580px,90vw); }
+  #studioOptions:has(#styleInfo) section { max-height:64vh; overflow:auto; padding:2px 10px 2px 2px; }
+  #styleInfo, #styleNote { display:block; font-size:13px; line-height:1.55; margin-bottom:12px; }
+  #styleNote { color:var(--muted); }
+  #studioOptions:has(#styleInfo) details { font-size:13px; margin-bottom:12px; }
+  #studioOptions:has(#styleInfo) summary { cursor:pointer; color:var(--accent); }
+  #studioOptions:has(#styleInfo) dl { display:grid; grid-template-columns:1fr 2fr; gap:6px; }
+  #studioOptions:has(#styleInfo) dd { margin:0; overflow-wrap:anywhere; }
+  #studioOptions .styleColour { display:grid; grid-template-columns:minmax(0,1fr) 42px; gap:6px; }
+  #studioOptions .styleColour input[type=color] { padding:2px; height:100%; cursor:pointer; }
+  #styleSample { border-radius:6px; background:white; padding:12px; margin-bottom:12px; overflow:auto; }
   #studioOptions:has(#rangeSample) { width:min(620px,90vw); }
   #studioOptions label:has([name="storyRange"]) { display:block; }
   #studioOptions [name="storyRange"] { min-height:7em; font:1.1rem/1.5 system-ui; margin-top:6px; }

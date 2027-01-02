@@ -261,7 +261,18 @@ Python uses `gsl export --format pdf --interactive` or `GSLProject.export_pdf(pa
 
 The [Styles example](../examples/adaptive/styles.gsl) shares typography and colors across named objects. Put rules after `@version 0.8;` before the document or directly inside its body. A type selector like `text` sets defaults. A class like `.title` takes priority over the type. An ID like `#chapter` overrides both. Later declarations win at equal specificity. Properties written directly on an object win over every rule.
 
-Use `class: "title accent";` to apply several classes. Their order in the string has no effect on priority. In Rust Studio select a text frame and enter space-separated names in **More options → Style classes**. Edit the shared rules in source. Direct property edits create local overrides.
+Use `class: "title accent";` to apply several classes. Their order in the string has no effect on priority. Direct property edits create local overrides. You can still enter space-separated class names on a text frame under **More options → Style classes**.
+
+#### Shared styles in native Studio
+
+Open **Styles** in the template list, select **caption** and click **Styles** in the object toolbar. Expand **Current sources for caption** to see which declarations supply its supported properties. The caption’s local fill wins over the `.accent` rule. Choose **Apply class**, select **accent**, then choose **Clear matching overrides** to use the shared colour. Undo restores the original declaration.
+
+- **Apply class** adds the class to each selected object. **Keep overrides** is the default. Clearing overrides removes only supported local properties declared by that class. ID rules and later class rules can still take priority.
+- **Remove class** detaches the named class while preserving other class names and local properties.
+- **New class** takes its starting values from the first selected object in source order. Adjust the values and enter a name without a leading dot. Studio appends the rule inside the document and assigns it to all selected objects in one undo step. With no selection, it creates the rule alone.
+- **Edit rule** changes a type, class or ID rule across the document, including its effect on locked objects. The selector list identifies each rule by source line and order. Try changing the second `.title` rule. The book title uses its size, while the chapter keeps the size from `#chapter`. Clear an editable field to remove its declaration.
+
+The panel supports RGB hex fill and stroke, stroke width in millimetres, opacity, font family, point size, weight, line height, tracking in points, alignment, language and direction. Its sample previews the selected rule in the browser. The compiled canvas shows the result of the full cascade. Expressions, duplicate declarations within one rule and unsupported values remain in source. Assigning a class requires unlocked authored artwork. Open the default variant at time zero to edit styles.
 
 Rust applies these rules to artwork, including nested objects. Use explicit declarations for document, page and layer properties. The selectors are single names. Compound CSS selectors and rich text spans are outside this syntax.
 

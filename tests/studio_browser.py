@@ -30,6 +30,94 @@ document art {
 """
 
 
+def exercise_styles(page):
+    editor = page.locator("#editor")
+    dialog = page.locator("#studioOptions")
+
+    def field(name):
+        return dialog.locator(f'[name="{name}"]')
+
+    def styles(mode):
+        page.click("#sharedStyles")
+        field("styleMode").select_option(mode)
+
+    def apply():
+        dialog.locator(".primary").click()
+        expect(dialog).not_to_be_visible(timeout=10000)
+
+    page.select_option("#templateSelect", "Styles")
+    page.locator("#canvasFrame #caption").wait_for()
+    page.select_option("#objectList", "caption")
+    styles("Apply class")
+    field("styleClass").select_option("accent")
+    expect(page.locator("#styleInfo")).to_contain_text("fill")
+    dialog.locator("summary").click()
+    expect(dialog.locator("dl")).to_contain_text("#095694 — Local")
+    field("styleLocal").select_option("Clear matching overrides")
+    apply()
+    expect(page.locator("#canvasFrame #caption")).to_have_attribute("fill", "#125c54")
+    assert "fill: #095694;" not in editor.input_value()
+    styles("Edit rule")
+    field("styleRule").select_option(index=4)
+    expect(field("font-size")).to_have_value("22")
+    field("font-size").fill("19")
+    field("fill").fill("#6348af")
+    apply()
+    source = editor.input_value()
+    assert ".title { font-size: 20pt; }" in source
+    assert ".title { fill: #6348af; font-size: 19pt; }" in source
+    expect(page.locator("#canvasFrame #book")).to_have_attribute("fill", "#6348af")
+    expect(page.locator("#canvasFrame #chapter")).to_have_attribute("fill", "#6348af")
+    page.select_option("#objectList", "book")
+    styles("Remove class")
+    field("styleClass").select_option("title")
+    apply()
+    assert 'class: "accent";' in editor.input_value()
+    expect(page.locator("#canvasFrame #book")).to_have_attribute("fill", "#125c54")
+    shared = """@version 0.8;
+.body { fill: #125c54; // 海
+ font-size: calc(10pt + 2pt); }
+document demo {
+  size: 102mm 60mm;
+  page a { text first {class: body; at:10mm 10mm; size:80mm 12mm;content:"Title";} }
+  page b { text second {class: body; at:10mm 10mm; size:80mm 12mm;content:"Title";} }
+}
+"""
+    editor.fill(shared)
+    page.locator("#canvasFrame #first").wait_for()
+    page.select_option("#objectList", "first")
+    styles("Edit rule")
+    expect(field("font-size")).to_be_disabled()
+    page.fill("#pick-fill", "#594387")
+    apply()
+    expect(editor).to_have_value(shared.replace("#125c54", "#594387"))
+    page.select_option("#artPage", "1")
+    expect(page.locator("#canvasFrame #second")).to_have_attribute("fill", "#594387")
+    page.reload()
+    page.wait_for_selector("#objectPanel")
+    page.select_option("#objectList", "a")
+    page.click("#selectMore")
+    page.select_option("#objectList", "b")
+    styles("New class")
+    expect(field("fill")).to_have_value("#ffff00")
+    field("styleName").fill("body")
+    dialog.locator(".primary").click()
+    expect(dialog.locator("output")).to_contain_text("already exists")
+    field("styleName").fill("sun")
+    field("fill").fill("#feaf21")
+    field("styleLocal").select_option("Clear matching overrides")
+    apply()
+    for name in ["a", "b"]:
+        expect(page.locator("#canvasFrame #" + name)).to_have_attribute("fill", "#feaf21")
+    source = editor.input_value()
+    assert source.count('class: "sun";') == 2
+    assert '.sun { fill: #feaf21; }' in source
+    page.click("#btnUndo")
+    expect(editor).to_have_value(ART)
+    page.reload()
+    page.wait_for_selector("#objectPanel")
+
+
 def exercise_pages(page):
     editor = page.locator("#editor")
     browse = page.locator("#browsePages")
@@ -560,6 +648,7 @@ def main():
             errors = []
             page.on("pageerror", errors.append)
             page.goto(url)
+            exercise_styles(page)
             exercise_pages(page)
             exercise_nodes(page)
             exercise_ranges(page)

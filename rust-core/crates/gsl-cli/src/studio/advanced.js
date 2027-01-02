@@ -24,6 +24,7 @@ const advanced = (() => {
     <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
     <button type="button" id="editNodes" aria-pressed="false" disabled>Edit nodes</button>
     <button type="button" id="editRange" disabled>Edit text</button>
+    <button type="button" id="sharedStyles">Styles</button>
     <button type="button" id="properties">More options</button>
     <button type="button" id="readingOrder">Reading order</button>
     <select id="spanEdit" aria-label="Edit styled span" hidden></select>
@@ -370,6 +371,18 @@ const advanced = (() => {
     dialog.showModal();
     body.querySelector("textarea,input,select")?.focus();
   }
+  let library;
+  byId("sharedStyles").onclick = () => run(() => {
+    const snapshot = source;
+    const items = roots();
+    requireThat(items.length === selected.length && !items.some(b => ["instance", "page", "layer"].includes(b.kind)),
+      "Select authored artwork or clear the selection to edit shared rules.");
+    const save = edits => {
+      requireThat(snapshot === source, "Preview changed. Reopen shared styles.");
+      return commit(edits);
+    };
+    openStyles({library, items, dialog, options, raw, prop, quote, locked, requireThat, save});
+  });
   const pathField = ["d", "SVG path", "textarea", "M 0 20 Q 12 0 24 20 L 0 20 Z"];
   const tableFields = (data, count, merges = "") => [
     ["rows", "Rows (separate cells with |)", "textarea", data],
@@ -1393,6 +1406,8 @@ const advanced = (() => {
   });
   function load(j, pages) {
     blocks = j.blocks || [];
+    library = j.styles;
+    byId("sharedStyles").hidden = library?.insert == null;
     source = renderedSource;
     pageId = j.page_id;
     trimBox = pages[j.page].trim_box;

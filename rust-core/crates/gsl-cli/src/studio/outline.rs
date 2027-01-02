@@ -36,7 +36,7 @@ fn editable_path(data: &str) -> Option<Vec<Value>> {
     (!path.is_empty()).then_some(path)
 }
 
-pub(super) fn blocks(source: &str, page: &str) -> Result<Value, String> {
+pub(super) fn outline(source: &str, page: &str) -> Result<(Value, Value), String> {
     let (tokens, mut offsets) = tokenize_with_offsets(source)?;
     let (mut byte, mut units) = (0, 0);
     for pos in &mut offsets {
@@ -47,6 +47,9 @@ pub(super) fn blocks(source: &str, page: &str) -> Result<Value, String> {
     let mut stack: Vec<Option<usize>> = vec![];
     let mut blocks: Vec<Value> = vec![];
     let mut document = false;
+    let mut rules: Vec<Value> = vec![];
+    let mut rule = None;
+    let mut insertion = None;
     let end = |i: usize| {
         offsets[i]
             + tokens[i].lexeme.encode_utf16().count()
@@ -70,6 +73,17 @@ pub(super) fn blocks(source: &str, page: &str) -> Result<Value, String> {
                 if stack.is_empty() {
                     document = matches!(kind, "doc" | "document");
                 }
+                // Rules are siblings of the document or its pages. Keep
+                // their indices separate from page-local ancestry links.
+                if !named
+                    && matches!(tokens[i - 1].kind, K::Ident | K::ColorHex)
+                    && ((stack.is_empty() && !document)
+                        || (document && stack.len() == 1 && !matches!(kind, "page" | "output")))
+                {
+                    rule = Some(rules.len());
+                    rules.push(json!({"selector":kind, "line":tokens[start].line,
+                        "open":offsets[i]+1, "props":{}}));
+                }
                 let parent = stack.last().copied().flatten();
                 if parent.is_some()
                     || (document && stack.len() == 1 && kind == "page" && id == page)
@@ -81,12 +95,21 @@ pub(super) fn blocks(source: &str, page: &str) -> Result<Value, String> {
                 }
             }
             K::RBrace => {
+                if document && stack.len() == 1 {
+                    insertion = Some(offsets[i]);
+                }
+                rule = None;
                 if let Some(Some(index)) = stack.pop() {
                     blocks[index]["end"] = json!(offsets[i] + 1);
                 }
             }
             K::Colon if i > 0 => {
-                if let Some(Some(index)) = stack.last() {
+                let target = match (rule, stack.last()) {
+                    (Some(index), _) => Some(&mut rules[index]),
+                    (_, Some(Some(index))) => Some(&mut blocks[*index]),
+                    _ => None,
+                };
+                if let Some(target) = target {
                     let key = &tokens[i - 1].lexeme;
                     let j = i
                         + 1
@@ -95,15 +118,18 @@ pub(super) fn blocks(source: &str, page: &str) -> Result<Value, String> {
                             .take_while(|v| !matches!(v.kind, K::Semicolon | K::RBrace | K::Eof))
                             .count();
                     if j > i + 1 && j < tokens.len() {
-                        if key == "d" && blocks[*index]["kind"] == "path" {
+                        if key == "d" && target["kind"] == "path" {
                             let data = &tokens[i + 1];
-                            blocks[*index]["segments"] = if j == i + 2 && data.kind == K::String {
+                            target["segments"] = if j == i + 2 && data.kind == K::String {
                                 json!(editable_path(&data.lexeme))
                             } else {
                                 Value::Null
                             };
                         }
-                        blocks[*index]["props"][key] = json!([
+                        if !target["props"][key].is_null() {
+                            target["duplicates"][key] = json!(true);
+                        }
+                        target["props"][key] = json!([
                             offsets[i - 1],
                             offsets[i + 1],
                             end(j - 1),
@@ -115,16 +141,49 @@ pub(super) fn blocks(source: &str, page: &str) -> Result<Value, String> {
             _ => (),
         }
     }
-    Ok(Value::Array(blocks))
+    Ok((
+        Value::Array(blocks),
+        json!({"rules":rules,"insert":insertion}),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn style_ranges_preserve_source_order_and_page_indices() {
+        let src = r#"@version 0.8;
+// 🌊
+text {fill:#112233;}
+.title {font-size:12pt;}
+#book {fill:#aaccee;}
+document d {
+  .title {font-size:14pt; fill:#ffffff;fill:#112233;}
+  page p {text book {class:title;content:"海";}}
+}"#;
+        let (blocks, styles) = outline(src, "p").unwrap();
+        assert_eq!(blocks[1]["parent"], 0);
+        let rules = styles["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 4);
+        assert_eq!(rules[0]["selector"], "text");
+        assert_eq!(rules[1]["line"], 4);
+        assert_eq!(rules[2]["selector"], "#book");
+        assert_eq!(rules[3]["selector"], ".title");
+        assert_eq!(rules[3]["duplicates"]["fill"], true);
+        let units: Vec<_> = src.encode_utf16().collect();
+        let at = |v: &Value| v.as_u64().unwrap() as usize;
+        let size = &rules[3]["props"]["font-size"];
+        assert_eq!(
+            String::from_utf16(&units[at(&size[1])..at(&size[2])]).unwrap(),
+            "14pt"
+        );
+        assert_eq!(at(&styles["insert"]), units.len() - 1);
+    }
+
+    #[test]
     fn editable_curves() {
         let src = r#"document d {page p {path curve {d:"m1 2 h4 v5 q2 2 4 0 t4 0 z M5 6 c0 1 2 3 4 5 s2 3 4 5";}}}"#;
-        let b = blocks(src, "p").unwrap();
+        let (b, _) = outline(src, "p").unwrap();
         assert_eq!(
             b[1]["segments"],
             json!([
@@ -147,7 +206,7 @@ mod tests {
     #[test]
     fn utf16_ranges_and_nested_layers() {
         let src="document d {page a {text t {content:\"🌊\";}} page b {layer l {rect r {fill:#aabbcc;}}}}";
-        let b = blocks(src, "b").unwrap();
+        let (b, _) = outline(src, "b").unwrap();
         assert_eq!(b[2]["parent"], 1);
         let text: Vec<_> = src.encode_utf16().collect();
         let at = |v: &Value| v.as_u64().unwrap() as usize;

@@ -124,7 +124,11 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
     } else {
         result["overflow"] = json!(pages::overflow(&result["gir"]));
         if time == 0. && variant.is_none() {
-            result["blocks"] = outline::blocks(source, &page.id)?;
+            let (blocks, styles) = outline::outline(source, &page.id)?;
+            result["blocks"] = blocks;
+            if doc.gsl_version == "0.8" {
+                result["styles"] = styles;
+            }
         }
         result["canInsert"] =
             json!(time == 0. && variant.is_none() && pages.contains_key(&page.id));
@@ -266,7 +270,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
             _ => return Err(format!("Unexpected Studio option {arg}").into()),
         }
     }
-    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Fieldnotes":include_str!("../../../../examples/adaptive/fieldnotes.gsl"),"Harbour":include_str!("../../../../examples/adaptive/harbour.gsl"),"Dictionaries":include_str!("../../../../examples/adaptive/dictionaries.gsl"),"Thread":include_str!("../../../../examples/adaptive/thread.gsl"),"Columns":include_str!("../../../../examples/adaptive/columns.gsl"),"Guide":include_str!("../../../../examples/adaptive/guide.gsl"),"Accents":include_str!("../../../../examples/adaptive/accents.gsl"),"Crossings":include_str!("../../../../examples/adaptive/crossings.gsl"),"Faces":include_str!("../../../../examples/adaptive/faces.gsl"),"Context":include_str!("../../../../examples/adaptive/context.gsl"),"Inline":include_str!("../../../../examples/adaptive/inline.gsl"),"Bidi":include_str!("../../../../examples/adaptive/bidi.gsl"),"Languages":include_str!("../../../../examples/adaptive/languages.gsl"),"Shore":include_str!("../../../../examples/adaptive/shore.gsl"),"Spreads":include_str!("../../../../examples/adaptive/spreads.gsl"),"Table":include_str!("../../../../examples/adaptive/table.gsl"),"Reference":include_str!("../../../../examples/adaptive/reference.gsl"),"Chapters":include_str!("../../../../examples/adaptive/chapters.gsl"),"Reader":include_str!("../../../../examples/adaptive/reader.gsl"),"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
+    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Fieldnotes":include_str!("../../../../examples/adaptive/fieldnotes.gsl"),"Harbour":include_str!("../../../../examples/adaptive/harbour.gsl"),"Dictionaries":include_str!("../../../../examples/adaptive/dictionaries.gsl"),"Thread":include_str!("../../../../examples/adaptive/thread.gsl"),"Columns":include_str!("../../../../examples/adaptive/columns.gsl"),"Guide":include_str!("../../../../examples/adaptive/guide.gsl"),"Accents":include_str!("../../../../examples/adaptive/accents.gsl"),"Crossings":include_str!("../../../../examples/adaptive/crossings.gsl"),"Faces":include_str!("../../../../examples/adaptive/faces.gsl"),"Context":include_str!("../../../../examples/adaptive/context.gsl"),"Inline":include_str!("../../../../examples/adaptive/inline.gsl"),"Bidi":include_str!("../../../../examples/adaptive/bidi.gsl"),"Languages":include_str!("../../../../examples/adaptive/languages.gsl"),"Shore":include_str!("../../../../examples/adaptive/shore.gsl"),"Styles":include_str!("../../../../examples/adaptive/styles.gsl"),"Spreads":include_str!("../../../../examples/adaptive/spreads.gsl"),"Table":include_str!("../../../../examples/adaptive/table.gsl"),"Reference":include_str!("../../../../examples/adaptive/reference.gsl"),"Chapters":include_str!("../../../../examples/adaptive/chapters.gsl"),"Reader":include_str!("../../../../examples/adaptive/reader.gsl"),"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
         "Workshop pass":include_str!("../../../../examples/vdp_certificates/pass.gsl"),
         "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
@@ -283,7 +287,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
         host: server.server_addr().to_string(),
         root: input.as_deref().and_then(Path::parent),
         html,
-        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
+        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/styles.js"), "\n", include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
         config: json!({"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
             .to_string(),
     };
