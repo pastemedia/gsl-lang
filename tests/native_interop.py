@@ -1635,6 +1635,8 @@ document notebook {
                 self.assertIn("startStudio", request("/studio.js"))
                 config = json.loads(request("/api/studio"))
                 self.assertEqual(config["examples"][config["initial"]], source)
+                self.assertRegex(config["project"], r"^[a-f0-9]{64}$")
+                self.assertEqual(config["project"], json.loads(request("/api/studio"))["project"])
                 payload = {"source": source}
                 thumbnails = json.loads(request("/api/pages", dict(payload, page=0, facing=False)))
                 preview = thumbnails["pages"][0]

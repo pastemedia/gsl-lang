@@ -286,8 +286,11 @@
   #batchDialog p, #batchPreview .toolbar { margin:14px 0; }
   #recordNumber { width:72px; background:var(--panel); color:var(--text); padding:6px; border:1px solid var(--border); border-radius:6px; }
   #recordImage { display:block; width:100%; max-height:48vh; object-fit:contain; }
-  #batchDialog, #sheetDialog, #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
-  #batchDialog::backdrop, #sheetDialog::backdrop, #proofDialog::backdrop { background:#0009; }
+  #historyDialog { width:min(680px,95vw); }
+  #historyDialog p, #historyDialog .toolbar { margin:12px 0; }
+  #historyPreview { width:100%; background:var(--panel); color:var(--text); padding:8px; }
+  #historyDialog, #batchDialog, #sheetDialog, #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
+  #historyDialog::backdrop, #batchDialog::backdrop, #sheetDialog::backdrop, #proofDialog::backdrop { background:#0009; }
   #heatLegend { margin:0 0 12px; font-size:12px; }
   #proofMessage { margin:12px 0; }
   #proofImage:not([hidden]) { display:block; max-width:80vw; max-height:65vh; margin:12px auto; }
@@ -308,6 +311,7 @@
     </select>
     <button id="btnUndo" title="Undo">Undo</button>
     <button id="btnRedo" title="Redo">Redo</button>
+    <button id="btnHistory" hidden>History</button>
     <button id="btnFormat" title="Canonical format">Format</button>
     <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Guides</label>
     <button id="btnBatch" hidden>Batch</button>
@@ -450,6 +454,22 @@
   <span>ADR-001 • 1 in = 25.4 mm = 72 pt = 96 px</span>
 </footer>
 
+<dialog id="historyDialog" aria-labelledby="historyTitle">
+  <h2 id="historyTitle"></h2>
+  <p>Keep up to 12 recent source snapshots in this browser on this port. Other apps served at this address can read them. Download .gsl for a permanent copy.</p>
+  <div class="toolbar">
+    <label><input type="checkbox" id="historyAuto"> Autosave edits</label>
+    <button id="historySave">Save snapshot</button>
+    <button id="historyClear">Clear history</button>
+  </div>
+  <p id="historyStatus" role="status"></p>
+  <label>Snapshot <select id="historyVersions"></select></label>
+  <p><textarea id="historyPreview" aria-label="Snapshot source" rows="12" readonly></textarea></p>
+  <form method="dialog" class="toolbar">
+    <button type="button" class="primary" id="historyRestore">Restore snapshot</button>
+    <button>Close</button>
+  </form>
+</dialog>
 <dialog id="batchDialog" aria-labelledby="batchTitle">
   <form method="dialog"><button style="float:right">Close</button></form>
   <h3 id="batchTitle">Variable-data printing</h3>
@@ -918,13 +938,15 @@ function compileAndRender() {
 const critiqueOut = document.getElementById("critiqueOut");
 const historyStack = [];
 let historyIdx = -1;
-let isApplyingHistory = false;
+let drafts;
 
-function pushHistory(val) {
-  if (isApplyingHistory) return;
-  if (historyStack[historyIdx] === val) return;
+function pushHistory(val, edit = true) {
+  const name = document.getElementById("templateSelect").value;
+  const current = historyStack[historyIdx];
+  if (current?.source === val && current.name === name) return;
+  if (edit) drafts?.change(val);
   historyStack.splice(historyIdx + 1);
-  historyStack.push(val);
+  historyStack.push({source:val, name});
   if (historyStack.length > 50) historyStack.shift();
   historyIdx = historyStack.length - 1;
 }
@@ -1415,7 +1437,8 @@ async function compileViaServerOrOffline(pageIndex = Number(pageInput.value), sc
 document.getElementById("templateSelect").addEventListener("change", e => {
   resetArtboard();
   editor.value = TEMPLATES[e.target.value];
-  pushHistory(editor.value);
+  drafts?.select(e.target.value);
+  pushHistory(editor.value, false);
   compileViaServerOrOffline();
 });
 editor.addEventListener("input", () => {
@@ -1429,25 +1452,22 @@ editor.addEventListener("input", () => {
 });
 chkGuides.addEventListener("change", () => compileViaServerOrOffline());
 
-document.getElementById("btnUndo").addEventListener("click", () => {
-  if (historyIdx > 0) {
-    isApplyingHistory = true;
-    historyIdx--;
-    editor.value = historyStack[historyIdx];
-    isApplyingHistory = false;
-    compileViaServerOrOffline();
-  }
-});
-
-document.getElementById("btnRedo").addEventListener("click", () => {
-  if (historyIdx < historyStack.length - 1) {
-    isApplyingHistory = true;
-    historyIdx++;
-    editor.value = historyStack[historyIdx];
-    isApplyingHistory = false;
-    compileViaServerOrOffline();
-  }
-});
+function moveHistory(step) {
+  const item = historyStack[historyIdx + step];
+  if (!item) return;
+  historyIdx += step;
+  const selector = document.getElementById("templateSelect");
+  const switching = selector.value !== item.name;
+  editor.value = item.source;
+  if (switching) {
+    resetArtboard();
+    selector.value = item.name;
+    drafts?.select(item.name);
+  } else drafts?.change(item.source);
+  compileViaServerOrOffline();
+}
+document.getElementById("btnUndo").onclick = () => moveHistory(-1);
+document.getElementById("btnRedo").onclick = () => moveHistory(1);
 
 document.getElementById("btnFormat").addEventListener("click", async () => {
   try {
@@ -1923,12 +1943,14 @@ async function startStudio() {
     const selector = document.getElementById("templateSelect");
     selector.replaceChildren(...Object.keys(config.examples).map(name => new Option(name, name)));
     selector.value = initial;
+    editor.value = TEMPLATES[initial];
+    drafts = projectHistory(config.project ?? "examples", initial);
     playTime.hidden = false;
     document.getElementById("btnBatch").hidden = false;
     document.getElementById("btnImpose").hidden = proofButton.hidden = pdfExport.hidden = false;
   }
   editor.value = TEMPLATES[initial];
-  pushHistory(editor.value);
+  pushHistory(editor.value, false);
   await compileViaServerOrOffline();
 }
 startStudio().catch(err => { statusText.textContent = err.message; });

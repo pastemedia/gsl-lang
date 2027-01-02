@@ -30,7 +30,7 @@ gsl render examples/packaging_label/label.gsl --ppi 300 --verify-codes --out lab
 
 ## Rust Studio
 
-Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the printed address to preview source, switch pages and variants, play the timeline and drag explicitly positioned artwork. Use **Layers** to select an object and edit its position and size in millimetres. Drag the blue corner handle to resize an eligible frame or use **Align to page** to place it against the trim edges or center. Download the edited source before closing the tab.
+Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the printed address to preview source, switch pages and variants, play the timeline and drag explicitly positioned artwork. Use **Layers** to select an object and edit its position and size in millimetres. Drag the blue corner handle to resize an eligible frame or use **Align to page** to place it against the trim edges or center. Open [**History**](spec/gsl-0.8.md#recover-a-studio-draft) to save snapshots or enable browser autosave. Use **Recover draft** after reloading. Download the edited source for a permanent copy.
 
 ```bash
 cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio examples/adaptive/journal.gsl

@@ -313,12 +313,15 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
     let (script, after) = rest.split_once("</script>").ok_or("Missing script end")?;
     let html = format!("{before}<script src=\"/studio.js\" data-engine=\"rust\"></script>{after}");
     let server = Server::http(("127.0.0.1", port))?;
+    let project = input.as_ref().map(|path| {
+        format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
+    });
     let studio = Studio {
         host: server.server_addr().to_string(),
         root: input.as_deref().and_then(Path::parent),
         html,
-        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/masters.js"), "\n", include_str!("studio/styles.js"), "\n", include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
-        config: json!({"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
+        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/history.js"), "\n", include_str!("studio/masters.js"), "\n", include_str!("studio/styles.js"), "\n", include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
+        config: json!({"project":project,"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
             .to_string(),
     };
     println!("GSL Studio http://{}", studio.host);
