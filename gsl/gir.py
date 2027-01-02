@@ -165,6 +165,7 @@ class GIRNode:
     children: List["GIRNode"] = field(default_factory=list)
     source_span: Optional[SourceSpan] = None
     # Source-only layout context for review. Serialized GIR contains resolved frames.
+    crop_anchor_explicit: bool = field(default=False, compare=False, repr=False)
     layout_mode: str = field(default="", compare=False, repr=False)
     layout_padding_mm: float = field(default=0., compare=False, repr=False)
     layout_gap_mm: float = field(default=0., compare=False, repr=False)

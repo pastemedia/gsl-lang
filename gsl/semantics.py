@@ -897,6 +897,7 @@ class SemanticCompiler:
             if "fit" in decls and isinstance(decls["fit"].values[0], IdentValue):
                 gn.fit = decls["fit"].values[0].name
             if "crop-anchor" in decls and isinstance(decls["crop-anchor"].values[0], IdentValue):
+                gn.crop_anchor_explicit = True
                 gn.crop_anchor = decls["crop-anchor"].values[0].name
             if "brightness" in decls:
                 gn.brightness = self.eval_number(decls["brightness"].values[0], 0.0, 3.0, ast_node.name)
@@ -1140,7 +1141,7 @@ class SemanticCompiler:
 
     # --- Top-level compile ---
 
-    def compile(self, module: Module, raw_source: Optional[str] = None) -> GIRDocument:
+    def compile(self, module: Module, raw_source: Optional[str] = None, *, review_overflow=False) -> GIRDocument:
         doc_node: Optional[Node] = None
 
         from .lowering import lower
@@ -1257,7 +1258,9 @@ class SemanticCompiler:
                     if isinstance(graphic, GIRNode):
                         pending.extend(graphic.children)
         errors = [d for d in self.diagnostics if d.severity == "error"]
-        if errors:
+        # Keep overflow diagnostics blocking review, but make the measured
+        # frames available for automatic repair. Normal compilation still fails.
+        if any(not review_overflow or d.code != "GSL-LAYOUT-001" for d in errors):
             raise GSLError(self.diagnostics, ExitCode.SYNTAX_OR_TYPE_ERROR)
 
         src_bytes = (raw_source or module.file).encode("utf-8")

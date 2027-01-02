@@ -1,4 +1,5 @@
 """Bounded source corrections for design briefs. Never edit a shared definition."""
+from copy import copy
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import os
@@ -171,22 +172,34 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
         _fail("Repair requires a design brief or --auto-layout")
     if expected_revision is not None and expected_revision != project.revision:
         _fail("Stale source revision")
-    current = project
+    current = copy(project)
+    current.variables = dict(project.variables)
     seen = {project.revision}
     changes = []
-    report = current.review(brief=brief, profile=profile, auto_layout=auto_layout)
+    report = current._review_draft(brief=brief, profile=profile, auto_layout=auto_layout)
     for _ in range(12 if auto_layout else 4):
-        if report["passed"]:
+        if report["passed"] and not report["crop_suggestions"]:
             break
         if auto_layout and any(d.keys() & {"layout", "clip", "spacing"} for d in report["diagnostics"]):
             from .reflow import try_reflow
             targets, _ = _targets(current)
             reflow = try_reflow(current, targets, report, brief, profile, seen)
             if reflow:
-                current, report, change = reflow
+                current, report, reflow_edits = reflow
+                changes.extend(reflow_edits)
+                seen.add(current.revision)
+                continue
+        if auto_layout and (report["passed"] or any(d["code"] == "GSL-PRE-020" for d in report["diagnostics"])):
+            from .reflow import try_content
+            targets, _ = _targets(current)
+            content = try_content(current, targets, report, brief, profile, seen)
+            if content:
+                current, report, change = content
                 changes.append(change)
                 seen.add(current.revision)
                 continue
+            if report["passed"]:
+                break
         source, edits = _edits(current, report)
         if not edits:
             break
@@ -197,16 +210,13 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
         seen.add(candidate.revision)
         changes.extend(edits)
         current = candidate
-        report = current.review(brief=brief, profile=profile, auto_layout=auto_layout)
+        report = current._review_draft(brief=brief, profile=profile, auto_layout=auto_layout)
 
     report["passes"] = len(seen) - 1
     report["input_revision"] = project.revision
     report["attempted_changes"] = changes
     if not report["passed"]:
         return None, report
-    if current is project:
-        current = GSLProject(project.source, project.base_dir, project.source_path, project.variables,
-                             variant=project.variant, time_seconds=project.time_seconds)
     return current, report
 
 

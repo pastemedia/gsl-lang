@@ -47,9 +47,12 @@ class GSLProject:
         return animate(self, out_path, duration, **kwargs)
 
     def compile(self, strict: bool = False) -> GIRDocument:
+        return self._compile(strict, review_overflow=False)
+
+    def _compile(self, strict, *, review_overflow):
         mod = parse_file(self.source_path or self.base_dir / "<memory>", source=self.source)
         comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables, variant=self.variant, time_seconds=self.time_seconds)
-        self._gir = comp.compile(mod, raw_source=self.source)
+        self._gir = comp.compile(mod, raw_source=self.source, review_overflow=review_overflow)
         self._diagnostics = comp.diagnostics
         return self._gir
 
@@ -72,8 +75,15 @@ class GSLProject:
 
     def review(self, *, brief=None, profile=None, previews=None, auto_layout=False) -> dict:
         """Compile strictly and check the current source, returning the CLI review report."""
+        try:
+            return self._review_draft(brief=brief, profile=profile, previews=previews, auto_layout=auto_layout)
+        finally:
+            if any(d.severity == "error" for d in self._diagnostics):
+                self._gir = None
+
+    def _review_draft(self, *, brief=None, profile=None, previews=None, auto_layout=False):
         from .brief import review_design
-        gir = self.compile(strict=True)
+        gir = self._compile(True, review_overflow=auto_layout)
         return review_design(gir, self._diagnostics, Path(brief) if brief else None,
                              Path(previews) if previews else None, profile, auto_layout=auto_layout)
 

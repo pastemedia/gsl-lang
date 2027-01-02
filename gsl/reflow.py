@@ -1,5 +1,7 @@
-"""Try source-preserving edits to a layout container and verify each reflow."""
+"""Verify proposed source changes for layout containers, text and images."""
 from collections import Counter
+from math import ceil
+from pathlib import Path
 
 from .ast_nodes import Declaration, IdentValue, NumberValue
 from .diagnostics import GSLError
@@ -29,6 +31,11 @@ def _alternatives(group, fields, requested):
             if 1 < count <= 32:
                 yield prop, " ".join(["auto"] * count)
                 yield prop, str(count)
+                if count <= 4:
+                    # Rebalance space for a wide or tall nested container
+                    # without changing the number or order of tracks.
+                    for index in range(count):
+                        yield prop, " ".join("2fr" if i == index else "1fr" for i in range(count))
         if "areas" not in fields:
             for count in range(max(1, nx - 1), max(0, nx - 5), -1):
                 yield "columns", str(count)
@@ -38,13 +45,13 @@ def _alternatives(group, fields, requested):
             yield "gap", f"{width:.6f}".rstrip("0").rstrip(".") + "mm"
 
 
-def _patch(source, starts, owner, fields, prop, value):
+def _replacement(source, starts, owner, fields, prop, value):
     def offset(line, col):
         return starts[line - 1] + col - 1
 
     if prop not in fields:
         end = offset(owner.span.end_line, owner.span.end_col) - 1
-        return source[:end] + f" {prop}: {value}; " + source[end:]
+        return end, end, f" {prop}: {value}; "
     values = fields[prop].values
     if not values or any(not isinstance(v, (NumberValue, IdentValue)) for v in values):
         return None
@@ -52,7 +59,13 @@ def _patch(source, starts, owner, fields, prop, value):
     start, end = offset(first.line, first.col), offset(last.end_line, last.end_col)
     if "/*" in source[start:end] or "//" in source[start:end]:
         return None
-    return source[:start] + value + source[end:]
+    return start, end, value
+
+
+def _apply(source, *replacements):
+    for start, end, value in sorted(replacements, reverse=True):
+        source = source[:start] + value + source[end:]
+    return source
 
 
 def _errors(report):
@@ -61,25 +74,38 @@ def _errors(report):
                    for d in report["diagnostics"] if d["severity"] == "error")
 
 
-def _sizes(gir):
-    return {(page.id, n.id): (n.w_mm, n.h_mm) for page in gir.pages for layer in page.layers
+def _sized_frames(gir):
+    return {(page.id, n.id) for page in gir.pages for layer in page.layers
             if layer.visible for n, _, _ in node_frames(layer.nodes) if n.w_mm > 0 and n.h_mm > 0}
 
 
-def try_reflow(project, targets, report, brief, profile, seen):
+def _review(project, source, brief, profile, seen):
     from .sdk import GSLProject
 
+    candidate = GSLProject(source, project.base_dir, project.source_path, project.variables,
+                           variant=project.variant, time_seconds=project.time_seconds)
+    if candidate.revision in seen:
+        return None
+    try:
+        return candidate, candidate._review_draft(brief=brief, profile=profile, auto_layout=True)
+    except GSLError:
+        return None
+
+
+def try_reflow(project, targets, report, brief, profile, seen):
     starts = [0] + [i + 1 for i, c in enumerate(project.source) if c == "\n"]
-    original = _sizes(project.gir)
+    original = _sized_frames(project.gir)
     errors = _errors(report)
     jobs = {}
     for issue in report["diagnostics"]:
         context = issue.get("layout")
         if context:
-            jobs.setdefault((context["page"], issue["node_id"]), None)
+            for name in reversed(context["group_path"]):
+                jobs.setdefault((context["page"], name), None)
         clip = issue.get("clip")
         if clip and clip["group_path"]:
-            jobs.setdefault((clip["page"], clip["group_path"][-1]), None)
+            for name in reversed(clip["group_path"]):
+                jobs.setdefault((clip["page"], name), None)
         spacing = issue.get("spacing")
         if spacing:
             for key, (_, _, node) in targets.items():
@@ -87,6 +113,7 @@ def try_reflow(project, targets, report, brief, profile, seen):
                     ids = {n.id for n in node.children}
                     if {spacing["first"], spacing["second"]} <= ids:
                         jobs[key] = spacing["required_mm"]
+    edits = {}
     for key, requested in jobs.items():
         if key not in targets:
             continue
@@ -95,26 +122,112 @@ def try_reflow(project, targets, report, brief, profile, seen):
         if not group.layout_mode or "layout" not in fields or owner.kind != "group":
             continue
         for prop, value in _alternatives(group, fields, requested):
-            source = _patch(project.source, starts, owner, fields, prop, value)
-            if not source:
-                continue
-            candidate = GSLProject(source, project.base_dir, project.source_path, project.variables,
-                                   variant=project.variant, time_seconds=project.time_seconds)
-            if candidate.revision in seen:
-                continue
-            try:
-                result = candidate.review(brief=brief, profile=profile, auto_layout=True)
-            except GSLError:
-                continue
-            # Accept only a strict reduction in errors and no lost frames.
-            if not _errors(result) < errors:
-                continue
-            if any(d.get("layout", {}).get("page") == key[0] and d.get("node_id") == key[1]
-                   for d in result["diagnostics"]):
-                continue
-            if not original.keys() <= _sizes(candidate.gir).keys():
+            patch = _replacement(project.source, starts, owner, fields, prop, value)
+            if not patch or project.source[patch[0]:patch[1]] == patch[2]:
                 continue
             change = {"page": key[0], "node_id": key[1], "reason": "reflow",
                       "layout": group.layout_mode, "property": prop, "value": value}
+            edits.setdefault(key, []).append((patch, change))
+
+    def plans():
+        for alternatives in edits.values():
+            for edit in alternatives:
+                yield (edit,)
+        # Pair an inner reflow with a track change in an ancestor. Never
+        # apply an intermediate layout with new failures to the project.
+        remaining = 16
+        for issue in report["diagnostics"]:
+            layout = issue.get("layout")
+            if not layout:
+                continue
+            page, path = layout["page"], layout["group_path"]
+            for name in reversed(path[:-1]):
+                for outer in edits.get((page, name), []):
+                    if outer[1]["property"] not in ("columns", "rows"):
+                        continue
+                    for inner in edits.get((page, path[-1]), []):
+                        if inner[1]["property"] not in ("wrap", "columns", "rows"):
+                            continue
+                        yield outer, inner
+                        remaining -= 1
+                        if not remaining:
+                            return
+
+    for plan in plans():
+        source = _apply(project.source, *(patch for patch, _ in plan))
+        checked = _review(project, source, brief, profile, seen)
+        if not checked:
+            continue
+        candidate, result = checked
+        if not _errors(result) < errors:
+            continue
+        affected = {(change["page"], change["node_id"]) for _, change in plan}
+        if any((d.get("layout", {}).get("page"), d.get("node_id")) in affected
+               for d in result["diagnostics"]):
+            continue
+        if not original <= _sized_frames(candidate.gir):
+            continue
+        return candidate, result, [change for _, change in plan]
+    return None
+
+
+def _text_options(project, key, parents, node, fields, minimum):
+    """Prefer growing a plain, independently placed frame to reducing type."""
+    if ("content" not in fields or "fit-text" in fields or node.reading_text is not None
+            or node.children or node.kind != "text" or not node.overflowed):
+        return
+    size = fields.get("size")
+    if (parents == () and size and len(size.values) == 2 and not node.rotate_deg
+            and all(isinstance(v, NumberValue) and v.unit == "mm" for v in size.values)):
+        page = next(p for p in project.gir.pages if p.id == key[0])
+        height = ceil(len(node.wrapped_lines) * node.line_height * node.font_size_pt * 25.4 / 72 * 10) / 10
+        if node.h_mm < height <= page.trim_box.h_mm - page.safe_inset_mm - node.y_mm:
+            yield "size", f"{size.values[0].raw}mm {height:g}mm", "grow-text"
+    if project.gir.gsl_version == "0.8":
+        floor = max(9., minimum, ceil(node.font_size_pt * .75 * 10) / 10)
+        if floor < node.font_size_pt:
+            yield "fit-text", f"{floor:g}pt", "fit-text"
+
+
+def try_content(project, targets, report, brief, profile, seen):
+    """Try one text or image correction. Advisory crops must keep the design passing."""
+    from .brief import read_brief
+
+    starts = [0] + [i + 1 for i, c in enumerate(project.source) if c == "\n"]
+    errors = _errors(report)
+    minimum = read_brief(Path(brief)).minimum if brief else 0.
+    crops = {(s["page"], s["node_id"]): s for s in report["crop_suggestions"]}
+    for key, (owner, parents, node) in targets.items():
+        fields = {d.name: d for d in owner.body if isinstance(d, Declaration)}
+        if report["passed"] and key in crops and "crop-anchor" not in fields:
+            options = [("crop-anchor", crops[key]["anchor"], "smart-crop")]
+        elif node.overflowed:
+            options = _text_options(project, key, parents, node, fields, minimum)
+        else:
+            continue
+        for prop, value, reason in options:
+            patch = _replacement(project.source, starts, owner, fields, prop, value)
+            if not patch:
+                continue
+            checked = _review(project, _apply(project.source, patch), brief, profile, seen)
+            if not checked:
+                continue
+            candidate, result = checked
+            if reason == "smart-crop":
+                if not result["passed"]:
+                    continue
+            elif not _errors(result) < errors:
+                continue
+            updated = next((n for p in candidate.gir.pages if p.id == key[0] for layer in p.layers
+                            for n, _, _ in node_frames(layer.nodes) if n.id == key[1]), None)
+            if updated is None or updated.overflowed or updated.content != node.content:
+                continue
+            change = {"page": key[0], "node_id": key[1], "reason": reason, "property": prop, "value": value}
+            if reason == "smart-crop":
+                if updated.crop_anchor != value:
+                    continue
+                change["detail_fraction"] = crops[key]["detail_fraction"]
+            else:
+                change["font_size_pt"] = round(updated.font_size_pt, 3)
             return candidate, result, change
     return None

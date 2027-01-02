@@ -84,6 +84,7 @@ def _load_gir(
     variables: Optional[Dict[str, str]] = None,
     variant: Optional[str] = None,
     time_seconds: float = 0.,
+    review_overflow: bool = False,
 ):
     if (variant or time_seconds) and (html_path or svg_path or not source_path or Path(source_path).suffix.lower() == ".gir"):
         raise GSLError([Diagnostic("GSL-VARIANT-002", "error", "Variants and time sampling require GSL source")])
@@ -117,7 +118,7 @@ def _load_gir(
     source = p.read_text(encoding="utf-8") if p.is_file() else None
     mod = parse_file(p, source=source)
     comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables, variant=variant, time_seconds=time_seconds)
-    gir = comp.compile(mod, raw_source=source)
+    gir = comp.compile(mod, raw_source=source, review_overflow=review_overflow)
     return gir, comp.diagnostics
 
 
@@ -339,7 +340,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "review":
             from .brief import review_design
-            gir, diags = _load_gir(args.input, variant=args.variant, strict=True)
+            gir, diags = _load_gir(args.input, variant=args.variant, strict=True, review_overflow=args.auto_layout)
             result = review_design(gir, diags, args.brief, args.previews, args.profile, auto_layout=args.auto_layout)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)

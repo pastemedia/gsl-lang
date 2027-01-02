@@ -134,7 +134,32 @@ The first review should exit with status 5. Compare the page proofs and the repa
 
 **Clipping masks.** `GSL-AUTO-003` reports text pixels lost when the renderer applies ancestor masks. The comparison uses the same trimmed proof with and without those clips. For a lone label, repair first tries to center the painted letters within the aperture. Other candidates include nearby positions along either axis. It checks the translated frame against the vector outlines, including holes and concave edges, and reruns review. The mask shape and intentionally cropped backgrounds stay intact during label repair. Overlapping objects inside a mask can also be separated when their frames fit.
 
-**Limits.** Start with a draft that compiles. An invalid track definition that prevents compilation still requires a source edit. The search tries a bounded set of one-property changes. Text outside the page cannot be sampled, and a full frame may be too large for a mask even when some letters fit. Complex expressions, shared definitions and locked layers can prevent automatic edits. Recheck reading order and image crops after any reflow.
+**Limits.** Invalid track definitions that prevent compilation still require a source edit. Automatic review can inspect a measured text overflow even if the frame declares `overflow: error;`. Other compiler errors still block repair. Text outside the page cannot be sampled, and a full frame may be too large for a mask even when some letters fit. Complex expressions, shared definitions and locked layers can prevent automatic edits. Recheck reading order and image crops after any reflow.
+
+### Repair nested layouts, overflowing copy and cover crops
+
+Run `gsl review draft.gsl --auto-layout` to inspect the draft, then `gsl repair draft.gsl --auto-layout --out corrected.gsl` to propose a separate source file. Supply the same `--brief` and `--profile` to both commands when available. The Python SDK and MCP server use the same checks.
+
+**Nested composition.** GSL tries changes in the failing container and walks outward through enclosing layouts. For example, a flex row inside a two-column grid may need both a wider column and a second line. The search tries unequal grid tracks for up to four tracks per axis and can test up to 16 paired changes per pass. A single verified revision can therefore have two entries in `attempted_changes`. It preserves named area maps. Verify the final order and balance of neighboring columns.
+
+**Text overflow.** After container reflow, repair first tries increasing the height of an independent, unrotated text frame with a literal millimeter size. It checks the page margin and reruns collision and brief checks. If more space is unavailable, plain GSL 0.8 text can receive a `fit-text` declaration. The automatic minimum is the largest of 9 pt, the brief's minimum font size and 75% of the preferred size rounded up to a tenth of a point. Supply your own `fit-text` to choose a different limit.
+
+Repair keeps copy and existing fitting limits intact. It preserves `overflow: error;` when present. Ordinary compilation and export still reject unresolved overflow under that policy. Look for `grow-text` or `fit-text` in the repair report and compare the resolved point size against the intended viewing distance.
+
+**Image crops.** Leave `crop-anchor` unset to let the agent consider different crops for a raster image.
+
+```gsl
+image feature {
+  src: asset("assets/photo.jpg");
+  at: 10mm 15mm;
+  size: 75mm 60mm;
+  fit: cover;
+}
+```
+
+Review returns advisory `crop_suggestions` based on the final frame aspect ratio. It measures edge detail and contrast on an orientation-corrected thumbnail, comparing the center with the two ends of the cropped axis. The winning crop must gain at least 15 percentage points of measured detail over center and beat the other end by at least 5 points. These fractions measure visual detail only. A textured background can score higher than a face or logo.
+
+After required checks pass, repair tries the proposed anchor and verifies the page again. A passing change records `smart-crop` and writes a standard `crop-anchor` property. A rejected suggestion can remain in the report without blocking output. A required contrast check over the image can veto the crop. To keep a chosen composition, set an explicit anchor, including `crop-anchor: center;`. Locked layers and `fit: contain;` or `fit: fill;` images are skipped. Inspect faces, lettering and product edges in the preview. A narrow frame can still cut off important details at every available anchor.
 
 ## Automatically repair a reviewed draft
 

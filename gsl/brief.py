@@ -268,9 +268,11 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
             pages.append(entry)
     except OSError as exc:
         raise GSLError([Diagnostic("GSL-REVIEW-001", "error", str(exc))]) from exc
-    overlaps, preserved = [], []
+    overlaps, preserved, crops = [], [], []
     if auto_layout:
         from .auto_layout import inspect_overlaps
+        from .smart_crop import crop_suggestions
+        crops = crop_suggestions(gir)
         overlaps = inspect_overlaps(gir, brief.inset if brief else 0.,
                                     allowed=brief.allowed_overlaps if brief else (), preserved=preserved)
     return {
@@ -282,6 +284,7 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
         "contrast": measurements,
         "visible_area": visibility,
         "preserved_overlaps": preserved,
+        "crop_suggestions": crops,
         "diagnostics": [d.to_dict() for d in issues] + overlaps,
         "advisory": critique_gir(gir, measured={(m["page"], m["node_id"]) for m in measurements})["findings"],
     }
