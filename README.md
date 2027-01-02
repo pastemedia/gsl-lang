@@ -19,6 +19,8 @@ For a draft with spacing or contrast failures, [automatic repair](spec/ai-design
 gsl repair draft.gsl --brief job.gslbrief --out corrected.gsl
 ```
 
+[Check the artwork again at PDF export](spec/ai-design.md#check-the-design-again-at-pdf-export) with `gsl export corrected.gsl --format pdf --brief job.gslbrief --out final.pdf`.
+
 For local MCP clients, [connect the GSL server](spec/ai-design.md#connect-a-local-mcp-client) to read the source, review a brief, compare page previews and receive verified corrections.
 
 ## GSL 0.8 reference compiler

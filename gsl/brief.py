@@ -159,18 +159,37 @@ def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
     return issues
 
 
-def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path=None):
+def _evaluate(gir, diagnostics, brief_path, profile_path):
     from .brand import preflight_options, read_profile
-    from .ai_design import critique_gir
-    from .exporters.raster_exporter import render_raster
 
     brief = read_brief(brief_path) if brief_path else None
-    profile = read_profile(profile_path) if profile_path else None
+    profile = read_profile(profile_path) if profile_path is not None else None
     report = run_preflight(gir, **(preflight_options(profile) if profile else {}))
     measurements = []
     issues = check_brief(brief, gir, report=report, measurements=measurements,
                          palette=(profile or {}).get("allowed_colors")) if brief else report.errors + report.warnings
     issues = [*diagnostics, *issues]
+    return brief, profile, measurements, issues
+
+
+def require_pdf_review(gir, diagnostics, brief, profile=None, expected_revision=None):
+    """Run the review on the exact compiled pages being sent to the PDF exporter."""
+    from .diagnostics import ExitCode
+
+    if expected_revision is not None and expected_revision != gir.source_hash:
+        raise GSLError([Diagnostic("GSL-REVIEW-002", "error", "Stale source revision")],
+                       ExitCode.PREFLIGHT_FAILURE)
+    _, _, _, issues = _evaluate(gir, diagnostics, Path(brief) if brief is not None else None, profile)
+    if any(d.severity == "error" for d in issues):
+        raise GSLError(issues, ExitCode.PREFLIGHT_FAILURE)
+    return issues
+
+
+def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path=None):
+    from .ai_design import critique_gir
+    from .exporters.raster_exporter import render_raster
+
+    brief, profile, measurements, issues = _evaluate(gir, diagnostics, brief_path, profile_path)
     pages = []
     try:
         if previews:

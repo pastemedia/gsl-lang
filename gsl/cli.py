@@ -186,6 +186,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_exp = sub.add_parser("export", help="Export GSL/GIR to SVG, PDF or fixed-layout EPUB")
     p_exp.add_argument("input")
+    p_exp.add_argument("--brief", type=Path, help="Require PDF pages to pass a GSL design brief")
+    p_exp.add_argument("--profile", type=Path, help="Apply brand checks before PDF export")
+    p_exp.add_argument("--expected-revision", help="Require a reviewed source hash for PDF export")
     p_exp.add_argument("--format", choices=["svg", "pdf", "epub"], required=True)
     p_exp.add_argument("--chapter", action="append", default=[], help="Append a GSL or GIR document to EPUB, in order")
     p_exp.add_argument("--title", help="EPUB or tagged PDF title (defaults to document ID)")
@@ -388,7 +391,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "export":
-            gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
+            reviewed = any(x is not None for x in (args.brief, args.profile, args.expected_revision))
+            if reviewed and (args.format != "pdf" or Path(args.input).suffix.lower() == ".gir"):
+                raise GSLError([Diagnostic("GSL-EXP-002", "error", "Reviewed export requires GSL source and PDF output")])
+            args.strict = args.strict or reviewed
+            gir, diagnostics = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
             if args.chapter and args.format != "epub":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "Additional chapters require EPUB output")])
             args.tagged = args.tagged or args.pdf_ua
@@ -408,6 +415,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out = export_epub(gir, args.out, title=args.title, language=args.language,
                                   chapters=chapters, strict=args.strict, facing=args.facing)
             elif args.format == "pdf":
+                if reviewed:
+                    from .brief import require_pdf_review
+                    warnings = require_pdf_review(gir, diagnostics, args.brief, args.profile, args.expected_revision)
+                    _emit_diagnostics(warnings, False)
                 from .icc import output_profile
                 if not args.interactive:
                     selected, description = output_profile(gir)

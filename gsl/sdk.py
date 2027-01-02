@@ -102,8 +102,14 @@ class GSLProject:
     def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None,
                    *, validator: Optional[str] = None, strict: bool = False, interactive: bool = False,
                    tagged: bool = False, language: str = "und", title: Optional[str] = None, facing: bool = False,
-                   pdf_ua: bool = False, ua_validator: Optional[str] = None) -> Path:
+                   pdf_ua: bool = False, ua_validator: Optional[str] = None,
+                   brief=None, profile=None, expected_revision=None) -> Path:
+        reviewed = any(x is not None for x in (brief, profile, expected_revision))
+        strict = strict or reviewed
         gir = self.compile(strict=True) if strict or validator else self.gir
+        if reviewed:
+            from .brief import require_pdf_review
+            require_pdf_review(gir, self._diagnostics, brief, profile, expected_revision)
         return export_pdf(gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks,
                           validator=validator, strict=strict, interactive=interactive,
                           tagged=tagged, language=language, title=title, facing=facing,

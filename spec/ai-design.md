@@ -220,3 +220,22 @@ Use trusted projects. The server runs with your local file permissions and resol
 5. The tools leave project files unchanged. Save the selected source using the agent's file editor or return it to the user. Review the saved version before export.
 
 The revision tracks the main source only. Each call reads the current project and a repaired preview recomputes the proposal. Keep imports, assets, fonts, brief and profile stable during comparisons.
+
+## Check the design again at PDF export
+
+Use the same brief and profile for review and export. This example also pins the source revision. Run it from the repository root.
+
+```bash
+set -e
+art=examples/briefs/invitation.gsl
+brief=examples/briefs/exhibition.gslbrief
+brand=examples/briefs/gallery.gslbrand
+gsl review "$art" --brief "$brief" --profile "$brand" > review.json
+revision=$(python -c 'import json; print(json.load(open("review.json"))["revision"])')
+gsl export "$art" --format pdf --brief "$brief" --profile "$brand" \
+  --expected-revision "$revision" --out invitation.pdf
+```
+
+The Python CLI accepts these three optional checks for PDF export from GSL source. The SDK equivalents are `GSLProject.export_pdf(path, brief=brief, profile=brand, expected_revision=revision)`. Supplying any check enables strict compilation and preflight. The exporter checks the same compiled pages it will write. A stale revision or failed requirement stops export before the destination is opened. Warnings and design advice still require judgment.
+
+The revision covers the main source. Use the same data, variant, time, imports and assets throughout production. Inspect the actual PDF, confirm trim and bleed with the printer and use an independent validator for PDF/X-4 conformance.
