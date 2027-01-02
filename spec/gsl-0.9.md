@@ -37,7 +37,35 @@ Use one to 32 elements with unique IDs. Each role takes an ID followed by quoted
 - Use `protect-subject: front chair product "photos/reference.png";` to require a specific product. [Detection and visibility](ai-design.md#protect-faces-products-and-logos) require the optional vision extra. A role alone does not force a detector.
 - Use [`protect-region`](ai-design.md#protect-an-annotated-image-region) with source percentages to protect a rectangle or polygon without a detector. A campaign reuses the same source coordinates across sizes.
 - Hard requirements include the specified size in millimetres, exact supplied copy, bleed, safe inset, minimum type size and contrast. Defaults are zero bleed, 5 mm inset, 9 pt minimum and 4.5 contrast. Print preflight and requested subject checks must pass.
-- Themes are `paper` (default), `midnight` and `forest`. Layout preferences are `stack`, `split`, `feature` and, for eligible briefs, `overlay`.
+- Themes are `paper` (default), `midnight` and `forest`. Layout preferences are `stack`, `split`, `feature` and, for eligible briefs, `overlay` or `illustrated`.
+
+## Vector illustrations
+
+For a text-only poster or invitation, the composer automatically tries an extra `illustrated` concept. Posters use a sunburst and invitations use a floral design. Add `prefer: illustrated;` to give this concept a ranking bonus or enable it on other text-only formats. The three standard alternatives remain available.
+
+Use `motif` when the artwork must appear in every concept. Pick `arches`, `bloom` or `sunburst`, or supply your own layers as in the [Harbour campaign](../examples/briefs/harbour.gsldesign). With an explicit motif, `feature` places the artwork above the copy, `split` puts it on the left and `stack` puts it below. Choose one of these three preferences or let GSL rank them. Motifs currently require text roles without raster image roles.
+
+```gsl
+@version 0.9;
+@design "Summer exhibition" {
+    type: poster;
+    theme: midnight;
+    motif: accent "M 47 2 L 47 69 L 3 69 Z";
+    motif: ink "M 53 18 L 94 69 L 53 69 Z";
+    motif: ink "M 3 76 L 97 76 L 84 92 L 16 92 Z";
+    headline: title "HARBOUR";
+    body: venue "East Pier   /   21 June";
+}
+```
+
+Custom layers paint in declaration order. Each takes `ink`, `accent` or `paper` from the resolved palette and one quoted path. Author on a 100 by 100 square with the origin at the top left. Use spaces between commands and numbers. Every coordinate, including a control point, must lie between 0 and 100 with up to six decimal places. Use explicit absolute `M x y`, `L x y`, `C x1 y1 x2 y2 x y` and `Z` commands. Close every contour. Supply up to eight filled layers of 256 commands each. Each becomes a separate editable GSL 0.8 path. Use paper-colored shapes to cover earlier fills.
+
+The composer measures wrapped lines and compares four illustration sizes. It checks headline hierarchy, type floors, text contrast and clearance from the illustration. Only motif layers may overlap one another by design. The report records the square in millimetres, path IDs, placement and palette. The `visible_fraction` estimates how much of a 256 by 256 composite differs from the paper. A blank composite fails. The `occupied_fraction` measures vertical frame coverage within the safe area, also accounting for horizontal span on side-by-side layouts. Below 0.62, the score loses 20 times the shortfall to discourage sparse compositions. Inspect the proof to judge the detail and balance of the artwork.
+
+```bash
+gsl create examples/briefs/atrium.gsldesign --out atrium-proof
+gsl create examples/briefs/harbour.gsldesign --out harbour-proof
+```
 
 ## Photo overlays
 
@@ -156,7 +184,7 @@ All five ratings must be numbers between 0 and 100. GSL stores the ratings and t
 
 ### Applying corrections
 
-Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center, one edge or a percentage from 0% through 100% with up to six decimal places), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). The agent cannot replace copy or assets through this protocol.
+Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center, one edge or a percentage from 0% through 100% with up to six decimal places), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). Motif paths are identified by the `motif` role and accept only `fill` from the request’s `motif_palette`. GSL rejects a revision if the mark disappears or a text frame enters its square. The agent cannot replace copy or assets through this protocol.
 
 For each layout, GSL evaluates up to three proofs. It applies the edits as one patch to a copy, checks the result against the brief, profile, image insets and overlap rules, and requests a fresh assessment. A rejected patch leaves the prior proof eligible. The highest visually scored eligible revision represents its layout. The final ranking averages technical and visual scores equally. Inspect `visual_reviews` and `selected_review` in the report for snapshots and decisions. When no layout passes, the command returns failing JSON and publishes no directory.
 

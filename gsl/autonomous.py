@@ -16,6 +16,7 @@ from .brand import read_profile
 from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
 from .diagnostics import Diagnostic, GSLError
 from .parser import parse_source
+from . import motifs
 from .photo_layout import plan_photo, valid_photo
 from .sdk import GSLProject
 from .gir import GIRNode
@@ -82,12 +83,14 @@ def parse_design(source, filename="<design>"):
                 fail(f"Duplicate or reserved ID {name}", field)
             names.add(name)
             elements.append(Element(key, name, values[1].value))
+        elif key == "motif":
+            motifs.read_motif(field, options, fail)
         elif key == "palette-from":
             if key in options or len(values) != 1 or not isinstance(values[0], IdentValue):
                 fail("Expected one image ID for palette-from", field)
             options[key] = values[0].name
         elif key in ("theme", "prefer"):
-            allowed = THEMES if key == "theme" else ("stack", "split", "feature", "overlay")
+            allowed = THEMES if key == "theme" else ("stack", "split", "feature", "overlay", "illustrated")
             if (key in options or len(values) != 1 or not isinstance(values[0], IdentValue)
                     or values[0].name not in allowed):
                 fail(f"Expected one {key} from {', '.join(allowed)}", field)
@@ -122,6 +125,7 @@ def parse_design(source, filename="<design>"):
         fail("Formal artwork reserves frame_0 and frame_1", block)
     if options.get("prefer") == "overlay" and not overlay_eligible(elements, options):
         fail("Overlay needs one hero and text only, outside formal designs", block)
+    motifs.prepare(options, names, rules, any(e.role in IMAGES for e in elements), fail)
     defaults(options, rules, fail)
     if not any(rule.startswith("proofread:") for rule in rules):
         rules.append("proofread: warn;")
@@ -183,7 +187,8 @@ def frames(items, layout, spec, photo=None):
 def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
     bg, ink, accent = style["paper"], style["ink"], style["accent"]
     photo = style.get("photo")
-    boxes = frames(items, layout, spec, photo)
+    art = style.get("illustration")
+    boxes = art["boxes"] if art else frames(items, layout, spec, photo)
     bleed = spec.bleed
     size = f"{spec.width:.9f}mm {spec.height:.9f}mm"
     lines = ["@version 0.8;", f"document art {{ size:{size}; bleed:{bleed:g}mm;", " page front {",
@@ -194,6 +199,8 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
             lines.append(f"  rect frame_{i} {{ at:{distance:.6f}mm {distance:.6f}mm; "
                          f"size:{spec.width-2*distance:.6f}mm {spec.height-2*distance:.6f}mm; "
                          f"fill:none; stroke:{accent}; stroke-width:{.45 if i == 0 else .15}mm; }}")
+    if art:
+        lines.extend(art["lines"])
     for e in items:
         x, y, w, h = boxes[e.name]
         if offsets and e.name in offsets:
@@ -228,7 +235,9 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
             pt = (sizes or {}).get(e.name, pt)
             weight = 700 if ratio > 1 else 400
             family = style["display" if weight == 700 else "body"]
-            if formal or style.get("type") in ("flex-banner", "billboard"):
+            if art:
+                box += " line-height:1.25;"
+            if formal or style.get("type") in ("flex-banner", "billboard") or (art and art["centered"]):
                 box += " text-align:center;"
             color = accent if e.role in ("action", "offer", "price") else ink
             lines.append(f'  text {e.name} {{ {box} content:{quote(e.value)}; font-family:{quote(family)}; '
@@ -265,6 +274,9 @@ def broken_words(node):
 
 
 def typeset(items, spec, style, layout, root, ppi):
+    if "illustration" in style:
+        art = style["illustration"]
+        return GSLProject(compose(items, spec, style, layout, art["sizes"]), root), []
     sizes, scales, corrections = {}, {}, []
     for iteration in range(7):
         project = GSLProject(compose(items, spec, style, layout, sizes, scales), root)
@@ -436,12 +448,17 @@ def _create(source, path, out, profile, critic, regions=None):
         layouts = ["stack", "split", "feature"]
         if overlay_eligible(items, options):
             layouts.append("overlay")
+        elif "illustration" in options and "motif" not in options:
+            layouts.append("illustrated")
         for layout in layouts:
             entry = {"layout": layout, "passed": False}
             reports.append(entry)
             try:
                 ordered, palette = items, style
-                if layout == "overlay":
+                if "motif" in options or layout == "illustrated":
+                    plan, entry["motif"] = motifs.plan(items, spec, style, options, layout)
+                    palette = dict(style, illustration=plan)
+                elif layout == "overlay":
                     ordered = sorted(items, key=lambda e: e.role != "hero")
                     plan = plan_photo(ordered[0], root, spec, style, brand)
                     if not plan:
@@ -460,8 +477,16 @@ def _create(source, path, out, profile, critic, regions=None):
                     continue
                 if layout == "overlay" and not valid_photo(fixed, report, spec):
                     fail("Overlay must retain full bleed and visible subjects")
+                review_roles = dict(roles)
+                if "motif" in entry:
+                    problem = motifs.check_composition(fixed, entry["motif"], roles)
+                    if problem:
+                        fail(problem)
+                    if not motifs.coverage(fixed, entry["motif"]):
+                        fail("Motif disappears against the selected paper")
+                    review_roles.update(dict.fromkeys(entry["motif"]["layers"], "motif"))
                 if critic is not None:
-                    fixed, report = refine(fixed, report, entry, critic, roles, rules, profile, spec)
+                    fixed, report = refine(fixed, report, entry, critic, review_roles, rules, profile, spec)
                 nodes = {n.id: n for n in fixed.gir.pages[0].layers[0].nodes}
                 fonts = {e.name: nodes[e.name].font_size_pt for e in items if e.role in TEXT}
                 ratios = [min(1., fonts[e.name]/max(spec.minimum, min(spec.width, spec.height)*.108*TEXT[e.role][0]))
@@ -469,8 +494,14 @@ def _create(source, path, out, profile, critic, regions=None):
                 fidelity = sum(ratios)/len(ratios) if ratios else 1.
                 visibility = min((s["visible"] for s in report["subjects"]), default=1.)
                 breaks = sum(broken_words(nodes[name]) for name in fonts)
+                sparse = 0.
+                if "motif" in entry:
+                    entry["motif"]["visible_fraction"] = round(motifs.coverage(fixed, entry["motif"]), 6)
+                    span = motifs.occupancy(fixed, entry["motif"], spec)
+                    entry["motif"]["occupied_fraction"] = round(span, 4)
+                    sparse = 20*max(0., .62-span)
                 score = round(max(0, 70*fidelity + 25*visibility + 5*(layout == options.get("prefer"))
-                                  - 10*breaks), 3)
+                                  - 10*breaks - sparse), 3)
                 entry.update(contrast=report["contrast"], word_breaks=breaks, type_fidelity=round(fidelity, 4),
                              minimum_subject_visibility=visibility)
                 proof = Path(report["pages"][0]["preview"])

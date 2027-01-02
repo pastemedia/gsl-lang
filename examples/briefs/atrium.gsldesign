@@ -1,0 +1,12 @@
+@version 0.9;
+@design "Atrium opening" {
+    type: poster;
+    size: 148mm 210mm;
+    min-font-size: 10pt;
+    bleed: 3mm;
+    motif: arches;
+    headline: title "ATRIUM";
+    subheadline: exhibition "Sound and space";
+    body: venue "North Gallery   /   18 May";
+    action: admission "Doors open at 6 pm";
+}

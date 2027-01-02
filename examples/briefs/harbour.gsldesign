@@ -1,0 +1,13 @@
+@version 0.9;
+@campaign "Harbour festival" {
+    output: print 105mm 148mm 3mm;
+    output: screen 960px 540px;
+    theme: midnight;
+    motif: accent "M 47 2 L 47 69 L 3 69 Z";
+    motif: ink "M 53 18 L 94 69 L 53 69 Z";
+    motif: ink "M 2 75 C 18 84 30 65 50 75 C 70 85 82 66 98 75 L 98 81 C 82 72 70 91 50 81 C 30 71 18 90 2 81 Z";
+    motif: accent "M 9 89 C 25 98 35 79 51 89 C 67 99 77 80 91 89 L 91 95 C 77 86 67 100 51 95 C 35 85 25 100 9 95 Z";
+    headline: title "HARBOUR";
+    subheadline: event "Summer sail festival";
+    body: date "East Pier   /   21 June";
+}

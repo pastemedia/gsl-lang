@@ -12,6 +12,7 @@ from PIL import Image
 from .diagnostics import Diagnostic, GSLError
 from .sdk import GSLProject
 from .photo_layout import valid_photo
+from .motifs import check_composition, coverage
 
 
 def reject(message):
@@ -103,7 +104,9 @@ def validate(response, expected_id, roles, *, image_ids=None):
         image = (target in image_ids if image_ids is not None else
                  roles[target] in ("hero", "product", "supporting", "logo"))
         valid = False
-        if prop == "at":
+        if roles[target] == "motif":
+            valid = prop == "fill" and re.fullmatch(r"#[a-fA-F0-9]{6}", value)
+        elif prop == "at":
             valid = re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,6})?mm [0-9]{1,5}(?:\.[0-9]{1,6})?mm", value)
         elif image:
             valid = prop == "crop-anchor" and (
@@ -135,7 +138,10 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
         identity = proof_id(project, png)
         if any(p["proof_id"] == identity for p in proofs):
             break
-        response = critic(_request(project, png, roles, layout, spec.intent))
+        request = _request(project, png, roles, layout, spec.intent)
+        if "motif" in entry:
+            request["motif_palette"] = list(entry["motif"]["palette"])
+        response = critic(request)
         if index and response is None:
             entry["pending_review"] = {"proof_id": identity, "preview": str(relative)}
             break
@@ -150,6 +156,11 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
         if not operations or index == 2:
             break
         try:
+            if "motif" in entry:
+                palette = {c.lower() for c in entry["motif"]["palette"]}
+                if any(roles[op["node_id"]] == "motif" and op["value"].lower() not in palette for op in operations):
+                    record["rejected"] = [{"message": "Use a motif palette color"}]
+                    break
             candidate = GSLProject(project.source, root).patch(operations, expected_revision=project.revision)
             checked = candidate.review(brief=rules, profile=profile, auto_layout=True,
                                        previews=root / f"{layout}-v{index+1}")
@@ -158,6 +169,13 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
                 break
             # Brief safe-inset checks cover text. Keep every image inside it too.
             nodes = candidate.gir.pages[0].layers[0].nodes
+            if "motif" in entry:
+                problem = check_composition(candidate, entry["motif"], roles)
+                if not coverage(candidate, entry["motif"]):
+                    problem = "Motif disappears against the selected paper"
+                if problem:
+                    record["rejected"] = [{"message": problem}]
+                    break
             if layout == "overlay":
                 if not valid_photo(candidate, checked, spec):
                     record["rejected"] = [{"message": "Overlay must retain full bleed and visible subjects"}]
