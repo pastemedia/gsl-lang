@@ -49,19 +49,29 @@ pub(super) fn color(raw: &str) -> Option<Value> {
         if name == "spot" {
             let args = super::effects::arguments(vals.strip_suffix(')')?)?;
             let ink = args.first()?.strip_prefix('"')?.strip_suffix('"')?;
-            let tint = args
-                .get(1)
-                .and_then(|s| s.trim_end_matches('%').parse::<f64>().ok())
-                .unwrap_or(100.);
+            let tint = match args.get(1) {
+                Some(value) if args.len() > 2 || value.ends_with('%') => {
+                    value.trim_end_matches('%').parse::<f64>().ok()?
+                }
+                Some(value) => value.parse().unwrap_or(100.),
+                None => 100.,
+            };
+            let mut channels = json!([tint]);
             let fallback = match args
                 .last()
                 .filter(|v| args.len() > 1 && !v.ends_with('%') && v.parse::<f64>().is_err())
             {
-                Some(v) => super::effects::rgb(&color(v)?)?,
+                Some(v) => {
+                    let alternate = color(v)?;
+                    if alternate["space"] == "cmyk" {
+                        channels = alternate["channels"].clone();
+                    }
+                    super::effects::rgb(&alternate)?
+                }
                 None => [128, 128, 128],
             };
             return Some(
-                json!({"space":"spot","ink_name":ink,"tint":tint/100.,"channels":[tint],"preview_rgb":fallback}),
+                json!({"space":"spot","ink_name":ink,"tint":tint/100.,"channels":channels,"fallback_rgb":fallback,"preview_rgb":fallback.map(|c| (255. - (255. - c as f64)*tint/100.).round_ties_even() as u8)}),
             );
         }
         let mut v = vals

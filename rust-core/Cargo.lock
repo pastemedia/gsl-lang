@@ -489,10 +489,12 @@ dependencies = [
 name = "gsl-cli"
 version = "0.8.0"
 dependencies = [
+ "flate2",
  "gif 0.13.3",
  "gsl-gir",
  "gsl-syntax",
  "gsl-units",
+ "image",
  "pdf-writer",
  "resvg",
  "serde_json",

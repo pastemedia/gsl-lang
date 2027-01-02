@@ -171,12 +171,6 @@ impl Inspector {
                         ),
                     )
                 }
-                self.report.issue(
-                    false,
-                    "GSL-PRE-RGB",
-                    node,
-                    format!("Native PDF converts CMYK {name} to RGB"),
-                )
             }
             Some("rgb")
                 if self.cmyk
@@ -190,12 +184,6 @@ impl Inspector {
                     format!("RGB colour on {name} in press job"),
                 )
             }
-            Some("spot") => self.report.issue(
-                true,
-                "GSL-PRE-PROOF",
-                node,
-                "Native PDF cannot preserve spot ink separations",
-            ),
             _ => (),
         }
     }
@@ -311,14 +299,6 @@ impl Inspector {
             self.report
                 .issue(false, "GSL-PRE-040", id(n), "Frame lies outside page bleed")
         }
-        if n["overprint"] == true || n["plate"].is_string() {
-            self.report.issue(
-                true,
-                "GSL-PRE-PROOF",
-                id(n),
-                "Native PDF cannot preserve plates or overprint",
-            )
-        }
         match kind {
             "image" if w <= 0. || h <= 0. => self.report.issue(
                 true,
@@ -389,13 +369,14 @@ pub fn inspect(gir: &Value, base: Option<&Path>, options: &Options) -> Result<Re
             true,
             "GSL-PRE-PROOF",
             id(d),
-            "Native RGB PDF cannot preserve PDF/X or ICC output intent",
+            "Native PDF cannot preserve PDF/X or ICC output intent",
         )
     }
     let pages = items(&d["pages"]);
     if pages.is_empty() || options.page.is_some_and(|i| i >= pages.len()) {
         return Err("Page not found".into());
     }
+    let mut alternates = HashMap::new();
     for (i, p) in pages.iter().enumerate() {
         if options.page.is_some_and(|j| i != j) {
             continue;
@@ -416,17 +397,36 @@ pub fn inspect(gir: &Value, base: Option<&Path>, options: &Options) -> Result<Re
                 "Invalid trim, bleed or safe inset",
             )
         }
+        let plan = super::inks::Plan::page(gir, p);
+        for paint in plan.paints.values() {
+            for ink in [paint.fill, paint.stroke].into_iter().flatten() {
+                if let super::inks::Ink::Spot {
+                    name, alternate, ..
+                } = ink
+                {
+                    if alternates
+                        .insert(name, alternate)
+                        .is_some_and(|old| old != alternate)
+                    {
+                        check.report.issue(
+                            true,
+                            "GSL-PRE-INK",
+                            id(p),
+                            format!("Conflicting alternate colours for ink '{name}'"),
+                        );
+                    }
+                }
+            }
+        }
+        for msg in plan.invalid {
+            check.report.issue(true, "GSL-PRE-INK", id(p), msg)
+        }
+        for msg in plan.unsupported {
+            check.report.issue(true, "GSL-PRE-PROOF", id(p), msg)
+        }
         for layer in items(&p["layers"]) {
             if layer["visible"] == false || layer["opacity"].as_f64() == Some(0.) {
                 continue;
-            }
-            if layer["is_plate"] == true {
-                check.report.issue(
-                    true,
-                    "GSL-PRE-PROOF",
-                    id(layer),
-                    "Plate layer requires separation support",
-                )
             }
             for n in items(&layer["nodes"]) {
                 check.visit(

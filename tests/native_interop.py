@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import shutil
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -32,6 +33,72 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_pdf_inks_from_source_and_gir(self):
+        source = ROOT / "examples/adaptive/inks.gsl"
+        with tempfile.TemporaryDirectory() as folder:
+            gir = Path(folder) / "inks.gir"
+            gir.write_text(GSLProject.open(source).compile(strict=True).to_json())
+            pdf = gir.with_suffix(".pdf")
+            for job in (source, gir):
+                self.assertTrue(json.loads(native("preflight", job, "--json"))["passed"])
+                native("pdf", job, "--out", pdf)
+                art = PdfReader(pdf).pages[0]["/Resources"]["/XObject"]["/Artwork"]
+                resources = art["/Resources"]
+                space, = resources["/ColorSpace"].values()
+                self.assertEqual(space.get_object()[:3], ["/Separation", "/Foil Gold", "/DeviceCMYK"])
+                op = resources["/ExtGState"]["/Overprint"]
+                self.assertTrue(op["/OP"] and op["/op"])
+                self.assertEqual(op["/OPM"], 1)
+                for operator in (b"1 0 0 0 k", b"0 1 0 0 k", b"0.5 scn", b"1 SCN"):
+                    self.assertIn(operator, art.get_data())
+            native("pdf", source, "--proof", "--out", pdf)
+            self.assertNotIn(b"/Separation", pdf.read_bytes())
+
+    @unittest.skipUnless(shutil.which("gs"), "Ghostscript required for plate rendering")
+    def test_native_pdf_rendered_separations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "inks.pdf"
+            native("pdf", ROOT / "examples/adaptive/inks.gsl", "--out", pdf)
+            subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=tiffsep",
+                            "-r254", "-sOutputFile=ink-%d.tif", pdf], cwd=folder, check=True)
+            # At 10 px/mm sample background, overprinted tint, stroke and knockout fill.
+            for name, expected in {"Cyan": [0, 0, 255, 255], "Magenta": [255, 255, 255, 0],
+                                   "Foil Gold": [255, 128, 0, 255], "Black": [255] * 4,
+                                   "Yellow": [255] * 4}.items():
+                with Image.open(Path(folder) / f"ink-1({name}).tif") as plate:
+                    for x, value in zip([50, 150, 400, 475], expected):
+                        self.assertAlmostEqual(plate.getpixel((x, 150)), value, delta=1, msg=name)
+
+    def test_native_pdf_ink_preflight(self):
+        source = (ROOT / "examples/adaptive/inks.gsl").read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            job = Path(folder) / "test.gsl"
+            pdf = job.with_suffix(".pdf")
+            job.write_text(source.replace("50%", "120%"))
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                native("pdf", job, "--proof", "--out", pdf)
+            self.assertEqual(error.exception.returncode, 2)  # GIR schema rejects invalid tint
+            self.assertFalse(pdf.exists())
+            for invalid in (source.replace("Foil Gold", "All"), source.replace("50%", "oops"),
+                            source.replace("#ffaa00", "#112233", 1)):
+                job.write_text(invalid)
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    native("preflight", job, "--json")
+                self.assertIn("GSL-PRE-INK", [e["code"] for e in json.loads(error.exception.output)["errors"]])
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native("pdf", job, "--out", pdf, "--proof")
+                self.assertFalse(pdf.exists())
+            job.write_text(source.replace("#ffaa00", "cmyk(10%, 20%, 30%, 40%)"))
+            native("pdf", job, "--out", pdf)
+            art = PdfReader(pdf).pages[0]["/Resources"]["/XObject"]["/Artwork"]
+            space, = art["/Resources"]["/ColorSpace"].values()
+            self.assertEqual(space.get_object()[3]["/C1"], [0.1, 0.2, 0.3, 0.4])
+            job.write_text(source.replace("rect cyan {", "rect cyan {opacity: 50%;"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("pdf", job, "--out", pdf)
+            native("pdf", job, "--proof", "--out", pdf)
+            self.assertNotIn(b"/Separation", pdf.read_bytes())
+
     def test_native_pdf_page_boxes_bleed_and_selection(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)

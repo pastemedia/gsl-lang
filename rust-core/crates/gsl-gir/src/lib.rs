@@ -8,6 +8,7 @@ mod effects;
 mod codes;
 mod images;
 pub mod preflight;
+pub mod inks;
 mod read_gir;
 pub use read_gir::{document_from_gir, gir_to_svg_at, gir_to_svg_page};
 

@@ -1,7 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
-- Added Rust PDF 1.7 export and print preflight to the CLI and Studio. Native RGB output supports multiple pages, bleed, crop marks and safe replacement. The CLI requires explicit proof mode for unsupported press features.
+- Native Rust PDF export now preserves solid CMYK fills and strokes, tinted spot separations and overprint. Preflight checks ink names, alternate colors and tint ranges.
+- Added Rust PDF 1.7 export and print preflight to the CLI and Studio. Native output supports multiple pages, bleed, crop marks and safe replacement. The CLI requires explicit proof mode for unsupported press features.
 - Added local Rust Studio with live SVG and GIR previews, page and variant selection, timeline playback and revision-checked drag edits.
 - Added native looping GIF export with `gsl-cli animate`, including page and variant selection, frame timing and safe output replacement.
 - Rust now measures automatic text height, composes styled spans and balanced columns, and threads stories across pages. Native vector operations support union, intersection, difference and XOR on mixed outlines. Angle and percentage tweens retain their units.

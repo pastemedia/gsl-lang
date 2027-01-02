@@ -214,7 +214,7 @@
     <button id="btnRedo" title="Redo">Redo</button>
     <button id="btnFormat" title="Canonical format">Format</button>
     <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Guides</label>
-    <button id="btnPdf" hidden title="Export all pages as RGB PDF">Export PDF</button>
+    <button id="btnPdf" hidden title="Export all pages as PDF">Export PDF</button>
     <button id="btnDownloadSvg" class="primary">Export SVG</button>
     <button id="btnDownloadGsl">Download .gsl</button>
   </div>
@@ -744,7 +744,7 @@ async function printRequest(exportPdf) {
       a.download = "document.pdf";
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      statusText.textContent = "Exported all pages as an RGB PDF";
+      statusText.textContent = "Exported all pages as PDF";
     } else {
       preflightOut.textContent = `All pages • ${data.error_count} errors • ${data.warning_count} warnings`;
       for (const d of [...data.errors, ...data.warnings]) {

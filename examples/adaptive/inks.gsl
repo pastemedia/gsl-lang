@@ -1,0 +1,31 @@
+@version 0.8;
+
+@plate foil {
+  type: spot;
+  ink-name: "Foil Gold";
+  overprint: true;
+}
+
+document inks {
+  size: 60mm 30mm;
+
+  page front {
+    rect cyan {
+      size: 60mm 30mm;
+      fill: cmyk(100%, 0%, 0%, 0%);
+    }
+    rect swatch {
+      at: 10mm 5mm;
+      size: 20mm 20mm;
+      fill: spot("Foil Gold", 50%, #ffaa00);
+      plate: foil;
+    }
+    rect split {
+      at: 40mm 5mm;
+      size: 15mm 20mm;
+      fill: cmyk(0%, 100%, 0%, 0%);
+      stroke: spot("Foil Gold", 100%, #ffaa00);
+      stroke-width: 2mm;
+    }
+  }
+}

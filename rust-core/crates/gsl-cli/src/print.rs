@@ -1,4 +1,5 @@
-//! Native multipage RGB proof export and print diagnostics.
+//! Native multipage PDF export and print diagnostics.
+mod press;
 use gsl_gir::preflight;
 use gsl_syntax::DocumentAst;
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
@@ -31,6 +32,7 @@ struct Job<'a> {
     doc: &'a DocumentAst,
     root: Option<&'a Path>,
     gir: &'a Value,
+    proof: bool,
     crop: bool,
     bleed: bool,
 }
@@ -42,6 +44,7 @@ impl Job<'_> {
         let catalog = alloc.bump();
         let pages = alloc.bump();
         pdf.catalog(catalog).pages(pages);
+        let mut registry = press::Registry::default();
         let mut kids = vec![];
         let mut options = usvg::Options::default();
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
@@ -73,12 +76,18 @@ impl Job<'_> {
                 fonts_loaded = true;
             }
             let tree = usvg::Tree::from_str(&svg, &options)?;
-            let (chunk, form) = svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
-                .map_err(|e| format!("PDF conversion failed: {e:?}"))?;
-            // A converted SVG owns an independent object namespace.
-            let mut refs = HashMap::new();
-            let chunk = chunk.renumber(|old| *refs.entry(old).or_insert_with(|| alloc.bump()));
-            pdf.extend(&chunk);
+            let plan = gsl_gir::inks::Plan::page(self.gir, p);
+            let artwork = if !self.proof && !plan.paints.is_empty() {
+                press::form(&mut pdf, &mut alloc, &mut registry, &tree, &plan)?
+            } else {
+                let (chunk, form) = svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
+                    .map_err(|e| format!("PDF conversion failed: {e:?}"))?;
+                // A converted SVG owns an independent object namespace.
+                let mut refs = HashMap::new();
+                let chunk = chunk.renumber(|old| *refs.entry(old).or_insert_with(|| alloc.bump()));
+                pdf.extend(&chunk);
+                refs[&form]
+            };
             let page_id = alloc.bump();
             let content_id = alloc.bump();
             kids.push(page_id);
@@ -89,7 +98,7 @@ impl Job<'_> {
                 .bleed_box(Rect::new(margin, margin, w - margin, h - margin))
                 .trim_box(Rect::new(inset, inset, w - inset, h - inset));
             let name = Name(b"Artwork");
-            page.resources().x_objects().pair(name, refs[&form]);
+            page.resources().x_objects().pair(name, artwork);
             page.finish();
             let mut content = Content::new();
             content
@@ -135,6 +144,7 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, export: bool) -> Resu
         gir: &gir,
         crop: preflight::profile(&gir["document"])["crop_marks"] == true,
         bleed: true,
+        proof: false,
     }
     .render(None)
 }
@@ -238,6 +248,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         gir: &gir,
         root: Some(base),
         bleed,
+        proof,
         crop: crop.unwrap_or(preflight::profile(&gir["document"])["crop_marks"] == true),
     };
     let bytes = job.render(options.page)?;
