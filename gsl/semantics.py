@@ -707,6 +707,14 @@ class SemanticCompiler:
                     gn.font_features = features.value
                 else:
                     self._error("GSL-TEXT-004", "Expected OpenType feature string", ast_node.span)
+            kerning = keyword(decls, "font-kerning", "auto", ("auto", "normal", "none"))
+            if kerning != "auto":
+                features = [item.strip() for item in gn.font_features.split(",")
+                            if item.strip() and item.strip().split("=")[0] != "kern"]
+                features.append("kern=0" if kerning == "none" else "kern=1")
+                gn.font_features = ",".join(features)
+            elif inline_run and "font-kerning" in decls and not gn.font_features:
+                gn.font_features = "kern=1"
             if "font-size" in decls:
                 gn.font_size_pt = self.eval_length_pt(decls["font-size"].values[0], ast_node.name)
             if "font-weight" in decls:
@@ -723,9 +731,18 @@ class SemanticCompiler:
             if "text-align" not in decls and self.gsl_version == "0.8":
                 gn.text_align = "start"
             balanced = keyword(decls, "text-wrap", "normal", ("normal", "balance")) == "balance"
-            if balanced and (inline_run or self.gsl_version != "0.8" or {"wrap-around", "auto-height"} & decls.keys()):
-                reject(gn, "Balanced text requires a GSL 0.8 fixed frame without wrap-around")
-            composed = balanced or gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
+            if inline_run and {"optical-margin", "text-justify"} & decls.keys():
+                reject(gn, "Set optical-margin and text-justify on the frame")
+            optical = keyword(decls, "optical-margin", "none", ("auto", "none")) == "auto"
+            kashida = keyword(decls, "text-justify", "inter-word", ("inter-word", "kashida")) == "kashida"
+            if kashida and gn.text_align != "justify":
+                reject(gn, "Kashida requires text-align: justify")
+            use_inline = balanced or optical or kashida
+            if use_inline and (inline_run or self.gsl_version != "0.8" or "auto-height" in decls):
+                reject(gn, "Use a fixed GSL 0.8 text frame")
+            if (balanced or optical) and "wrap-around" in decls:
+                reject(gn, "Use a frame without shape exclusions for balancing or optical margins")
+            composed = use_inline or gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
                        "wrap-gap", "hanging-indent", "first-line-indent", "paragraph-gap"} & decls.keys())
             if not composed and not any(isinstance(s, Node) and s.kind == "span" for s in ast_node.body):
                 rtl = is_rtl(gn.direction, gn.content)
@@ -754,17 +771,17 @@ class SemanticCompiler:
             spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
             incompatible = {"auto-height", "heading-level", "footnote",
                             "endnote", "cite", "toc", "index-list", "bibliography"}
-            if not spans and not balanced:
+            if not spans and not use_inline:
                 incompatible.update(("columns", "paginate", "next-frame"))
             if inline_run:
                 incompatible.discard("footnote")
             if composed and incompatible & decls.keys():
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
-            if spans or balanced:
+            if spans or use_inline:
                 runs = []
                 if not spans:
                     if "content" not in decls:
-                        reject(gn, "Balanced text needs content or spans")
+                        reject(gn, "Composed text needs content or spans")
                     run = GIRNode(id=gn.id + "__body", kind="text", content=gn.content, fill=gn.fill,
                                   font_family=gn.font_family, font_size_pt=gn.font_size_pt,
                                   font_variations=gn.font_variations, font_optical_sizing=gn.font_optical_sizing,
@@ -775,7 +792,7 @@ class SemanticCompiler:
                     gn.content = ""
                     runs.append(run)
                 span_style = dict(child_inherited)
-                for key in ("font-variations", "font-optical-sizing"):
+                for key in ("font-variations", "font-optical-sizing", "font-kerning", "font-features"):
                     if key in decls:
                         span_style[key] = decls[key]
                 for span in spans:

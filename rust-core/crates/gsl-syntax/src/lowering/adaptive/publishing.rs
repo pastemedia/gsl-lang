@@ -27,9 +27,7 @@ pub fn expand_reader_tables(doc: &mut DocumentAst) -> Result<(), String> {
     crate::validate_ids(doc)
 }
 use super::{get, length, pair, set, DocumentAst, NodeAst};
-use cosmic_text::{
-    Attrs, Family, FeatureTag, FontFeatures, FontSystem, Weight, Wrap,
-};
+use cosmic_text::{Attrs, Family, FeatureTag, FontFeatures, FontSystem, Weight, Wrap};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -309,6 +307,7 @@ impl Composer {
             resize(n, w, dimensions(&preview)?[1]);
             return Ok(());
         }
+        apply_kerning(n)?;
         let (_, step) = metrics(n)?;
         let h = self.layout(n, &transformed(n), w)?.starts.len() as f64 * step;
         resize(n, w, h);
@@ -316,30 +315,43 @@ impl Composer {
     }
 
     pub(super) fn compose(&mut self, n: &mut NodeAst) -> Result<(), String> {
-        match get(&n.props, "text-wrap") {
-            Some("balance") => {
-                if auto(n) || get(&n.props, "wrap-around").is_some() {
-                    return Err("Balanced text requires a fixed width without wrap-around".into());
-                }
-                // Use the same Unicode break opportunities and shaped widths
-                // for a literal paragraph as for a sequence of styled spans.
-                if n.children.is_empty() {
-                    let value = get(&n.props, "content")
-                        .ok_or("Balanced text needs content or spans")?
-                        .to_owned();
-                    let mut span = NodeAst {
-                        kind: "span".into(),
-                        id: format!("{}__body", n.id),
-                        props: vec![],
-                        children: vec![],
-                    };
-                    set(&mut span.props, "content", value);
-                    n.props.retain(|p| p.key != "content");
-                    n.children.push(span);
-                }
+        let enabled = |key, on, off| match get(&n.props, key) {
+            Some(s) if s == on => Ok(true),
+            Some(s) if s != off => Err(format!("Expected {key}: {on} or {off}")),
+            _ => Ok(false),
+        };
+        let balance = enabled("text-wrap", "balance", "normal")?;
+        let optical = enabled("optical-margin", "auto", "none")?;
+        let kashida = enabled("text-justify", "kashida", "inter-word")?;
+        if kashida && get(&n.props, "text-align") != Some("justify") {
+            return Err("Kashida requires text-align: justify".into());
+        }
+        if balance || optical || kashida {
+            if auto(n) || ((balance || optical) && get(&n.props, "wrap-around").is_some()) {
+                return Err(
+                    "Use a fixed frame without shape exclusions for balancing or optical margins"
+                        .into(),
+                );
             }
-            Some("normal") | None => (),
-            _ => return Err("Expected text-wrap: normal or balance".into()),
+            // Use the same Unicode break opportunities and shaped widths
+            // for a literal paragraph as for a sequence of styled spans.
+            if n.children.is_empty() {
+                let value = get(&n.props, "content")
+                    .ok_or("Composed text needs content or spans")?
+                    .to_owned();
+                let mut span = NodeAst {
+                    kind: "span".into(),
+                    id: format!("{}__body", n.id),
+                    props: vec![],
+                    children: vec![],
+                };
+                set(&mut span.props, "content", value);
+                n.props.retain(|p| p.key != "content");
+                n.children.push(span);
+            }
+        }
+        if n.children.is_empty() {
+            apply_kerning(n)?;
         }
         let direction = get(&n.props, "direction").unwrap_or("auto");
         if !matches!(direction, "auto" | "rtl" | "ltr") {
@@ -721,13 +733,16 @@ impl Composer {
         } else {
             w
         };
-        let layout = self.layout(n, &transformed(n), wrap_width)?;
+        let display = get(&n.props, "@elongated")
+            .map(str::to_owned)
+            .unwrap_or_else(|| transformed(n));
+        let layout = self.layout(n, &display, wrap_width)?;
         let height = metrics(n)?.1 * layout.starts.len() as f64;
         check_height(n, h, height)?;
         if auto(n) {
             resize(n, w, height)
         }
-        let lines = layout.lines(&transformed(n));
+        let lines = layout.lines(&display);
         if get(&n.props, "@toc").is_some() {
             let mut pages = vec![];
             for entry in transformed(n).lines() {
@@ -755,6 +770,28 @@ impl Composer {
         set(&mut n.props, "@lines", lines);
         Ok(())
     }
+}
+
+// Resolve the high-level switch into OpenType features, so measurement,
+// SVG and PDF all get the same kerning without a second GIR property.
+fn apply_kerning(n: &mut NodeAst) -> Result<(), String> {
+    let kern = match get(&n.props, "font-kerning") {
+        Some("normal") => "kern=1",
+        Some("none") => "kern=0",
+        None | Some("auto") => return Ok(()),
+        _ => return Err("Expected font-kerning: auto, normal or none".into()),
+    };
+    let mut features: Vec<_> = get(&n.props, "font-features")
+        .unwrap_or("")
+        .trim_matches('"')
+        .split(',')
+        .map(str::trim)
+        .filter(|f| !f.is_empty() && *f != "kern" && !f.starts_with("kern="))
+        .collect();
+    features.push(kern);
+    let value = format!("\"{}\"", features.join(","));
+    set(&mut n.props, "font-features", value);
+    Ok(())
 }
 
 fn fragment(n: &NodeAst, id: String) -> NodeAst {

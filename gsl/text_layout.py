@@ -20,7 +20,11 @@ def layout_text(node: GIRNode, report_error) -> None:
     # The composer measured this slice in context. Rewrapping its isolated
     # letters at the slice width can duplicate the whole word on import.
     if node.reading_text is not None or node.shape_context:
-        node.wrapped_lines = [node.content]
+        # Keep only the exact display-only elongation on a GIR round trip.
+        from .typography import elongate
+        if not (len(node.wrapped_lines) == 1 and "ـ" in node.wrapped_lines[0]
+                and node.wrapped_lines[0] == elongate(node.content)):
+            node.wrapped_lines = [node.content]
         return
 
     px_per_mm = 96.0 / 25.4

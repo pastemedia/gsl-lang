@@ -110,6 +110,8 @@ Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual h
 
 Open [Thread](examples/adaptive/thread.gsl) to see styled Arabic and English text flow between linked frames of different widths across two pages.
 
+Open [Margins](examples/adaptive/margins.gsl) in Studio. In **More options**, change **Optical margins** on the title or switch **Justification method** on the Arabic story. See [kerning, optical margins and kashida](spec/gsl-0.8.md#kerning-optical-margins-and-kashida).
+
 Open [Axes](examples/adaptive/axes.gsl) in Studio with the Roboto Flex variable font installed. Use **Edit span** to change width on one word, or **More options** to adjust optical sizing for a frame. See [variable fonts](spec/gsl-0.8.md#variable-fonts) for axis syntax and fallback behavior.
 
 Open [Balance](examples/adaptive/balance.gsl) in Studio. Select **english**, choose **More options** and switch **Line wrapping** between **normal** and **balance** to see how the last few words move across the two lines. [Paragraph composition](spec/gsl-0.8.md#paragraph-composition-and-shape-wrapping) explains the available settings.

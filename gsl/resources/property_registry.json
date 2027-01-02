@@ -986,6 +986,46 @@
       "description": "Local frame length or sibling frame reference",
       "inherited": false
     },
+    "font-kerning": {
+      "type": "enum",
+      "applies_to": [
+        "text"
+      ],
+      "values": [
+        "auto",
+        "normal",
+        "none"
+      ],
+      "default": "auto",
+      "description": "Control OpenType pair kerning",
+      "inherited": true
+    },
+    "optical-margin": {
+      "type": "enum",
+      "applies_to": [
+        "text"
+      ],
+      "values": [
+        "none",
+        "auto"
+      ],
+      "default": "none",
+      "description": "Hang edge punctuation using its shaped advance",
+      "inherited": false
+    },
+    "text-justify": {
+      "type": "enum",
+      "applies_to": [
+        "text"
+      ],
+      "values": [
+        "inter-word",
+        "kashida"
+      ],
+      "default": "inter-word",
+      "description": "Allow Arabic joins to absorb extra space on justified lines",
+      "inherited": false
+    },
     "text-wrap": {
       "type": "enum",
       "applies_to": ["text"],

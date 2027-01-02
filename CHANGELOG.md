@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added OpenType pair kerning controls, measured punctuation overhang and Arabic kashida justification to Rust, Python and Studio. The Margins example preserves the original words in tagged PDF reading text.
 - Added OpenType variable-font coordinates and automatic optical sizing to text and spans in Rust, Python and Studio. The Axes example compares two widths of Roboto Flex.
 - Added `text-wrap: balance` in Rust, Python and Studio for multilingual paragraphs, styled spans, equal-width columns, linked frames and pagination. See the bilingual Balance example.
 - Added linked-image inspection and bulk relinking to native Studio. Repair missing PNG and JPEG paths even when the preview cannot render.

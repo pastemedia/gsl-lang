@@ -94,6 +94,16 @@ Use `instance label { component: Badge; tint: red; slot icon { rect bar { size: 
 
 ## Publishing
 
+### Kerning, optical margins and kashida
+
+The [Margins example](../examples/adaptive/margins.gsl) combines hanging punctuation in an English title with a justified Arabic story. In native Studio, choose **More options** on a text frame. **Edit span** also exposes pair kerning.
+
+- `font-kerning: auto;` leaves the font and `font-features` in control. Set `normal` to enable the OpenType `kern` feature or `none` to disable it. These settings replace any explicit `kern` value and preserve other features. The resulting feature list controls measurement and drawing. A span can override its frame. The selected font determines which pairs have adjustments.
+- `optical-margin: auto;` shifts punctuation at the visual edges of a line after wrapping. Selected quotation marks, brackets, dashes and punctuation can hang by half their measured advance, capped at 0.35 em and half the fragment width. A justified line distributes the extra space between words. The default is `none`. Leave clearance outside the text frame. Optical margins require a fixed width without a shape exclusion.
+- `text-justify: kashida;` requires `text-align: justify;`. On wrapped lines with word spaces, the composer tries one tatweel per eligible Arabic word in logical order. It prefers a join after س, ش, ص or ض and otherwise tries the last suitable join. It measures the reshaped word and accepts the change only when the glyphs exist and the extra width fits. Remaining space goes between words. Final lines, forced breaks and single words stay unchanged. The default is `inter-word`.
+
+Kashida is an opt-in approximation for basic Arabic letters. It skips lam-alef joins, words containing join controls or existing tatweel, and fragments that share shaping context across styles. Combining marks stay with their base letter. The visual form appears in GIR `wrapped_lines`. Authored text, SVG accessibility labels and tagged PDF reading text retain the original spelling.
+
 ### Variable fonts
 
 Install a variable font visible to the system font manager and restart Studio. The [Axes example](../examples/adaptive/axes.gsl) uses Roboto Flex with DejaVu Sans as a static fallback. In **More options** for a text frame or **Edit span** for a styled run, enter coordinates in **Font axes** and choose **Optical sizing**. Leave a span field blank to inherit the frame setting.

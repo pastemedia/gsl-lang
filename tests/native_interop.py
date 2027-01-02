@@ -232,6 +232,74 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len({c.id for c in fragments}), len(fragments))
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
+    def test_optical_margins_and_arabic_justification(self):
+        src = ROOT / "examples/adaptive/margins.gsl"
+        expected = "الشمس تشرق على المدينة والناس في الشوارع يمشون في ضوء الصباح"
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "margins.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "en", "--out", str(pdf))
+                else:
+                    doc = GIRDocument.from_json(GSLProject.open(src).gir.to_json())
+                    export_pdf(doc, pdf, tagged=True, language="en", pdf_ua=bool(validator), ua_validator=validator)
+                title, _, story = doc.pages[0].layers[0].nodes[1:4]
+                self.assertLess(title.children[0].x_mm, -1.)
+                self.assertEqual("".join(c.reading_text for c in story.children), expected)
+                self.assertTrue(any("ـ" in c.wrapped_lines[0] for c in story.children))
+                last = story.children[-1].y_mm
+                for c in story.children:
+                    self.assertNotIn("ـ", c.content)
+                    self.assertGreaterEqual(c.x_mm, -.001)
+                    self.assertLessEqual(c.x_mm + c.w_mm, story.w_mm + .001)
+                    if c.y_mm == last:
+                        self.assertEqual(c.wrapped_lines, [c.content])
+                tree = PdfReader(pdf).trailer["/Root"]["/StructTreeRoot"]
+
+                def actual(obj):
+                    obj = obj.get_object() if hasattr(obj, "get_object") else obj
+                    if isinstance(obj, list):
+                        return "".join(map(actual, obj))
+                    if isinstance(obj, dict):
+                        return obj.get("/ActualText", "") + actual(obj.get("/K"))
+                    return ""
+
+                reading = actual(tree)
+                self.assertIn(expected, reading)
+                self.assertNotIn("ـ", reading)
+
+    def test_pair_kerning_and_rtl_margins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "type.gsl"
+            source = """@version 0.8;
+document t {size:120mm 100mm; page p {
+  text kerning {size:110mm 20mm; font-family:"DejaVu Sans"; font-size:22pt;
+    font-features:"liga=0,kern=0"; font-kerning:normal;
+    span yes {content:"AVAV ";}
+    span no {content:"AVAV"; font-kerning:none;}
+  }
+  text rtl {at:0mm 25mm; size:80mm 15mm; font-family:"DejaVu Sans"; font-size:18pt;
+    optical-margin:auto; content:"«مرحبا بالعالم»";}
+}}"""
+            src.write_text(source)
+            for doc in (GSLProject.open(src).gir, GIRDocument.from_json(native("gir", src))):
+                pairs, rtl = doc.pages[0].layers[0].nodes
+                yes, no = pairs.children
+                self.assertEqual(yes.font_features, "liga=0,kern=1")
+                self.assertEqual(no.font_features, "liga=0,kern=0")
+                self.assertLess(yes.w_mm, no.w_mm)
+                first = rtl.children[0]
+                self.assertGreater(first.x_mm + first.w_mm, rtl.w_mm)
+            for bad in ("text-justify:kashida", "font-kerning:invalid", "optical-margin:bad"):
+                src.write_text(source.replace("optical-margin:auto", bad))
+                with self.assertRaises(GSLError):
+                    GSLProject.open(src).gir
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native("gir", src)
+
     def test_axis_properties_round_trip(self):
         src = ROOT / "examples/adaptive/axes.gsl"
         for doc in (GSLProject.open(src).gir, GIRDocument.from_json(native("gir", src))):

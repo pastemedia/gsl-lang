@@ -27,6 +27,33 @@ fn joining(story: &str, at: usize) -> bool {
     )
 }
 
+// One discretionary tatweel at an existing Arabic join. Keep combining
+// marks attached and leave lam-alef ligatures and explicit controls alone.
+fn elongate(word: &str) -> Option<String> {
+    if word.contains(['ـ', '\u{200c}', '\u{200d}']) {
+        return None;
+    }
+    let mut prev = ' ';
+    let mut best = None;
+    for (i, cluster) in word.grapheme_indices(true) {
+        let next = cluster.chars().next()?;
+        if ('ء'..='ي').contains(&prev)
+            && ('ء'..='ي').contains(&next)
+            && !(prev == 'ل' && "اأإآ".contains(next))
+            && joining(word, i)
+        {
+            best = Some(i);
+            if "سشصض".contains(prev) {
+                break;
+            }
+        }
+        prev = next;
+    }
+    let mut display = word.to_owned();
+    display.insert(best?, 'ـ');
+    Some(display)
+}
+
 fn boundaries(story: &str) -> BTreeSet<usize> {
     let mut cuts: BTreeSet<_> = unicode_linebreak::linebreaks(story)
         .map(|(pos, _)| pos)
@@ -174,6 +201,23 @@ fn column_starts(
 mod flow;
 
 impl Composer {
+    fn protrusion(&mut self, part: &Piece, right: bool) -> Result<f64, String> {
+        let text = content(&part.node);
+        let rtl = get(&part.node.props, "direction") == Some("rtl");
+        let edge = if rtl == right {
+            text.chars().next()
+        } else {
+            text.chars().next_back()
+        };
+        let Some(c) =
+            edge.filter(|c| "“”‘’«»‹›（）()[]{}「」『』、。！，：；؟،؛.,:;!?…–—-\"'".contains(*c))
+        else {
+            return Ok(0.);
+        };
+        let advance = self.layout(&part.node, &c.to_string(), 0.)?.width;
+        Ok((advance * 0.5).min(part.size * 0.35).min(part.width * 0.5))
+    }
+
     pub(super) fn inline(
         &mut self,
         n: &mut NodeAst,
@@ -244,6 +288,11 @@ impl Composer {
             if span.kind != "span" || span.id.is_empty() || !span.children.is_empty() {
                 return Err("Expected named text spans".into());
             }
+            if get(&span.props, "optical-margin").is_some()
+                || get(&span.props, "text-justify").is_some()
+            {
+                return Err("Set optical-margin and text-justify on the frame".into());
+            }
             super::super::validate_language(span)?;
             let direction = get(&span.props, "direction").unwrap_or("auto").to_owned();
             if !matches!(direction.as_str(), "auto" | "rtl" | "ltr") {
@@ -253,6 +302,7 @@ impl Composer {
             for p in &span.props {
                 set(&mut run.props, &p.key, p.value.clone())
             }
+            apply_kerning(&mut run)?;
             let (size, step) = metrics(&run)?;
             let text = transformed(&run);
             if selected.is_none() {
@@ -333,6 +383,7 @@ impl Composer {
                 *size,
                 get(&run.props, "font-variations"),
                 get(&run.props, "font-optical-sizing"),
+                get(&run.props, "font-features"),
             );
             if previous_face.replace(face) != Some(face)
                 && cuts.insert(start)
@@ -619,6 +670,11 @@ impl Composer {
         let mut paragraph_start = None;
         let mut y = 0.;
         let justify = get(&n.props, "text-align") == Some("justify");
+        let optical = get(&n.props, "optical-margin") == Some("auto");
+        let kashida = get(&n.props, "text-justify") == Some("kashida");
+        if (optical || kashida) && w <= 0. {
+            return Err("Specify a width for optical margins and kashida".into());
+        }
         for (i, mut line) in lines.into_iter().enumerate() {
             let new_column = starts.binary_search(&i);
             if let Ok(column) = new_column {
@@ -688,10 +744,42 @@ impl Composer {
             } else {
                 line.iter().map(|r| r.size).fold(0., f64::max)
             };
-            let spare =
-                (measure - inset - line.iter().map(|r| r.gap + r.width).sum::<f64>()).max(0.);
+            let extent = line.iter().map(|r| r.gap + r.width).sum::<f64>();
+            let (left, right) = if optical && !line.is_empty() {
+                let xs = positions(&line, rtl);
+                let mut margins = [0.; 2];
+                for (part, x) in line.iter().zip(xs) {
+                    if x < 1e-8 {
+                        margins[0] = self.protrusion(part, false)?;
+                    }
+                    if (x + part.width - extent).abs() < 1e-8 {
+                        margins[1] = self.protrusion(part, true)?;
+                    }
+                }
+                (margins[0], margins[1])
+            } else {
+                (0., 0.)
+            };
+            let mut spare = (measure + left + right - inset - extent).max(0.);
             let gaps = line.iter().skip(1).filter(|r| r.gap > 0.).count();
             let shift = if justify && wrapped.contains(&i) && gaps > 0 {
+                if kashida {
+                    for part in &mut line {
+                        if get(&part.node.props, "@shape-text").is_some() || part.dash.is_some() {
+                            continue;
+                        }
+                        if let Some(display) = elongate(content(&part.node)) {
+                            let layout = self.layout(&part.node, &display, 0.)?;
+                            let extra = layout.width - part.width;
+                            if layout.missing_glyphs == 0 && extra > 0. && extra <= spare {
+                                spare -= extra;
+                                part.width = layout.width;
+                                resize(&mut part.node, part.width, part.step);
+                                set(&mut part.node.props, "@elongated", display);
+                            }
+                        }
+                    }
+                }
                 for part in line.iter_mut().skip(1).filter(|r| r.gap > 0.) {
                     part.gap += spare / gaps as f64;
                 }
@@ -699,7 +787,7 @@ impl Composer {
             } else {
                 spare * align
             };
-            let shift = shift + if rtl { 0. } else { inset };
+            let shift = shift - left + if rtl { 0. } else { inset };
             let xs = positions(&line, rtl);
             for (mut part, x) in line.into_iter().zip(xs) {
                 if let Some(base) = paragraph_start.take() {
@@ -756,6 +844,8 @@ impl Composer {
                 p.key.as_str(),
                 "text-align"
                     | "text-wrap"
+                    | "optical-margin"
+                    | "text-justify"
                     | "paragraph-gap"
                     | "hanging-indent"
                     | "first-line-indent"
@@ -794,6 +884,14 @@ mod tests {
         );
         let two = HashMap::from([(0, true), (2, false)]);
         assert_eq!(column_starts(&[1.; 5], &two, 9., 2, [2, 2], None), [0, 2]);
+    }
+
+    #[test]
+    fn elongation_preserves_marks_ligatures_and_join_controls() {
+        assert_eq!(elongate("سَلام").as_deref(), Some("سَـلام"));
+        for word in ["لا", "لأ", "اب", "سـم", "س\u{200c}م", "س\u{200d}م", "office"] {
+            assert_eq!(elongate(word), None);
+        }
     }
 
     #[test]

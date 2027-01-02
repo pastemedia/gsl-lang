@@ -20,6 +20,26 @@ def is_rtl(direction, text):
     return False
 
 
+def elongate(word):
+    """Insert a single tatweel at an existing join, outside combining clusters."""
+    import regex
+    if any(c in word for c in "ـ\u200c\u200d"):
+        return None
+    prev = " "
+    best = None
+    for match in regex.finditer(r"\X", word):
+        char = match.group()[0]
+        if ("ء" <= prev <= "ي" and "ء" <= char <= "ي"
+                and not (prev == "ل" and char in "اأإآ")
+                and regex.fullmatch(r"[\p{jt=D}\p{jt=L}]", prev)
+                and regex.fullmatch(r"[\p{jt=D}\p{jt=R}]", char)):
+            best = match.start()
+            if prev in "سشصض":
+                break
+        prev = char
+    return word[:best] + "ـ" + word[best:] if best else None
+
+
 def visual_words(frame, words, rtl):
     """Map visual word positions back to logical indices for justification."""
     from dataclasses import replace

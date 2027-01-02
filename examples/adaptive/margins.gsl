@@ -1,0 +1,27 @@
+@version 0.8;
+document daylight {
+  size: 124mm 102mm;
+  page opening {
+    rect paper { at: 0mm 0mm; size: 124mm 102mm; fill: #f9f6e9; }
+    text title {
+      at: 14mm 10mm; size: 96mm 18mm;
+      font-family: "DejaVu Sans"; font-size: 20pt; font-kerning: normal;
+      optical-margin: auto; language: "en"; fill: #18453f;
+      content: "“A city at sunrise.”";
+    }
+    rect rule { at: 14mm 29mm; size: 96mm 0.6mm; fill: #ab4c25; }
+    text sunrise {
+      at: 35mm 37mm; size: 75mm 35mm;
+      font-family: "DejaVu Sans"; font-size: 16pt; language: "ar";
+      text-align: justify; text-justify: kashida; baseline-grid: 9mm;
+      span beginning { content: "الشمس تشرق على المدينة "; fill: #18453f; }
+      span end { content: "والناس في الشوارع يمشون في ضوء الصباح"; fill: #18323b; }
+    }
+    text translation {
+      at: 14mm 76mm; size: 96mm 18mm;
+      font-family: "DejaVu Sans"; font-size: 11pt; language: "en";
+      fill: #18323b; text-wrap: balance;
+      content: "The sun rises over the city and people walk the streets in the morning light.";
+    }
+  }
+}

@@ -1040,6 +1040,18 @@ def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid
     return lines, paragraphs, wrapped, slots
 
 
+def _protrusion(piece, right):
+    from .typography import is_rtl
+    run, word, _, width, direction, _, context = piece
+    rtl = is_rtl(direction, context["text"] if context else word)
+    edge = word[0 if rtl == right else -1]
+    if edge not in "“”‘’«»‹›（）()[]{}「」『』、。！，：；؟،؛.,:;!?…–—-\"'":
+        return 0.
+    em = run.font_size_pt * 25.4 / 72
+    advance = layout(run, edge)[1].get_size()[0] / 131072 * em
+    return min(advance * .5, em * .35, width * .5)
+
+
 def inline(node, runs, compiler, targets=(), selected=None):
     """Lay out styled fragments on common baselines, preserving logical order."""
     from .typography import is_rtl
@@ -1229,6 +1241,10 @@ def inline(node, runs, compiler, targets=(), selected=None):
     destination = fragment_index = 0
     last_fragment = None
     paragraph_start = None
+    optical = keyword(fields, "optical-margin", "none", ("auto", "none")) == "auto"
+    kashida = keyword(fields, "text-justify", "inter-word", ("inter-word", "kashida")) == "kashida"
+    if (optical or kashida) and measure <= 0:
+        reject(node, "Specify a width for optical margins and kashida")
     for i, line in enumerate(lines):
         if i in starts:
             y = 0.
@@ -1260,15 +1276,37 @@ def inline(node, runs, compiler, targets=(), selected=None):
         inset = indent if i in paragraph_lines else hanging
         size = largest if grid else max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
         extent = sum(gap + width for _, _, gap, width, *_ in line)
-        spare = max(0., measure - inset - extent)
+        left = right = 0.
+        if optical and line:
+            for piece, x in zip(line, _inline_positions(node, line, rtl)):
+                if x < 1e-8:
+                    left = _protrusion(piece, False)
+                if abs(x + piece[3] - extent) < 1e-8:
+                    right = _protrusion(piece, True)
+        spare = max(0., measure + left + right - inset - extent)
+        elongated = {}
         shift = spare * {"center": .5, "right": 1, "start": rtl, "justify": rtl, "end": not rtl}.get(node.text_align, 0)
         gaps = sum(part[2] > 0 for part in line[1:])
         if i in wrapped and node.text_align == "justify" and gaps:
+            if kashida:
+                from .typography import elongate
+                for j, (r, word, gap, width, direction, reading, context) in enumerate(line):
+                    if context or fragment_index + j + 1 in dashes:
+                        continue
+                    display = elongate(word)
+                    if display:
+                        _, shaped, p, _ = layout(r, display)
+                        advance = shaped.get_size()[0] / 131072 * r.font_size_pt * 25.4 / 72
+                        if 0 < advance - width <= spare and not p.pango.pango_layout_get_unknown_glyphs_count(shaped.pointer):
+                            spare -= advance - width
+                            line[j] = (r, word, gap, advance, direction, reading, context)
+                            elongated[fragment_index + j] = display
             line = [line[0]] + [(r, word, gap + spare / gaps if gap else 0., width, direction, reading, context)
                                 for r, word, gap, width, direction, reading, context in line[1:]]
             shift = 0.
         if not rtl:
             shift += inset
+        shift -= left
         positions = _inline_positions(node, line, rtl)
         for (run, word, _, width, direction, reading, context), x in zip(line, positions):
             fragment = replace(run, id=f"{run.id}__{fragment_index}", content=word,
@@ -1279,6 +1317,8 @@ def inline(node, runs, compiler, targets=(), selected=None):
                                direction="rtl" if is_rtl(direction, context["text"] if context else word) else "ltr")
             paragraph_start = None
             compiler._layout_text_node(fragment)
+            if fragment_index in elongated:
+                fragment.wrapped_lines = [elongated[fragment_index]]
             fragment.w_mm = width
             frames[destination].children.append(fragment)
             if id(run) in compiler.inline_notes:
