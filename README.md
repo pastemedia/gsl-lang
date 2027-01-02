@@ -15,7 +15,7 @@ gsl review corrected.gsl --auto-layout --previews proof
 
 [Try grid, flex and mask repair](spec/ai-design.md#reflow-grids-and-flex-containers-and-repair-masked-labels) on the [Open Studio draft](examples/briefs/reflow.gsl). Auto-layout can change container tracks, wrapping and spacing, and reposition clipped text inside a vector mask.
 
-[Repair nested layouts, overflowing copy and image crops](spec/ai-design.md#repair-nested-layouts-overflowing-copy-and-cover-crops) with the same command. Review reports include suggested cover anchors. An explicit `crop-anchor` keeps your chosen framing. With the optional vision extra, [protect faces, products and logos](spec/ai-design.md#protect-faces-products-and-logos) in the brief and verify their framing before PDF export.
+[Repair nested layouts, overflowing copy and image crops](spec/ai-design.md#repair-nested-layouts-overflowing-copy-and-cover-crops) with the same command. Review reports include suggested cover anchors. An explicit `crop-anchor` keeps your chosen framing. With the optional vision extra, [protect faces, products and logos](spec/ai-design.md#protect-faces-products-and-logos) in the brief and verify their framing and [visibility under masks and overlapping artwork](spec/ai-design.md#inspect-subjects-under-masks-and-overlapping-artwork) before PDF export.
 
 After installation, try the Python CLI with a [gallery invitation](examples/briefs/invitation.gsl) and its [brief](examples/briefs/exhibition.gslbrief).
 

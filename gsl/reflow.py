@@ -201,13 +201,24 @@ def try_content(project, targets, report, brief, profile, seen, *, auto_layout=T
         fields = {d.name: d for d in owner.body if isinstance(d, Declaration)}
         crop = crops.get(key)
         if crop and (report["passed"] or crop.get("required")) and "crop-anchor" not in fields:
-            options = [("fit", crop["fit"], "smart-crop")] if "fit" in crop else [
-                ("crop-anchor", crop["anchor"], "smart-crop")]
+            if "move_mm" in crop:
+                at = fields.get("at")
+                if (parents is None or not at or len(at.values) != 2 or
+                        any(not isinstance(v, NumberValue) or v.unit != "mm" or abs(v.value - pos) > .001
+                            for v, pos in zip(at.values, (node.x_mm, node.y_mm)))):
+                    continue
+                moves = [crop["move_mm"], *crop["alternative_moves_mm"]]
+                options = [("at", " ".join(f"{v.value + delta:.6f}mm" for v, delta in zip(at.values, move)),
+                            "smart-crop") for move in moves]
+            elif "fit" in crop:
+                options = [("fit", crop["fit"], "smart-crop")]
+            else:
+                options = [("crop-anchor", crop["anchor"], "smart-crop")]
         elif auto_layout and node.overflowed:
             options = _text_options(project, key, parents, node, fields, minimum)
         else:
             continue
-        for prop, value, reason in options:
+        for index, (prop, value, reason) in enumerate(options):
             patch = _replacement(project.source, starts, owner, fields, prop, value)
             if not patch:
                 continue
@@ -226,8 +237,21 @@ def try_content(project, targets, report, brief, profile, seen, *, auto_layout=T
                 continue
             change = {"page": key[0], "node_id": key[1], "reason": reason, "property": prop, "value": value}
             if reason == "smart-crop":
-                if (updated.fit if prop == "fit" else updated.crop_anchor) != value:
+                if prop == "at":
+                    change["move_mm"] = moves[index]
+                    if any(abs(actual - old - delta) > .001 for actual, old, delta in zip(
+                            (updated.x_mm, updated.y_mm), (node.x_mm, node.y_mm), moves[index])):
+                        continue
+                elif (updated.fit if prop == "fit" else updated.crop_anchor) != value:
                     continue
+                if "visible_fraction" in crop:
+                    change["visible_fraction"] = crop["visible_fraction"]
+                    # A translated image can cover another detected subject.
+                    previous = {(s["page"], s["node_id"], s["kind"], tuple(s["box"])): s["visible"]
+                                for s in report["subjects"]}
+                    if any(s["visible"] < previous.get((s["page"], s["node_id"], s["kind"], tuple(s["box"])), 0)
+                           for s in result["subjects"]):
+                        continue
                 metric = "subject_fraction" if "subject_fraction" in crop else "detail_fraction"
                 change[metric] = crop[metric]
             else:

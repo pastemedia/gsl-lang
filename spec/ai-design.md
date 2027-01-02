@@ -159,11 +159,11 @@ image feature {
 
 When no subjects are detected, automatic review returns advisory `crop_suggestions` based on the final frame aspect ratio. It measures edge detail and contrast on an orientation-corrected thumbnail, comparing the center with the two ends of the cropped axis. The winning crop must gain at least 15 percentage points of measured detail over center and beat the other end by at least 5 points. These fractions measure visual detail only. A textured background can score higher than a face or logo.
 
-After required checks pass, repair tries the proposed anchor and verifies the page again. A passing change records `smart-crop` and writes a standard `crop-anchor` property. A rejected suggestion can remain in the report without blocking output. A required contrast check over the image can veto the crop. To keep a chosen composition, set an explicit anchor, including `crop-anchor: center;`. Locked layers and `fit: contain;` or `fit: fill;` images are skipped. Inspect faces, lettering and product edges in the preview. A narrow frame can still cut off important details at every available anchor.
+After required checks pass, repair tries the proposed anchor and verifies the page again. A passing change records `smart-crop` and writes a standard `crop-anchor` property. A rejected suggestion can remain in the report without blocking output. A required contrast check over the image can veto the crop. To keep a chosen composition, set an explicit anchor, including `crop-anchor: center;`. Detail-only repair skips locked layers and images using `contain` or `fill`. Inspect faces, lettering and product edges in the preview. A narrow frame can still cut off important details at every available anchor.
 
 ### Protect faces, products and logos
 
-Install local detection with `python -m pip install -e '.[vision]'` from the repository. With `--auto-layout`, the Python reviewer checks editable cover images for frontal faces and, when configured, supported product categories. It prefers crops that retain more of the detected subjects without reducing coverage for any of them. These suggestions are advisory. Detection runs locally and GSL downloads no models.
+Install local detection with `python -m pip install -e '.[vision]'` from the repository. With `--auto-layout`, the Python reviewer checks visible raster images for frontal faces and, when configured, supported product categories. It prefers crops that retain more of the detected subjects without reducing coverage for any of them. These suggestions are advisory. Detection runs locally and GSL downloads no models.
 
 To require a subject, add a page ID, image ID and detector to the brief. This example assumes a page named `front` with three raster image nodes.
 
@@ -190,7 +190,22 @@ gsl export corrected.gsl --brief brief.gslbrief --format pdf --out checked.pdf
 
 The review JSON lists `subjects` with normalized `box` coordinates [left, top, right, bottom] in the oriented source and the fraction of each box `retained` in the frame. For each proposed crop, `subject_fraction` lists coverage by anchor in that image's detection order. Missing required detections, unavailable detectors and invalid references produce `GSL-CROP-001`. A partially cropped required box produces `GSL-CROP-002`. Both block checked export.
 
-Repair tries standard anchors for editable cover images. When no anchor preserves every required box, it tries `fit: contain;`, which can leave space around the image. Explicit anchors and locked layers remain unchanged. Check the rendered proof for false matches, missed details, masks and overlapping artwork. The retained fraction measures framing alone. Use `visible-area` for an additional check on the whole image.
+### Inspect subjects under masks and overlapping artwork
+
+The same `protect-subject` rules also check page visibility. A subject can fit its frame perfectly and still sit behind a headline or outside a mask. Review reports fractions of the original detected rectangle for each stage.
+
+| Field | Meaning |
+| --- | --- |
+| `retained` | Inside the fitted image frame |
+| `clipped` | Inside the frame but lost to page trim, rounded corners or ancestor masks |
+| `obscured` | Inside the remaining aperture but covered by later artwork, weighted by opacity |
+| `visible` | Remaining fraction after all three checks |
+
+For example, a logo with `retained: 1` and `visible: 0.25` is fully framed but three quarters hidden. `GSL-CROP-003` reports a loss above 1% from clipping and covering artwork combined. It blocks checked PDF export for required subjects and serves as a warning for automatic detections. The tolerance allows for antialiased edges. The separate full-frame requirement still applies.
+
+Repair compares `visible_fraction` across anchors, tries `fit: contain;` for required cover images when appropriate, and can move an already framed image within its parent. Containment may leave space around the image. Translation requires literal millimetre coordinates outside grid or flex placement. The subject repair keeps the mask and covering artwork intact, respects locked layers and explicit anchors, and reviews candidate edits before accepting them. If no safe correction is found, review the proof and adjust the mask or surrounding design.
+
+The estimate samples a 96 by 96 grid over the retained part of each box against a 1200-pixel long-edge proof. It measures geometric coverage and overlying alpha. Very small features, transparent regions within a detected box, blend modes and low contrast can affect perceived visibility. Inspect the rendered result for those cases and for missed detections. Use `visible-area` for an additional check on the whole image.
 
 ## Automatically repair a reviewed draft
 

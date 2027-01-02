@@ -100,3 +100,54 @@ class SubjectCrops(unittest.TestCase):
             self.assertIsNone(fixed)
             self.assertEqual(result["attempted_changes"], [])
             self.assertEqual(result["subjects"][0]["retained"], 0)
+
+    def framed(self, before="", after="", image=""):
+        source = self.source.replace("12mm 12mm", "36mm 12mm").replace("fit:cover;", "fit:contain;" + image)
+        return GSLProject(source.replace("image photo", before + "image photo").replace(
+            'asset("photo.png");}', 'asset("photo.png");}' + after), self.root)
+
+    def test_paint_order_opacity_and_export_gate(self):
+        bar = 'rect bar {at:37mm 13mm; size:6mm 6mm; fill:white;}'
+        behind = self.framed(before=bar).review(brief=self.brief)
+        self.assertEqual(behind["subjects"][0]["visible"], 1)
+        translucent = self.framed(after=bar.replace("fill:white;", "fill:white; opacity:0.5;"))
+        self.assertAlmostEqual(translucent.review(brief=self.brief)["subjects"][0]["obscured"], .5, places=2)
+        project = self.framed(after=bar)
+        report = project.review(brief=self.brief)
+        self.assertEqual(report["subjects"][0]["retained"], 1)
+        self.assertEqual(report["subjects"][0]["obscured"], 1)
+        self.assertIn("GSL-CROP-003", [d["code"] for d in report["diagnostics"]])
+        out = self.root / "covered.pdf"
+        with self.assertRaises(GSLError):
+            project.export_pdf(out, brief=self.brief)
+        self.assertFalse(out.exists())
+        fixed, result = project.repair(brief=self.brief)
+        self.assertTrue(result["passed"], result)
+        self.assertIn(bar, fixed.source)
+        self.assertEqual(result["subjects"][0]["visible"], 1)
+
+    def test_nested_mask_and_rotated_group(self):
+        mask = """group outer {at:65mm 0mm; rotate:90deg;
+                  mask m {at:0mm 0mm; rect aperture {at:0mm 0mm; size:36mm 30mm;}"""
+        project = self.framed(before=mask, after="}}")
+        report = project.review(brief=self.brief)
+        self.assertEqual(report["subjects"][0]["clipped"], 1)
+        self.assertEqual(report["subjects"][0]["obscured"], 0)
+        fixed, result = project.repair(brief=self.brief)
+        self.assertTrue(result["passed"], result)
+        self.assertIn(mask, fixed.source)
+        self.assertEqual(result["subjects"][0]["visible"], 1)
+
+    def test_no_escape_preserves_source(self):
+        project = self.framed(after='rect panel {at:0mm 0mm; size:100mm 60mm; fill:black;}')
+        fixed, result = project.repair(brief=self.brief)
+        self.assertIsNone(fixed)
+        self.assertEqual(result["attempted_changes"], [])
+
+    def test_automatic_face_avoids_overlay_by_anchor(self):
+        project = self.framed(after='rect bar {at:26mm 22mm;size:4mm 6mm;fill:blue;}')
+        project = GSLProject(project.source.replace("36mm 12mm", "36mm 30mm"), self.root)
+        with patch("gsl.subjects._faces", return_value=[("face", (.46, .4, .54, .6))]):
+            fixed, report = project.repair(auto_layout=True)
+        self.assertTrue(report["passed"], report)
+        self.assertIn("crop-anchor:", fixed.source)
