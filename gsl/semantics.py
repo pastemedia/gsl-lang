@@ -452,6 +452,9 @@ class SemanticCompiler:
             return gn
 
         decls = self._collect_declarations(ast_node, inherited, inline_run=inline_run)
+        if "areas" in decls and (ast_node.kind != "group" or
+                                  keyword(decls, "layout", None, ("grid",)) != "grid" or "combine" in decls):
+            self._error("GSL-GRID-001", "Areas require a grid group", decls["areas"].span)
         child_inherited = self._extract_inherited(decls)
 
         gn = GIRNode(id=ast_node.name, kind=ast_node.kind, source_span=ast_node.span)

@@ -50,6 +50,16 @@ class Layout(unittest.TestCase):
         mark = group.children[0].children[0]
         self.assertEqual((mark.x_mm, mark.y_mm), (45, 25))
 
+    def test_named_grid(self):
+        group = compile_nodes("""group grid {size:100mm 60mm; layout:grid;
+            areas:"a a b" "c . b"; gap:2mm; rect b {} rect a {} rect c {} }""")[0]
+        self.assertEqual([(c.id, c.x_mm, c.y_mm, c.w_mm, c.h_mm) for c in group.children],
+                         [("b", 68, 0, 32, 60), ("a", 0, 0, 66, 29), ("c", 0, 31, 32, 29)])
+        for spec in ['"a a" "b a"', '"a" "b b"', '"a ."', '"a b c"', 'a b',
+                     '"a b"; columns: 3', '"a b"; rows: 2']:
+            with self.subTest(spec=spec), self.assertRaises(GSLError):
+                compile_nodes("group g {size:100mm 60mm; layout:grid; areas:" + spec + "; rect a {} rect b {} }")
+
     def test_grid_tracks(self):
         group = compile_nodes("""group grid {
             size: 100mm 60mm; layout: grid; columns: 12mm 1fr 2fr; gap: 2mm;

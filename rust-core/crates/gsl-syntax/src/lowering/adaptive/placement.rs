@@ -99,21 +99,108 @@ fn tracks(raw: &str) -> Result<Vec<&str>, String> {
     }
     Ok(result)
 }
+#[derive(Clone, Copy)]
+struct Cell {
+    start: [usize; 2],
+    end: [usize; 2],
+}
+
+fn named_cells(raw: &str, items: &[Item]) -> Result<([usize; 2], Vec<Cell>), String> {
+    use crate::TokenKind;
+    let mut bounds = std::collections::BTreeMap::new();
+    let mut dimensions = [0, 0];
+    for token in crate::tokenize(raw)? {
+        if token.kind == TokenKind::Eof {
+            break;
+        }
+        let y = dimensions[1];
+        if token.kind != TokenKind::String || y >= 1024 {
+            return Err("Expected 1 to 1024 quoted area rows".into());
+        }
+        let row = token.lexeme.split_whitespace();
+        let width = row.clone().count();
+        if !(1..=1024).contains(&width) || (y > 0 && dimensions[0] != width) {
+            return Err("Area rows must have equal widths from 1 to 1024".into());
+        }
+        dimensions = [width, y + 1];
+        for (x, name) in row.enumerate() {
+            if name == "." {
+                continue;
+            }
+            let (cell, count) = bounds.entry(name.to_owned()).or_insert((
+                Cell {
+                    start: [x, y],
+                    end: [x + 1, y + 1],
+                },
+                0usize,
+            ));
+            cell.start[0] = cell.start[0].min(x);
+            cell.end = [cell.end[0].max(x + 1), y + 1];
+            *count += 1;
+        }
+    }
+    if dimensions[1] == 0 {
+        return Err("Expected quoted area rows".into());
+    }
+    let mut cells = Vec::new();
+    for item in items {
+        let id = &item.node.id;
+        let (cell, count) = bounds
+            .remove(id)
+            .ok_or_else(|| format!("Missing grid area for {id}"))?;
+        if (cell.end[0] - cell.start[0]) * (cell.end[1] - cell.start[1]) != count {
+            return Err(format!("Grid area {id} must be rectangular"));
+        }
+        cells.push(cell);
+    }
+    if let Some(name) = bounds.keys().next() {
+        return Err(format!("Grid area {name} has no visible child"));
+    }
+    Ok((dimensions, cells))
+}
+
 impl BoxLayout<'_> {
     fn grid(&self, items: &mut [Item], composer: &mut Composer) -> Result<(), String> {
-        let columns = tracks(get(self.props, "columns").unwrap_or("2"))?;
-        let count = columns.len();
+        let mut columns = get(self.props, "columns")
+            .map(tracks)
+            .transpose()?
+            .unwrap_or_default();
         let mut rows = get(self.props, "rows")
             .map(tracks)
             .transpose()?
             .unwrap_or_default();
-        rows.resize(rows.len().max(items.len().div_ceil(count)), "auto");
+        let cells = if let Some(raw) = get(self.props, "areas") {
+            let ([nx, ny], cells) = named_cells(raw, items)?;
+            if columns.is_empty() {
+                columns.resize(nx, "1fr");
+            }
+            if rows.is_empty() {
+                rows.resize(ny, "1fr");
+            }
+            if columns.len() != nx || rows.len() != ny {
+                return Err("Grid tracks must match area dimensions".into());
+            }
+            cells
+        } else {
+            if columns.is_empty() {
+                columns.resize(2, "1fr");
+            }
+            let count = columns.len();
+            rows.resize(rows.len().max(items.len().div_ceil(count)), "auto");
+            (0..items.len())
+                .map(|i| Cell {
+                    start: [i % count, i / count],
+                    end: [i % count + 1, i / count + 1],
+                })
+                .collect()
+        };
         for (axis, spec) in [columns, rows].into_iter().enumerate() {
-            let index = |i: usize| if axis == 0 { i % count } else { i / count };
             let mut sizes = vec![0f64; spec.len()];
             for (i, item) in items.iter().enumerate() {
-                let j = index(i);
-                sizes[j] = sizes[j].max(item.size[axis]);
+                let j = cells[i].start[axis];
+                if cells[i].end[axis] == j + 1 {
+                    sizes[j] = sizes[j].max(item.size[axis]);
+                }
             }
             let mut weights = vec![0.; spec.len()];
             for (i, s) in spec.iter().enumerate() {
@@ -148,10 +235,12 @@ impl BoxLayout<'_> {
                 cursor += *size + self.gap;
             }
             for (i, item) in items.iter_mut().enumerate() {
-                let j = index(i);
+                let j = cells[i].start[axis];
                 item.at[axis] = starts[j];
                 if item.size[axis] == 0. {
-                    item.size[axis] = sizes[j]
+                    let end = cells[i].end[axis];
+                    item.size[axis] =
+                        sizes[j..end].iter().sum::<f64>() + self.gap * (end - j - 1) as f64
                 }
                 if axis == 0 {
                     composer.reflow(item.node, &mut item.size)?

@@ -1,0 +1,35 @@
+@version 0.8;
+@variant portrait {
+  size: 105mm 148mm;
+  #cover { rows: 15mm 1fr 1fr 10mm; areas: "title title" "sun ink" "sun clay" "date date"; }
+}
+document programme {
+  size: 148mm 105mm;
+  page front {
+    rect paper { width: parent.width; height: parent.height; fill: #fff4dc; }
+    group cover {
+      width: parent.width; height: parent.height;
+      layout: grid;
+      padding: 9mm;
+      rows: 20mm 1fr 1fr;
+      gap: 3mm;
+      areas: "title title title" "sun sun ink" "date date clay";
+      text title {
+        content: "OPEN STUDIOS";
+        font-family: "DejaVu Sans";
+        font-weight: 700;
+        font-size: 8vw;
+        fill: #182745;
+      }
+      text date {
+        content: "12 OCTOBER";
+        font-family: "DejaVu Sans";
+        font-size: 16pt;
+        fill: #182745;
+      }
+      rect ink { fill: #182745; }
+      rect clay { fill: #dc5144; }
+      rect sun { fill: #ffab22; }
+    }
+  }
+}

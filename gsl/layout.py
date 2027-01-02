@@ -2,7 +2,7 @@
 import math
 from itertools import accumulate
 
-from .ast_nodes import FunctionValue, IdentValue, NumberValue
+from .ast_nodes import FunctionValue, IdentValue, NumberValue, StringValue
 from .lowering import fail
 
 
@@ -59,32 +59,66 @@ def distribute(spec, extent, gap, intrinsic, origin):
     return sizes
 
 
+def named_cells(decl, items):
+    if not 1 <= len(decl.values) <= 1024 or any(not isinstance(v, StringValue) for v in decl.values):
+        fail(decl, "Expected 1 to 1024 quoted area rows")
+    bounds = {}
+    width = None
+    for y, value in enumerate(decl.values):
+        row = value.value.split()
+        if width is None:
+            width = len(row)
+        if not 1 <= width <= 1024 or len(row) != width:
+            fail(value, "Area rows must have equal widths from 1 to 1024")
+        for x, name in enumerate(row):
+            if name == ".":
+                continue
+            left, top, right, _, count = bounds.get(name, (x, y, x, y, 0))
+            bounds[name] = min(left, x), top, max(right, x), y, count + 1
+    cells = []
+    for child in items:
+        if child.id not in bounds:
+            fail(decl, f"Missing grid area for {child.id}")
+        x, y, right, bottom, count = bounds.pop(child.id)
+        if (right - x + 1) * (bottom - y + 1) != count:
+            fail(decl, f"Grid area {child.id} must be rectangular")
+        cells.append((x, y, right + 1, bottom + 1))
+    if bounds:
+        fail(decl, f"Grid area {next(iter(bounds))} has no visible child")
+    return width, len(decl.values), cells
+
+
 def grid(items, fields, width, height, pad, gap, compiler):
-    columns = tracks(fields["columns"], compiler) if "columns" in fields else [("fr", 1.)] * 2
-    count = len(columns)
+    columns = tracks(fields["columns"], compiler) if "columns" in fields else []
     rows = tracks(fields["rows"], compiler) if "rows" in fields else []
-    rows += [("auto", 0.)] * max(0, math.ceil(len(items) / count) - len(rows))
-    natural = [0.] * count
-    for i, child in enumerate(items):
-        natural[i % count] = max(natural[i % count], child.w_mm)
-    widths = distribute(columns, width, gap, natural, fields["layout"])
-    xs = list(accumulate((w + gap for w in widths), initial=pad))
-    natural = [0.] * len(rows)
-    for i, child in enumerate(items):
-        row, col = divmod(i, count)
-        child.x_mm = xs[col]
-        if not child.w_mm:
-            child.w_mm = widths[col]
-        compiler.remeasure(child)
-        natural[row] = max(natural[row], child.h_mm)
-    heights = distribute(rows, height, gap, natural, fields["layout"])
-    ys = list(accumulate((h + gap for h in heights), initial=pad))
-    for i, child in enumerate(items):
-        row = i // count
-        child.y_mm = ys[row]
-        if not child.h_mm:
-            child.h_mm = heights[row]
-            compiler.remeasure(child)
+    if "areas" in fields:
+        nx, ny, cells = named_cells(fields["areas"], items)
+        columns = columns or [("fr", 1.)] * nx
+        rows = rows or [("fr", 1.)] * ny
+        if len(columns) != nx or len(rows) != ny:
+            fail(fields["areas"], "Grid tracks must match area dimensions")
+    else:
+        columns = columns or [("fr", 1.)] * 2
+        count = len(columns)
+        rows += [("auto", 0.)] * max(0, math.ceil(len(items) / count) - len(rows))
+        cells = [(i % count, i // count, i % count + 1, i // count + 1) for i in range(len(items))]
+    for axis, (spec, extent, pos, size) in enumerate(((columns, width, "x_mm", "w_mm"),
+                                                     (rows, height, "y_mm", "h_mm"))):
+        natural = [0.] * len(spec)
+        for child, cell in zip(items, cells):
+            start, end = cell[axis], cell[axis + 2]
+            if end == start + 1:
+                natural[start] = max(natural[start], getattr(child, size))
+        sizes = distribute(spec, extent, gap, natural, fields["layout"])
+        starts = list(accumulate((s + gap for s in sizes), initial=pad))
+        for child, cell in zip(items, cells):
+            start, end = cell[axis], cell[axis + 2]
+            setattr(child, pos, starts[start])
+            fill = not getattr(child, size)
+            if fill:
+                setattr(child, size, sum(sizes[start:end]) + gap * (end - start - 1))
+            if axis == 0 or fill:
+                compiler.remeasure(child)
 
 
 def flex(items, fields, width, height, pad, gap, compiler):
@@ -159,7 +193,7 @@ def arrange(group, fields, compiler):
     if min(pad, gap, width, height) < 0:
         fail(fields["layout"], "Invalid container dimensions, padding or gap")
     items = [c for c in group.children if c.visible]
-    if items:
+    if items or "areas" in fields:
         (grid if layout == "grid" else flex)(items, fields, width, height, pad, gap, compiler)
         # Size nested containers before laying out their children.
         for child in items:

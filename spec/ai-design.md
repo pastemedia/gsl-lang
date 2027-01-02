@@ -77,6 +77,10 @@ Exactly one quoted intent and a two-dimensional positive `size` in mm are requir
 
 A passing report means the measured checks passed. Free-form intent, additional copy, rotations, clipping, occlusion, and actual contrast over complex backgrounds need visual review. Advisory findings use heuristics and do not block a pass. A declared bleed does not prove that artwork reaches its edge. Check the exported PDF with bleed.
 
+## Sketch a layout with names
+
+Use a sized group with `layout: grid;` and `areas: "title title date" "image image date";`. Name the three direct children `title`, `image` and `date`. GSL infers three equal columns and two equal rows. Repeat a name in a rectangle for a spanning block. Use `.` for empty space. Set `gap` for gutters, `padding` for margins and `rows: 18mm 1fr;` for a fixed headline strip. Omit child sizes to fill the areas. Change the map in a variant to adapt a design to a different aspect ratio. See the [two-format example](../examples/adaptive/areas.gsl).
+
 ## Plan by format
 
 | Format | Decisions before composing | Proof checks |

@@ -79,6 +79,29 @@ Use `layout: flex` or `layout: grid` on a sized group. Both support a uniform `p
 - Set `justify` to `start`, `center`, `end`, `space-between`, `space-around` or `space-evenly`. Set `align` to `start`, `center`, `end` or `stretch`.
 - Grid places children in row order. Use fixed lengths, `auto`, positive fractional weights such as `2fr`, or `repeat(3, 1fr)` in `columns` and `rows`. An integer specifies equal fractional tracks. The default is two equal columns with automatic rows. A track list may expand to 1024 entries. Explicit child sizes remain fixed. Missing dimensions fill the cell. An auto track uses the largest measured child in that track. Fractions share remaining space after padding, gaps, fixed and automatic tracks.
 
+### Named grid areas
+
+Use `areas` on a `layout: grid` group to sketch the layout with child IDs. Each quoted string is a row. Separate cells with whitespace. Repeat a name to span cells and use a single dot to reserve empty space.
+
+```gsl
+group feature {
+  size: 100mm 60mm;
+  layout: grid;
+  gap: 2mm;
+  areas: "headline headline sidebar"
+         "photo    .        sidebar";
+  text headline { content: "Field notes"; font-size: 18pt; }
+  rect sidebar { fill: #183447; }
+  rect photo { fill: #e19b51; }
+}
+```
+
+Both compilers place the sidebar at x = 68 mm with a 32 × 60 mm frame. The headline spans 66 mm including the internal gap. Placement preserves the original drawing order. Each visible direct child must occupy one filled rectangle. Hidden children have no area. Unknown names, holes within an area, ragged rows and mismatched track counts are errors.
+
+By default each axis uses equal fractional tracks inferred from the map. Override either axis with `columns` or `rows` using exactly the mapped track count, up to 1024 per axis. Only children spanning a single track on that axis contribute to its automatic measurement. Use fixed or fractional tracks for regions occupied solely by spanning children. Explicit child sizes still take precedence over stretching.
+
+The [programme cover](../examples/adaptive/areas.gsl) changes the map and row sizes in its portrait variant while keeping all artwork and text in one source file.
+
 ## Artboards and components
 
 Define a top-level `@variant square { size: 140mm 140mm; #tiles { columns: repeat(2, 1fr); } }`. Select with `--variant square` on check, compile, render, export, impose or preflight, or use `GSLProject.open(path, variant="square")`. Omitting the variant uses the original source. Overrides replace matching document declarations or explicit properties on named source nodes before component expansion and constraint evaluation.

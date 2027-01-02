@@ -193,6 +193,13 @@ fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<
         parent: pair(&n.props, "size")?,
         ..ctx
     };
+    if get(&n.props, "areas").is_some()
+        && (n.kind != "group"
+            || get(&n.props, "layout") != Some("grid")
+            || get(&n.props, "combine").is_some())
+    {
+        return Err("Areas require a grid group".into());
+    }
     frames::resolve(&mut n.children, Some(ctx))?;
     if n.kind == "text" {
         return composer.compose(n);
@@ -271,6 +278,29 @@ mod tests {
                 nodes(&format!("rect a {{width:{expr}; height:2mm;}}")).is_err(),
                 "{expr}"
             );
+        }
+    }
+    #[test]
+    fn named_grid() {
+        let n = nodes(
+            r#"group grid {size:100mm 60mm; layout:grid;
+            areas:"a a b" "c . b"; gap:2mm; rect b {} rect a {} rect c {} }"#,
+        )
+        .unwrap();
+        let c = &n[0].children;
+        assert_eq!(frame(&c[0]), ([68., 0.], [32., 60.]));
+        assert_eq!(frame(&c[1]), ([0., 0.], [66., 29.]));
+        assert_eq!(frame(&c[2]), ([0., 31.], [32., 29.]));
+        for spec in [
+            r#""a a" "b a""#,
+            r#""a" "b b""#,
+            r#""a .""#,
+            r#""a b c""#,
+            "a b",
+            r#""a b"; columns: 3"#,
+            r#""a b"; rows: 2"#,
+        ] {
+            assert!(nodes(&format!("group g {{size:100mm 60mm; layout:grid; areas:{spec}; rect a {{}} rect b {{}} }}")).is_err(), "{spec}");
         }
     }
     #[test]

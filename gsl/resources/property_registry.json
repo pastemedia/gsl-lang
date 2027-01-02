@@ -1100,6 +1100,13 @@
         "column-reverse"
       ]
     },
+    "areas": {
+      "type": "string",
+      "applies_to": ["group"],
+      "inherited": false,
+      "default": null,
+      "description": "Quoted grid rows naming rectangular child areas. A dot leaves a cell empty."
+    },
     "layout": {
       "type": "enum",
       "values": [
