@@ -4,7 +4,7 @@
 
 ## GSL 0.8 reference compiler
 
-The Python compiler adds dimension-aware expressions, flex and grid placement, automatic text height, named variants and component slots. See the [0.8 guide](spec/gsl-0.8.md) and [adaptive poster](examples/adaptive/poster.gsl). The native Rust CLI can render compiled 0.8 GIR. Its direct source parser supports through 0.7.
+The Python compiler adds dimension-aware expressions, flex and grid placement, automatic text height, named variants and component slots. See the [0.8 guide](spec/gsl-0.8.md) and [adaptive poster](examples/adaptive/poster.gsl). The native Rust CLI can compile both adaptive examples directly to GIR or SVG. See the [native 0.8 subset](spec/gsl-0.8.md#native-rust-source) for supported features and limits.
 
 See the [language and compatibility guide](spec/gsl-0.7.md) and [multilingual example](examples/multilingual/label.gsl). Install Python 3.10+, Pango 1.50+, Cairo and the relevant fonts. The renderer integration test uses Poppler.
 

@@ -21,14 +21,51 @@ ROOT = Path(__file__).resolve().parents[1]
 LABEL = ROOT / "examples/multilingual/label.gsl"
 
 
-def native(command, source):
+def native(command, source, *options):
     return subprocess.check_output(
-        ["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--", command, str(source)],
+        ["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--", command, str(source), *options],
         cwd=ROOT / "rust-core", encoding="utf-8",
     )
 
 
 class NativeInterop(unittest.TestCase):
+    def test_direct_v08_poster(self):
+        src = ROOT / "examples/adaptive/poster.gsl"
+
+        def frames(nodes):
+            for node in nodes:
+                yield node.id, (node.x_mm, node.y_mm, node.w_mm, node.h_mm)
+                yield from frames(node.children)
+
+        for variant in (None, "square"):
+            options = ["--variant", variant] if variant else []
+            expected = GSLProject.open(src, variant=variant).compile(strict=True)
+            actual = GIRDocument.from_json(native("gir", src, *options))
+            self.assertEqual(actual.size_mm, expected.size_mm)
+            reference = dict(frames(expected.pages[0].layers[0].nodes))
+            result = dict(frames(actual.pages[0].layers[0].nodes))
+            self.assertEqual(result.keys(), reference.keys())
+            for key, values in reference.items():
+                for left, right in zip(values, result[key]):
+                    self.assertAlmostEqual(left, right, msg=key)
+            root = ET.fromstring(native("svg", src, *options, "--page", "poster"))
+            tile = root.find(".//*[@id='ochre']")
+            self.assertAlmostEqual(float(tile.get("width")), reference["ochre"][2])
+
+    def test_direct_v08_motion(self):
+        src = ROOT / "examples/adaptive/motion.gsl"
+        for time, x in [("0", 8), ("1", 34), ("3", 60)]:
+            root = ET.fromstring(native("svg", src, "--time", time))
+            self.assertEqual(float(root.find(".//*[@id='band']").get("x")), x)
+            self.assertEqual(root.find(".//*[@id='window']").get("clip-path"), "url(#mask_window)")
+            self.assertEqual(root.find(".//*[@id='ring']").get("transform"), "translate(40,20)")
+        gir = GIRDocument.from_json(native("gir", src, "--time", "1"))
+        _, window, ring = gir.pages[0].layers[0].nodes
+        self.assertTrue(window.clip_d)
+        self.assertEqual(window.children[0].x_mm, 34)
+        self.assertEqual(ring.kind, "path")
+        self.assertEqual(ring.path_d.count("M"), 2)
+
     def test_v08_vector_mask_and_translated_path(self):
         with tempfile.TemporaryDirectory() as folder:
             gir = Path(folder) / "motion.gir"

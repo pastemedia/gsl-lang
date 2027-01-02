@@ -44,8 +44,12 @@ fn validate_node(n: &NodeAst) -> Result<(), String> {
 }
 
 pub fn compile_to_gir_at(src: &str, base_dir: &str) -> Result<String, String> {
+    compile_with_options(src, base_dir, None, 0.)
+}
+
+pub fn compile_with_options(src: &str, base_dir: &str, variant: Option<&str>, seconds: f64) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    let ast = parse_document(src)?;
+    let ast = gsl_syntax::parse_document_with_options(src, variant, seconds)?;
     for page in &ast.pages {
         for layer in &page.layers {
             layer.nodes.iter().try_for_each(validate_node)?;

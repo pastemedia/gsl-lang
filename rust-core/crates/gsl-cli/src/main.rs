@@ -7,8 +7,8 @@ fn print_usage() {
         "gsl-cli (Rust native core v{})\n\
          Usage:\n\
            gsl-cli lex <file.gsl>              Tokenize GSL source\n\
-           gsl-cli gir <file.gsl>              Compile GSL source to unified GIR v0.2 JSON\n\
-           gsl-cli svg <file.gsl|file.gir> [--page <id|index>]  Render GSL source to standalone SVG natively\n\
+           gsl-cli gir <file.gsl> [--variant name] [--time seconds]              Compile GSL source to unified GIR v0.2 JSON\n\
+           gsl-cli svg <file.gsl|file.gir> [--variant name] [--time seconds] [--page <id|index>]  Render GSL source to standalone SVG natively\n\
            gsl-cli geom <w_mm> <h_mm> <ppi>            Compute exact pixel dimensions\n\
            gsl-cli --help                              Show this help message", env!("CARGO_PKG_VERSION")
     );
@@ -19,6 +19,19 @@ fn main() {
     if args.len() < 2 {
         print_usage();
         process::exit(2);
+    }
+    let mut page_sel = None;
+    let mut variant = None;
+    let mut seconds = 0.;
+    if matches!(args[1].as_str(), "gir" | "svg") && args.len() > 3 {
+        for pair in args[3..].chunks(2) {
+            match pair {
+                [flag, value] if flag == "--page" && args[1] == "svg" => page_sel = Some(value.as_str()),
+                [flag, value] if flag == "--variant" && !args[2].ends_with(".gir") => variant = Some(value.as_str()),
+                [flag, value] if flag == "--time" && !args[2].ends_with(".gir") => seconds = value.parse().unwrap_or(f64::NAN),
+                _ => { eprintln!("Invalid option {}", pair[0]); process::exit(2); }
+            }
+        }
     }
     match args[1].as_str() {
         "--help" | "-h" | "help" => {
@@ -44,7 +57,7 @@ fn main() {
             });
             let path = std::path::Path::new(&args[2]).canonicalize().unwrap_or_else(|_| args[2].clone().into());
             let base = path.parent().and_then(|p| p.to_str()).unwrap_or(".");
-            match gsl_gir::compile_to_gir_at(&src, base) {
+            match gsl_gir::compile_with_options(&src, base, variant, seconds) {
                 Ok(json) => println!("{}", json),
                 Err(e) => {
                     eprintln!("Compile error: {}", e);
@@ -57,21 +70,11 @@ fn main() {
                 eprintln!("I/O error: {}", e);
                 process::exit(3);
             });
-            let mut page_sel: Option<&str> = None;
-            let mut i = 3;
-            while i < args.len() {
-                if args[i] == "--page" && i + 1 < args.len() {
-                    page_sel = Some(args[i + 1].as_str());
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
             let base = std::path::Path::new(&args[2]).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
             let render = if args[2].ends_with(".gir") {
                 gsl_gir::gir_to_svg_at(&src, page_sel, Some(base))
             } else {
-                gsl_syntax::parse_document(&src).and_then(|doc|gsl_gir::document_to_svg_at(&doc,page_sel,Some(base)))
+                gsl_syntax::parse_document_with_options(&src, variant, seconds).and_then(|doc|gsl_gir::document_to_svg_at(&doc,page_sel,Some(base)))
             };
             match render {
                 Ok(svg) => print!("{}", svg),

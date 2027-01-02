@@ -9,7 +9,7 @@ cargo build --manifest-path rust-core/Cargo.toml --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir build/web rust-core/target/wasm32-unknown-unknown/release/gsl_ffi.wasm
 ```
 
-Serve the generated files over HTTP with the WebAssembly MIME type. Compile GSL 0.8 with the Python compiler first. The JavaScript API accepts a GIR JSON string and an optional page selector, returning SVG markup. Use trusted documents and an isolated image element for previews.
+Serve the generated files over HTTP with the WebAssembly MIME type. For full 0.8 support, compile with Python first. The JavaScript API accepts a GIR JSON string and an optional page selector, returning SVG markup. Use trusted documents and an isolated image element for previews.
 
 ```js
 import init, { renderGir } from "./build/web/gsl_ffi.js";
@@ -19,7 +19,7 @@ const svg = renderGir(gir);
 document.querySelector("img").src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 ```
 
-The browser supplies fonts for SVG text. The renderer uses GIR line breaks and does not embed fonts. Linked images need a filesystem asset root and are unsupported in these string-only bindings. `renderSource(source, page)` handles the Rust source subset through GSL 0.7.
+The browser supplies fonts for SVG text. The renderer uses GIR line breaks and does not embed fonts. Linked images need a filesystem asset root and are unsupported in these string-only bindings. `renderSource(source, page)` accepts the [native 0.8 subset](../../spec/gsl-0.8.md#native-rust-source) at time zero using the base design.
 
 ## Node smoke test
 

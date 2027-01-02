@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "gsl-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "gsl-gir",
  "gsl-syntax",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "gsl-ffi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "gsl-gir",
  "gsl-syntax",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "gsl-gir"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "barcoders",
  "base64",
@@ -391,11 +391,11 @@ dependencies = [
 
 [[package]]
 name = "gsl-syntax"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "gsl-units"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "icu_collections"

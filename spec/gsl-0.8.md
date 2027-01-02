@@ -1,6 +1,6 @@
 # GSL 0.8 • Layout and design expressions
 
-Use `@version 0.8;` with the Python reference compiler. Existing 0.1–0.7 source remains supported. The new features lower to ordinary GIR 0.2 geometry and text. Native Rust source parsing supports through 0.7. For native SVG, compile 0.8 source to GIR first.
+Use `@version 0.8;` with the Python reference compiler. Existing 0.1–0.7 source remains supported. The new features lower to ordinary GIR 0.2 geometry and text. Rust also supports the adaptive source subset below.
 
 ```sh
 gsl check examples/adaptive/poster.gsl --strict
@@ -8,6 +8,21 @@ gsl compile examples/adaptive/poster.gsl --variant square --strict --out square.
 gsl export square.gir --format pdf --out square.pdf
 cargo run --manifest-path rust-core/Cargo.toml -p gsl-cli -- svg square.gir > square.svg
 ```
+
+## Native Rust source
+
+Run these commands from the repository root. Both commands read GSL directly.
+
+```sh
+cargo run --manifest-path rust-core/Cargo.toml -p gsl-cli -- gir examples/adaptive/poster.gsl --variant square > square.gir
+cargo run --manifest-path rust-core/Cargo.toml -p gsl-cli -- svg examples/adaptive/motion.gsl --time 1 > frame.svg
+```
+
+Both `gir` and `svg` accept `--variant` and `--time` for source files. Defaults are the base design and zero seconds. Rust callers can use `gsl_syntax::parse_document_with_options(source, variant, seconds)` and `gsl_gir::compile_with_options(source, base_dir, variant, seconds)`.
+
+- Rust resolves length arithmetic, viewport units, parent and sibling constraints, flex and grid layout, named variants, direct component slots and scalar or length tweens.
+- Native automatic text height counts explicit lines using the font size and line height. Use Python for measured wrapping, styled spans, linked text frames and measured columns.
+- Native masks accept unrotated circles, ellipses, square-cornered rectangles and paths at the origin. Native `difference` accepts two circles when the second lies inside the first. Compile more complex vector operations with Python and render the resulting GIR with Rust.
 
 ## Expressions
 

@@ -123,6 +123,9 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
         "rotate_deg":angle,"blend":get("blend").unwrap_or("normal"),"radius_mm":parse_one_mm(get("radius"),0.),
         "stroke_width_mm":parse_one_mm(get("stroke-width"),0.25),"to_mm":[tx,ty],
         "d":get("d").unwrap_or("").trim_matches('"'),"overprint":get("overprint")==Some("true")});
+    if let Some(clip) = get("@clip") {
+        result["clip_d"] = json!(clip);
+    }
     if let Some(id) = get("plate") {
         result["plate"] = json!(id);
         if plates[id]["overprint"] == true {

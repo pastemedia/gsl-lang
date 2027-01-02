@@ -3,6 +3,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Offset,
+    Star,
     AtIdent,
     Ident,
     String,
@@ -102,6 +103,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             ':' => { out.push(Token { kind: TokenKind::Colon, lexeme: ":".into(), line, col }); i += 1; col += 1; }
             ';' => { out.push(Token { kind: TokenKind::Semicolon, lexeme: ";".into(), line, col }); i += 1; col += 1; }
             ',' => { out.push(Token { kind: TokenKind::Comma, lexeme: ",".into(), line, col }); i += 1; col += 1; }
+            '*' => { out.push(Token { kind: TokenKind::Star, lexeme: "*".into(), line, col }); i += 1; col += 1; }
             '+' | '-' if bytes.get(i + 1).is_some_and(u8::is_ascii_whitespace) => {
                 out.push(Token { kind: TokenKind::Offset, lexeme: ch.to_string(), line, col });
                 i += 1;
@@ -127,7 +129,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 let start = i;
                 i += 1;
                 col += 1;
-                while i < bytes.len() && (bytes[i] as char).is_ascii_hexdigit() {
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_')) {
                     i += 1;
                     col += 1;
                 }
@@ -335,7 +337,7 @@ fn validate_ids(doc: &DocumentAst) -> Result<(), String> {
     }
 
     let mut global = HashSet::new();
-    let modern = doc.gsl_version == "0.7";
+    let modern = matches!(doc.gsl_version.as_str(), "0.7" | "0.8");
     if modern {
         register(&mut global, &doc.id)?;
     }
@@ -393,6 +395,14 @@ pub fn length_mm(raw: &str) -> Result<f64, String> {
 }
 
 pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
+    parse_document_with_options(src, None, 0.)
+}
+
+pub fn parse_document_with_options(src: &str, variant: Option<&str>, seconds: f64) -> Result<DocumentAst, String> {
+    if !seconds.is_finite() || seconds < 0. {
+        return Err("Expected a finite nonnegative time".into());
+    }
+    let mut variants = std::collections::HashMap::new();
     let tokens = tokenize(src)?;
     let mut version = None;
     let mut plates = Vec::new();
@@ -400,6 +410,13 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
     let mut legacy = lowering::legacy::Legacy::default();
     let mut p = Parser { tokens, pos: 0 };
     while p.peek().kind != TokenKind::Eof {
+        if p.peek().lexeme == "@variant" {
+            let v = p.parse_node()?;
+            if v.id.is_empty() || variants.insert(v.id.clone(), v).is_some() {
+                return Err("Missing or duplicate variant name".into());
+            }
+            continue;
+        }
         if matches!(p.peek().lexeme.as_str(), "@master" | "@template" | "@var") {
             legacy.parse(&mut p)?;
             continue;
@@ -420,7 +437,7 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
             p.advance();
             let value = p.expect(TokenKind::Number)?.lexeme;
             p.expect(TokenKind::Semicolon)?;
-            if !matches!(value.as_str(), "0.1" | "0.2" | "0.3" | "0.4" | "0.5" | "0.6" | "0.7") {
+            if !matches!(value.as_str(), "0.1" | "0.2" | "0.3" | "0.4" | "0.5" | "0.6" | "0.7" | "0.8") {
                 return Err(format!("Unsupported GSL version '{value}'"));
             }
             if version.replace(value).is_some() {
@@ -463,9 +480,20 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
                 gsl_version: version.unwrap_or_else(|| "0.2".into()),
                 id, props, pages, outputs, plates,
             };
+            defs.modern = doc.gsl_version == "0.8";
+            if !defs.modern && (!variants.is_empty() || seconds != 0.) {
+                return Err("Variants and time require GSL 0.8".into());
+            }
+            if let Some(name) = variant {
+                let v = variants.remove(name).ok_or_else(|| format!("Unknown variant {name}"))?;
+                lowering::adaptive::apply_variant(&mut doc, v)?;
+            }
             legacy.apply(&mut doc)?;
             defs.apply(&mut doc)?;
             validate_ids(&doc)?;
+            if defs.modern {
+                lowering::adaptive::lower(&mut doc, seconds)?;
+            }
             return Ok(doc);
         } else {
             p.skip_block();

@@ -6,6 +6,7 @@ type Values = HashMap<String, String>;
 
 #[derive(Default)]
 pub(super) struct Definitions {
+    pub(super) modern: bool,
     tokens: Values,
     namespaces: HashSet<String>,
     components: HashMap<String, (HashSet<String>, Vec<NodeAst>)>,
@@ -114,10 +115,12 @@ impl Definitions {
             if node.kind != "instance" {
                 self.substitute(&mut node.props, args)?;
                 self.expand(&mut node.children, args, stack, budget)?;
-                legacy::flow(node)?;
+                if !self.modern {
+                    legacy::flow(node)?;
+                }
                 continue;
             }
-            if node.id.is_empty() || !node.children.is_empty() {
+            if node.id.is_empty() || (!self.modern && !node.children.is_empty()) {
                 return Err("Expected a named instance with arguments".into());
             }
             let mut fields = Values::new();
@@ -154,13 +157,42 @@ impl Definitions {
                 .checked_sub(count(template))
                 .ok_or("Component expansion limit exceeded")?;
             node.kind = "group".into();
-            node.children = template.clone();
+            let replacements = std::mem::replace(&mut node.children, template.clone());
+            if self.modern {
+                let mut slots = HashMap::new();
+                for slot in replacements {
+                    if slot.kind != "slot"
+                        || !slot.props.is_empty()
+                        || slots.insert(slot.id, slot.children).is_some()
+                    {
+                        return Err("Expected unique instance slots".into());
+                    }
+                }
+                for child in &mut node.children {
+                    if child.kind == "slot" {
+                        child.kind = "group".into();
+                        if let Some(body) = slots.remove(&child.id) {
+                            child.children = body;
+                        }
+                    }
+                }
+                if !slots.is_empty() {
+                    return Err("Unknown component slot".into());
+                }
+            }
             stack.push(key);
             self.expand(&mut node.children, &fields, stack, budget)?;
             stack.pop();
+            if self.modern {
+                scope_references(&mut node.children, &node.id)?;
+            }
             prefix(&mut node.children, &node.id);
         }
-        frames::resolve(nodes)
+        if self.modern {
+            Ok(())
+        } else {
+            frames::resolve(nodes, None)
+        }
     }
 
     pub(super) fn apply(&self, doc: &mut DocumentAst) -> Result<(), String> {
@@ -205,11 +237,43 @@ fn single(raw: &str) -> Result<(), String> {
 fn count(nodes: &[NodeAst]) -> usize {
     nodes.iter().map(|n| 1 + count(&n.children)).sum()
 }
+// Adaptive frames resolve after expansion, so sibling references need the same
+// instance prefix as the nodes they point at. Leave literal strings untouched.
+fn scope_references(nodes: &mut [NodeAst], id: &str) -> Result<(), String> {
+    let names: HashSet<_> = nodes.iter().map(|n| n.id.clone()).collect();
+    for n in nodes {
+        for p in &mut n.props {
+            if !p.value.contains('.') {
+                continue;
+            }
+            let mut parts = vec![];
+            for t in tokenize(&p.value)? {
+                match t.kind {
+                    TokenKind::Eof => break,
+                    TokenKind::String => parts.push(format!("\"{}\"", t.lexeme)),
+                    TokenKind::Ident
+                        if t.lexeme
+                            .rsplit_once('.')
+                            .is_some_and(|(name, _)| names.contains(name)) =>
+                    {
+                        parts.push(format!("{id}__{}", t.lexeme))
+                    }
+                    _ => parts.push(t.lexeme),
+                }
+            }
+            p.value = parts.join(" ");
+        }
+        scope_references(&mut n.children, id)?;
+    }
+    Ok(())
+}
 fn prefix(nodes: &mut [NodeAst], id: &str) {
     for n in nodes {
         n.id = format!("{id}__{}", n.id);
         prefix(&mut n.children, id);
     }
 }
+pub(super) mod adaptive;
 mod frames;
 pub(super) mod legacy;
+mod math;

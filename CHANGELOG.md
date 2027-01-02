@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added direct Rust compilation of adaptive GSL 0.8 source with CLI variant and time selection, flex and grid layout, expressions, slots and basic vector masks.
 - Added inline spans with OpenType controls, measured columns and linked text frames.
 - Added boolean paths, vector clipping, timeline sampling and GIF output. Studio supports live variants, time scrubbing and revision-checked drag edits.
 - Added WebAssembly bindings to render GIR to SVG with host fonts.
