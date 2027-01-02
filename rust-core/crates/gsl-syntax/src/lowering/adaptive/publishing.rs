@@ -44,6 +44,7 @@ fn check_height(n: &NodeAst, h: f64, used: f64) -> Result<(), String> {
 }
 
 struct Layout {
+    missing_glyphs: usize,
     starts: Vec<usize>,
     width: f64,
 }
@@ -66,6 +67,7 @@ impl Composer {
         let mut result = Layout {
             starts: vec![],
             width: 0.,
+            missing_glyphs: 0,
         };
         let mut offset = 0;
         let names = get(&n.props, "font-family").unwrap_or("Noto Sans");
@@ -120,6 +122,7 @@ impl Composer {
                 buf.set_text(fonts, paragraph, &attrs, Shaping::Advanced);
                 buf.shape_until_scroll(fonts, false);
                 for (i, run) in buf.layout_runs().enumerate() {
+                    result.missing_glyphs += run.glyphs.iter().filter(|g| g.glyph_id == 0).count();
                     result.width = result.width.max(run.line_w as f64 * scale);
                     if i > 0 {
                         if let Some(start) = run.glyphs.iter().map(|g| g.start).min() {
@@ -404,6 +407,13 @@ impl Composer {
         let lines = layout.lines(&transformed(n));
         n.props
             .retain(|p| !matches!(p.key.as_str(), "@auto" | "next-frame"));
+        if layout.missing_glyphs > 0 {
+            set(
+                &mut n.props,
+                "@missing-glyphs",
+                layout.missing_glyphs.to_string(),
+            );
+        }
         set(&mut n.props, "@lines", lines);
         Ok(())
     }

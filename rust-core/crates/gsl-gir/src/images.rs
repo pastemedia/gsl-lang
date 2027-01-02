@@ -106,7 +106,7 @@ pub(super) fn embed(
     ))
 }
 
-fn check_size(w: u32, h: u32) -> Result<(), String> {
+pub(super) fn check_size(w: u32, h: u32) -> Result<(), String> {
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return Err(format!("invalid or oversized image dimensions {w} x {h}"));
     }

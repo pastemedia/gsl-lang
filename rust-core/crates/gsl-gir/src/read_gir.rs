@@ -254,10 +254,15 @@ pub fn gir_to_svg_at(
     base: Option<&std::path::Path>,
 ) -> Result<String, String> {
     let root: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let doc = document_from_gir(&root)?;
+    super::document_to_svg_at(&doc, selector, base)
+}
+
+pub fn document_from_gir(root: &Value) -> Result<DocumentAst, String> {
     if root["gir_version"] != "0.2" {
         return Err("Expected GIR version 0.2".into());
     }
-    validate(&root)?;
+    validate(root)?;
     let d = &root["document"];
     let mut pages = vec![];
     for p in d["pages"].as_array().ok_or("Missing pages")? {
@@ -291,7 +296,7 @@ pub fn gir_to_svg_at(
         plates: vec![],
         props: vec![],
     };
-    super::document_to_svg_at(&doc, selector, base)
+    Ok(doc)
 }
 
 pub(super) fn validate(root: &Value) -> Result<(), String> {

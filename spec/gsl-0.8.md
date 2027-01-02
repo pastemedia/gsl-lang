@@ -26,6 +26,27 @@ Both `gir` and `svg` accept `--variant` and `--time` for source files. Defaults 
 - Rust supports masks and all four boolean operations on rectangles, rounded rectangles, circles, ellipses and SVG paths. General boolean operations flatten curves with a 0.001 mm tolerance before polygon clipping. A contained circular cutout in a circle retains exact SVG arcs. Rotate the resulting group instead of individual operands.
 - The native CLI exports individual frames as SVG or GIR and animations as looping GIFs. Run either the Rust or Python compiler behind Studio.
 
+## Native print workflow
+
+Both `gsl-cli preflight` and `gsl-cli pdf` accept GSL source or a GIR 0.2 file. Keep linked PNG and JPEG assets relative to the input file. The native reader ignores embedded GIR base directories. Use `--page` with a page ID or zero-based index to check and export a single page. The default is all pages. For source files, `--variant` and `--time` select the artboard and sample time.
+
+```sh
+gsl-cli preflight examples/adaptive/journal.gsl --json
+gsl-cli pdf examples/adaptive/journal.gsl --crop-marks --out journal.pdf
+gsl-cli pdf examples/adaptive/poster.gsl --variant square --no-bleed --out square.pdf
+gsl-cli pdf examples/adaptive/motion.gsl --time 1 --out still.pdf
+```
+
+The Rust PDF 1.7 writer places each page as a separate form XObject. It preserves vector artwork and clipped groups through the SVG renderer. Some text is outlined and some effects are rasterized. Each page has a MediaBox, TrimBox and BleedBox in PDF points. The default includes the artwork extending into bleed. Use `--no-bleed` to clip at trim. Crop marks follow the press profile unless overridden by `--crop-marks` or `--no-crop-marks`. Marks sit outside the bleed in an additional 8 mm margin.
+
+### Diagnostics and limits
+
+- Preflight checks page dimensions, bleed, safe inset and visible artwork. It warns when an unrotated rectangular frame lies entirely outside the bleed. It checks text frame heights, requested font availability and reported missing glyphs.
+- Image checks decode project assets, apply EXIF orientation and measure effective PPI for each placement. The default minimum is 250 ppi. The default total ink limit for individual CMYK paints is 300%. An output named `press` or the first available profile supplies limits. Override them with `--min-ppi` and `--max-tac`. Use `--require-cmyk` to flag chromatic RGB paints. These checks do not measure summed ink coverage across overlapping artwork or raster pixels.
+- QR and barcode checks estimate contrast on white and warn below two pixels per module. With explicit `--ppi`, less than one pixel per module is an error. These estimates cannot verify scanability.
+- `preflight --json` returns counts and per-object diagnostics. Exit status 0 means no errors, 4 means preflight errors, and 2 indicates a command, compilation or export failure. PDF export runs preflight before replacing the destination and stages the complete file in the destination directory.
+- Native PDFs use RGB previews of process colors. PDF/X conformance, ICC output intents, spot plates and overprint are unsupported. The CLI blocks those jobs unless you request an RGB proof with `--proof`. That flag only bypasses `GSL-PRE-PROOF` diagnostics. Use the Python production workflow and an independent validator for press delivery.
+
 ## Expressions
 
 ```gsl
@@ -149,7 +170,7 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 - Choose **Motion** and press **Play**, pause or scrub the ten-second timeline. The gold band crosses the center at one second.
 - Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Edit computed positions and managed children in the source pane.
 
-Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
+Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
 
 ### Python Studio
 

@@ -160,6 +160,7 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     match n.kind.as_str() {
         "text" => {
             result["text"] = json!({"content":shaping::content(n),"text_transform":get("text-transform").unwrap_or("none"),
+              "missing_glyphs":get("@missing-glyphs").and_then(|v|v.parse::<usize>().ok()).unwrap_or(0),
               "wrapped_lines":get("@lines").map(|s|s.split('\n').collect::<Vec<_>>()).unwrap_or_default(),
               "font_family":shaping::families(n),"font_weight":shaping::weight(n),
               "font_size_pt":parse_one_mm(get("font-size"),12.*25.4/72.)*72./25.4,

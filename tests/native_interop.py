@@ -32,6 +32,82 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_pdf_page_boxes_bleed_and_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            source = folder / "job.gsl"
+            source.write_text("""@version 0.8;
+                document d {size:40mm 20mm; bleed:3mm;
+                  page front {rect bg {at:-3mm -3mm; size:46mm 26mm; fill:#19786b;}}
+                  page back {size:30mm 30mm; bleed:1mm;
+                    rect square {size:30mm 30mm; fill:#eb5835;}}
+                  output press {format:pdf; crop-marks:true;}
+                }""")
+            gir = source.with_suffix(".gir")
+            gir.write_text(GSLProject.open(source).compile(strict=True).to_json())
+            pdf = folder / "job.pdf"
+            for path in (source, gir):
+                with self.subTest(path=path):
+                    native("pdf", path, "--out", pdf)
+                    pages = PdfReader(pdf).pages
+                    self.assertEqual(len(pages), 2)
+                    for page, w, h, b in zip(pages, (40, 30), (20, 30), (3, 1)):
+                        for box, margin, extra in [(page.mediabox, 0, b + 8),
+                                                   (page.bleedbox, 8, b),
+                                                   (page.trimbox, 8 + b, 0)]:
+                            actual = (box.left, box.bottom, box.width, box.height)
+                            for v, mm in zip(actual, (margin, margin, w + extra * 2, h + extra * 2)):
+                                self.assertAlmostEqual(float(v) * 25.4 / 72, mm, places=4)
+                        form = page["/Resources"]["/XObject"]["/Artwork"]
+                        self.assertEqual(form["/Subtype"], "/Form")
+                    subprocess.run(["pdftoppm", "-singlefile", "-r", "254", "-png",
+                                    str(pdf), str(folder / "proof")], check=True)
+                    with Image.open(folder / "proof.png") as image:
+                        self.assertEqual(image.getpixel((5, 5)), (255, 255, 255))
+                        self.assertEqual(image.getpixel((90, 90)), (25, 120, 107))
+                        self.assertLess(image.getpixel((110, 40))[0], 100)
+                    native("pdf", path, "--out", pdf, "--page", "back", "--no-crop-marks", "--no-bleed")
+                    pages = PdfReader(pdf).pages
+                    self.assertEqual(len(pages), 1)
+                    self.assertAlmostEqual(float(pages[0].mediabox.width) * 25.4 / 72, 30, places=4)
+
+    def test_native_pdf_preflight_atomic_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "test.gsl"
+            out = src.with_suffix(".pdf")
+            out.write_bytes(b"previous PDF")
+            Image.new("RGB", (100, 200), "orange").save(src.with_name("image.png"))
+            src.write_text("""@version 0.8; document d {size:60mm 40mm; page p {
+                image photo {size:25.4mm 25.4mm; fit:cover; src:asset("image.png");}
+                rect ink {size:2mm 2mm;fill:cmyk(90%,80%,70%,40%);}
+            } output press {minimum-effective-ppi:150ppi; maximum-ink-coverage:260%;}}""")
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                native("preflight", src, "--json")
+            self.assertEqual(error.exception.returncode, 4)
+            report = json.loads(error.exception.output)
+            self.assertFalse(report["passed"])
+            self.assertEqual({d["code"] for d in report["errors"]}, {"GSL-PRE-011", "GSL-PRE-030"})
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("pdf", src, "--proof", "--out", out)
+            self.assertEqual(out.read_bytes(), b"previous PDF")
+            options = ("--min-ppi", "95", "--max-tac", "290")
+            self.assertTrue(json.loads(native("preflight", src, "--json", *options))["passed"])
+            native("pdf", src, "--out", out, *options)
+            self.assertEqual(len(PdfReader(out).pages), 1)
+
+    def test_native_pdfx_requires_explicit_proof(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "proof.gsl"
+            src.write_text("""@version 0.8; document d {size:60mm 40mm;
+              page p {rect ink {size:20mm 20mm;fill:#123456;}}
+              output press {format:pdf; conformance:"PDF/X-4";}}""")
+            pdf = src.with_suffix(".pdf")
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("pdf", src, "--out", pdf)
+            self.assertFalse(pdf.exists())
+            native("pdf", src, "--proof", "--out", pdf)
+            self.assertNotIn("/OutputIntents", PdfReader(pdf).trailer["/Root"])
+
     def test_native_studio_http(self):
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder) / "project.gsl"
@@ -53,6 +129,8 @@ class NativeInterop(unittest.TestCase):
                     data = None if payload is None else json.dumps(payload).encode()
                     headers.setdefault("Content-Type", "application/json")
                     with urlopen(Request(base + path, data, headers), timeout=10) as response:
+                        if response.headers.get_content_type() == "application/pdf":
+                            return PdfReader(BytesIO(response.read()))
                         return response.read().decode()
 
                 self.assertIn('data-engine="rust"', request("/"))
@@ -60,6 +138,13 @@ class NativeInterop(unittest.TestCase):
                 config = json.loads(request("/api/studio"))
                 self.assertEqual(config["examples"][config["initial"]], source)
                 payload = {"source": source}
+                low_res = json.loads(request("/api/preflight", payload))
+                self.assertEqual(low_res["errors"][0]["code"], "GSL-PRE-011")
+                with self.assertRaises(HTTPError):
+                    request("/api/pdf", payload)
+                journal = {"source": config["examples"]["Journal"]}
+                self.assertTrue(json.loads(request("/api/preflight", journal))["passed"])
+                self.assertEqual(len(request("/api/pdf", journal).pages), 2)
                 preview = json.loads(request("/api/compile", payload))
                 self.assertIn("data:image/png;base64,", preview["svg"])
                 payload.update(expected_revision=preview["revision"], patches=[

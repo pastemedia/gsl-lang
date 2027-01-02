@@ -190,7 +190,7 @@
   }
   .diag-item.error { border-left-color: var(--err); }
   #artboardControls { flex-wrap: wrap; gap: 6px; }
-  .rust #btnFormat, .rust .toggle, .rust #aiTools, .rust [data-view="preflight"],
+  .rust #btnFormat, .rust .toggle, .rust #aiTools,
   .rust [data-view="critique"], [hidden] { display: none !important; }
   .rust .canvas-frame svg { touch-action: none; }
   #artboardControls input { vertical-align: middle; accent-color: var(--accent); }
@@ -214,6 +214,7 @@
     <button id="btnRedo" title="Redo">Redo</button>
     <button id="btnFormat" title="Canonical format">Format</button>
     <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Guides</label>
+    <button id="btnPdf" hidden title="Export all pages as RGB PDF">Export PDF</button>
     <button id="btnDownloadSvg" class="primary">Export SVG</button>
     <button id="btnDownloadGsl">Download .gsl</button>
   </div>
@@ -708,6 +709,7 @@ function showTab(v) {
   document.getElementById("previewWrap").style.display = v === "preview" ? "flex" : "none";
   girOut.style.display = v === "gir" ? "block" : "none";
   preflightOut.style.display = v === "preflight" ? "block" : "none";
+  if (nativeStudio && v === "preflight") printRequest(false);
   critiqueOut.style.display = v === "critique" ? "block" : "none";
 }
 
@@ -720,6 +722,47 @@ const timeInput = document.getElementById("artTime");
 const pageInput = document.getElementById("artPage");
 const playTime = document.getElementById("playTime");
 const svgExport = document.getElementById("btnDownloadSvg");
+const pdfExport = document.getElementById("btnPdf");
+let printRevision = 0;
+async function printRequest(exportPdf) {
+  stopPlayback();
+  const request = ++printRevision;
+  const snapshot = () => JSON.stringify({source: editor.value, variant: variantInput.value.trim(), time: Number(timeInput.value)});
+  const body = snapshot();
+  if (exportPdf) pdfExport.disabled = true;
+  else preflightOut.textContent = "Checking all pages…";
+  try {
+    const response = await fetch(exportPdf ? "/api/pdf" : "/api/preflight", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body
+    });
+    if (!response.ok) throw new Error((await response.json()).error);
+    const data = await (exportPdf ? response.blob() : response.json());
+    if (request !== printRevision || snapshot() !== body) return;
+    if (exportPdf) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(data);
+      a.download = "document.pdf";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      statusText.textContent = "Exported all pages as an RGB PDF";
+    } else {
+      preflightOut.textContent = `All pages • ${data.error_count} errors • ${data.warning_count} warnings`;
+      for (const d of [...data.errors, ...data.warnings]) {
+        const row = document.createElement("div");
+        row.className = "diag-item " + d.severity;
+        row.textContent = `${d.code} [${d.node_id}] ${d.message}`;
+        preflightOut.appendChild(row);
+      }
+    }
+  } catch (err) {
+    if (request !== printRevision || snapshot() !== body) return;
+    if (exportPdf) statusText.textContent = err.message;
+    else preflightOut.textContent = err.message;
+  } finally {
+    if (exportPdf) pdfExport.disabled = false;
+  }
+}
+pdfExport.addEventListener("click", () => printRequest(true));
 let editable = null;
 let playback = 0;
 let previewTimer;
@@ -773,6 +816,7 @@ timeInput.addEventListener("input", () => {
 async function compileViaServerOrOffline() {
   clearTimeout(previewTimer);
   const request = ++previewRequest;
+  if (nativeStudio && preflightOut.style.display === "block") printRequest(false);
   const snapshot = editor.value;
   const variant = variantInput.value.trim();
   const seconds = Number(timeInput.value);
@@ -1089,6 +1133,7 @@ async function startStudio() {
     selector.replaceChildren(...Object.keys(config.examples).map(name => new Option(name, name)));
     selector.value = initial;
     playTime.hidden = false;
+    pdfExport.hidden = false;
   }
   editor.value = TEMPLATES[initial];
   pushHistory(editor.value);

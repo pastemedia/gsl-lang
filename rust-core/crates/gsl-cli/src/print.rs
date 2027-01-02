@@ -1,0 +1,254 @@
+//! Native multipage RGB proof export and print diagnostics.
+use gsl_gir::preflight;
+use gsl_syntax::DocumentAst;
+use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
+use serde_json::Value;
+use std::{collections::HashMap, error::Error, fs, io::Write, path::Path};
+use svg2pdf::usvg;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn pt(mm: f64) -> f32 {
+    (mm * 72. / 25.4) as f32
+}
+
+fn marks(stream: &mut Content, w: f32, h: f32, margin: f32, inset: f32) {
+    stream.set_stroke_cmyk(0., 0., 0., 1.).set_line_width(0.35);
+    for (x, dx) in [(inset, -1.), (w - inset, 1.)] {
+        for (y, dy) in [(inset, -1.), (h - inset, 1.)] {
+            let edge = inset - margin;
+            stream
+                .move_to(x + dx * (edge + pt(2.)), y)
+                .line_to(x + dx * (edge + pt(6.)), y)
+                .move_to(x, y + dy * (edge + pt(2.)))
+                .line_to(x, y + dy * (edge + pt(6.)));
+        }
+    }
+    stream.stroke();
+}
+
+struct Job<'a> {
+    doc: &'a DocumentAst,
+    root: Option<&'a Path>,
+    gir: &'a Value,
+    crop: bool,
+    bleed: bool,
+}
+impl Job<'_> {
+    fn render(&self, selected: Option<usize>) -> Result<Vec<u8>> {
+        let mut pdf = Pdf::new();
+        pdf.set_version(1, 7);
+        let mut alloc = Ref::new(1);
+        let catalog = alloc.bump();
+        let pages = alloc.bump();
+        pdf.catalog(catalog).pages(pages);
+        let mut kids = vec![];
+        let mut options = usvg::Options::default();
+        options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+        let mut fonts_loaded = false;
+        for i in 0..self.doc.pages.len() {
+            if selected.is_some_and(|j| i != j) {
+                continue;
+            }
+            let p = &self.gir["document"]["pages"][i];
+            let bleed = if self.bleed {
+                p["bleed_mm"].as_f64().unwrap_or(0.)
+            } else {
+                0.
+            };
+            let (svg, [width, height]) = gsl_gir::document_to_svg_with_bleed(
+                self.doc,
+                Some(&i.to_string()),
+                self.root,
+                bleed,
+            )?;
+            let margin = if self.crop { pt(8.) } else { 0. };
+            let inset = margin + pt(bleed);
+            let (w, h) = (pt(width) + 2. * margin, pt(height) + 2. * margin);
+            if w > 14400. || h > 14400. || w <= 2. * inset || h <= 2. * inset {
+                return Err("Invalid PDF dimensions or page exceeds 200 inches".into());
+            }
+            if !fonts_loaded && svg.contains("<text ") {
+                options.fontdb_mut().load_system_fonts();
+                fonts_loaded = true;
+            }
+            let tree = usvg::Tree::from_str(&svg, &options)?;
+            let (chunk, form) = svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
+                .map_err(|e| format!("PDF conversion failed: {e:?}"))?;
+            // A converted SVG owns an independent object namespace.
+            let mut refs = HashMap::new();
+            let chunk = chunk.renumber(|old| *refs.entry(old).or_insert_with(|| alloc.bump()));
+            pdf.extend(&chunk);
+            let page_id = alloc.bump();
+            let content_id = alloc.bump();
+            kids.push(page_id);
+            let mut page = pdf.page(page_id);
+            page.parent(pages)
+                .contents(content_id)
+                .media_box(Rect::new(0., 0., w, h))
+                .bleed_box(Rect::new(margin, margin, w - margin, h - margin))
+                .trim_box(Rect::new(inset, inset, w - inset, h - inset));
+            let name = Name(b"Artwork");
+            page.resources().x_objects().pair(name, refs[&form]);
+            page.finish();
+            let mut content = Content::new();
+            content
+                .save_state()
+                .transform([pt(width), 0., 0., pt(height), margin, margin])
+                .x_object(name)
+                .restore_state();
+            if self.crop {
+                marks(&mut content, w, h, margin, inset)
+            }
+            pdf.stream(content_id, &content.finish());
+        }
+        pdf.pages(pages).count(kids.len() as i32).kids(kids);
+        Ok(pdf.finish())
+    }
+}
+
+pub(super) fn studio(payload: &Value, root: Option<&Path>, export: bool) -> Result<Vec<u8>> {
+    let source = payload["source"].as_str().ok_or("Missing source")?;
+    let variant = payload["variant"].as_str().filter(|s| !s.is_empty());
+    let time = payload
+        .get("time")
+        .map_or(Some(0.), Value::as_f64)
+        .ok_or("Expected numeric time")?;
+    let doc = gsl_syntax::parse_document_with_options(source, variant, time)?;
+    let gir = serde_json::from_str(&gsl_gir::validated_gir(&doc, source, ".")?)?;
+    let report = preflight::inspect(&gir, root, &Default::default())?;
+    if !export {
+        return Ok(serde_json::to_vec(&report.to_json())?);
+    }
+    if let Some(first) = report.errors.first() {
+        return Err(format!(
+            "Preflight failed. {}",
+            first["message"]
+                .as_str()
+                .unwrap_or("Check the print report")
+        )
+        .into());
+    }
+    Job {
+        doc: &doc,
+        root,
+        gir: &gir,
+        crop: preflight::profile(&gir["document"])["crop_marks"] == true,
+        bleed: true,
+    }
+    .render(None)
+}
+
+pub(super) fn run(args: &[String]) -> Result<bool> {
+    let export = args[0] == "pdf";
+    let input = Path::new(&args[1]).canonicalize()?;
+    let base = input.parent().ok_or("Missing input directory")?;
+    let mut options = preflight::Options::default();
+    let (mut variant, mut time, mut page, mut output) = (None, None, None, None);
+    let (mut json, mut proof, mut bleed, mut crop) = (false, false, true, None);
+    let mut flags = args[2..].iter();
+    while let Some(flag) = flags.next() {
+        let mut value = || {
+            flags
+                .next()
+                .map(String::as_str)
+                .ok_or_else(|| format!("Expected value for {flag}"))
+        };
+        match flag.as_str() {
+            "--variant" => variant = Some(value()?),
+            "--time" => time = Some(value()?.parse()?),
+            "--page" => page = Some(value()?),
+            "--min-ppi" => options.min_ppi = Some(value()?.parse()?),
+            "--max-tac" => options.max_tac = Some(value()?.parse()?),
+            "--ppi" => options.ppi = Some(value()?.parse()?),
+            "--require-cmyk" => options.require_cmyk = true,
+            "--json" if !export => json = true,
+            "--out" if export => output = Some(Path::new(value()?)),
+            "--proof" if export => proof = true,
+            "--no-bleed" if export => bleed = false,
+            "--crop-marks" if export => crop = Some(true),
+            "--no-crop-marks" if export => crop = Some(false),
+            _ => return Err(format!("Unknown print option {flag}").into()),
+        }
+    }
+    let src = fs::read_to_string(&input)?;
+    let (doc, gir) = if input.extension().is_some_and(|s| s == "gir") {
+        if variant.is_some() || time.is_some() {
+            return Err("Variant and time require GSL source".into());
+        }
+        let gir = serde_json::from_str(&src)?;
+        (gsl_gir::document_from_gir(&gir)?, gir)
+    } else {
+        let doc = gsl_syntax::parse_document_with_options(&src, variant, time.unwrap_or(0.))?;
+        let gir = serde_json::from_str(&gsl_gir::validated_gir(&doc, &src, ".")?)?;
+        (doc, gir)
+    };
+    if let Some(sel) = page {
+        options.page = Some(
+            sel.parse::<usize>()
+                .ok()
+                .or_else(|| doc.pages.iter().position(|p| p.id == sel))
+                .ok_or("Unknown page")?,
+        );
+    }
+    let report = preflight::inspect(&gir, Some(base), &options)?;
+    if json {
+        println!("{}", report.to_json())
+    } else {
+        for d in report.errors.iter().chain(&report.warnings) {
+            eprintln!(
+                "{} {} [{}] {}",
+                if proof && d["code"] == "GSL-PRE-PROOF" {
+                    "warning"
+                } else {
+                    d["severity"].as_str().unwrap()
+                },
+                d["code"].as_str().unwrap(),
+                d["node_id"].as_str().unwrap(),
+                d["message"].as_str().unwrap()
+            )
+        }
+        if !export {
+            println!(
+                "{} error(s), {} warning(s)",
+                report.errors.len(),
+                report.warnings.len()
+            )
+        }
+    }
+    if report
+        .errors
+        .iter()
+        .any(|e| !proof || e["code"] != "GSL-PRE-PROOF")
+    {
+        if export && report.errors.iter().any(|e| e["code"] == "GSL-PRE-PROOF") {
+            eprintln!("Use --proof only for an RGB proof without separations or conformance.")
+        }
+        return Ok(false);
+    }
+    if !export {
+        return Ok(true);
+    }
+    let out = output.ok_or("Expected --out file.pdf")?;
+    if out.canonicalize().is_ok_and(|p| p == input) {
+        return Err("Output would overwrite input".into());
+    }
+    let job = Job {
+        doc: &doc,
+        gir: &gir,
+        root: Some(base),
+        bleed,
+        crop: crop.unwrap_or(preflight::profile(&gir["document"])["crop_marks"] == true),
+    };
+    let bytes = job.render(options.page)?;
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(&bytes)?;
+    tmp.flush()?;
+    tmp.persist(out)?;
+    Ok(true)
+}

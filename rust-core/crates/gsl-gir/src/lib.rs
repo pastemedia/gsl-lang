@@ -7,8 +7,9 @@ mod interchange;
 mod effects;
 mod codes;
 mod images;
+pub mod preflight;
 mod read_gir;
-pub use read_gir::{gir_to_svg_at, gir_to_svg_page};
+pub use read_gir::{document_from_gir, gir_to_svg_at, gir_to_svg_page};
 
 fn parse_mm_pair(doc: &DocumentAst, key: &str, default_val: (f64, f64)) -> (f64, f64) {
     let value = doc.props.iter().find(|p| p.key == key).map(|p| p.value.as_str());
@@ -407,6 +408,17 @@ pub fn document_to_svg_frame(
     page_selector: Option<&str>,
     base: Option<&std::path::Path>,
 ) -> Result<(String, [f64; 2]), String> {
+    document_to_svg_with_bleed(doc, page_selector, base, 0.)
+}
+
+/// Expand the viewport before clipping so artwork beyond trim survives export.
+pub fn document_to_svg_with_bleed(
+    doc: &DocumentAst,
+    page_selector: Option<&str>,
+    base: Option<&std::path::Path>,
+    bleed_mm: f64,
+) -> Result<(String, [f64; 2]), String> {
+    if !bleed_mm.is_finite() || bleed_mm < 0. { return Err("Invalid bleed".into()); }
     let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
     let page = match page_selector {
         None => doc.pages.first(),
@@ -423,6 +435,8 @@ pub fn document_to_svg_frame(
         return Err(format!("Page '{}' not found in document '{}'", sel, doc.id));
     };
     let (w_mm, h_mm) = parse_two_mm(page.props.iter().find(|p| p.key == "size").map(|p| p.value.as_str()), (w_mm,h_mm));
+    let (w_mm,h_mm) = (w_mm + 2. * bleed_mm, h_mm + 2. * bleed_mm);
+    let origin = if bleed_mm == 0. { 0. } else { -bleed_mm };
     let mut fonts = None;
     let mut defs: Vec<String> = Vec::new();
     for layer in &page.layers {
@@ -432,7 +446,7 @@ pub fn document_to_svg_frame(
     }
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"0 0 {} {}\" data-gsl-engine=\"rust-core\" data-page-id=\"{}\">\n",
+         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"{origin} {origin} {} {}\" data-gsl-engine=\"rust-core\" data-page-id=\"{}\">\n",
         w_mm, h_mm, w_mm, h_mm, xml_escape(&page.id)
     );
     if !defs.is_empty() {
