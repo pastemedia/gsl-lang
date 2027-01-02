@@ -10,6 +10,7 @@ from .display import display_list
 from .lowering import nodes
 from .parser import parse_file
 from .subjects import detection_session
+from .repair_history import RepairHistory
 
 
 def _fail(message):
@@ -244,9 +245,10 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
         _fail("Stale source revision")
     current = copy(project)
     current.variables = dict(project.variables)
-    seen = {project.revision}
     changes = []
     report = current._review_draft(brief=brief, profile=profile, auto_layout=auto_layout)
+    seen = RepairHistory(current, report)
+    stop = "pass-limit"
     for _ in range(12 if auto_layout else 4):
         if report["passed"] and not report["crop_suggestions"]:
             break
@@ -257,7 +259,7 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
             if reflow:
                 current, report, reflow_edits = reflow
                 changes.extend(reflow_edits)
-                seen.add(current.revision)
+                seen.record(current, report, changes)
                 continue
         if (any(c.get("required") for c in report["crop_suggestions"])
                 or auto_layout and (report["passed"] or any(d["code"] == "GSL-PRE-020" for d in report["diagnostics"]))):
@@ -267,7 +269,7 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
             if content:
                 current, report, change = content
                 changes.append(change)
-                seen.add(current.revision)
+                seen.record(current, report, changes)
                 continue
             if report["passed"]:
                 break
@@ -276,21 +278,25 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
             if joint:
                 current, report, edits = joint
                 changes.extend(edits)
-                seen.add(current.revision)
+                seen.record(current, report, changes)
                 continue
         source, edits = _edits(current, report)
         if not edits:
+            stop = "no-safe-edit"
             break
         candidate = GSLProject(source, project.base_dir, project.source_path, project.variables,
                                variant=project.variant, time_seconds=project.time_seconds)
-        if candidate.revision in seen:
+        if not seen.examine(candidate.revision):
+            stop = "repeated-revision"
             break
-        seen.add(candidate.revision)
         changes.extend(edits)
         current = candidate
         report = current._review_draft(brief=brief, profile=profile, auto_layout=auto_layout)
 
-    report["passes"] = len(seen) - 1
+        seen.record(current, report, changes)
+
+    current, report = seen.finish("passed" if report["passed"] else stop)
+    report["passes"] = len(seen.steps) - 1
     report["input_revision"] = project.revision
     report["attempted_changes"] = changes
     if not report["passed"]:

@@ -228,7 +228,8 @@ def create(path, out, profile=None):
                 try:
                     project, changes = typeset(items, spec, options.get("theme", "paper"), layout, root, ppi)
                     fixed, result = project.repair(brief=rules, profile=profile, auto_layout=True)
-                    entry.update(diagnostics=result["diagnostics"], changes=changes + result["attempted_changes"])
+                    entry.update(diagnostics=result["diagnostics"], history=result["history"],
+                                 changes=changes + result["attempted_changes"])
                     if not fixed:
                         continue
                     report = fixed.review(brief=rules, profile=profile, auto_layout=True, previews=root / layout)

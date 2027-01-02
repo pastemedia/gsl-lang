@@ -84,7 +84,7 @@ def _review(project, source, brief, profile, seen, *, auto_layout=True):
 
     candidate = GSLProject(source, project.base_dir, project.source_path, project.variables,
                            variant=project.variant, time_seconds=project.time_seconds)
-    if candidate.revision in seen:
+    if not seen.examine(candidate.revision):
         return None
     try:
         return candidate, candidate._review_draft(brief=brief, profile=profile, auto_layout=auto_layout)

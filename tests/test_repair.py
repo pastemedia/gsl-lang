@@ -114,3 +114,26 @@ class Repair(unittest.TestCase):
         self.assertIsNone(copy)
         self.assertFalse(result["passed"])
         self.assertEqual(result["passes"], 4)
+        history = result["history"]
+        self.assertEqual(history["stop_reason"], "pass-limit")
+        self.assertEqual(len(history["steps"]), 5)
+        self.assertEqual(history["steps"][history["selected_step"]]["revision"], result["revision"])
+        self.assertEqual(history["steps"][0]["revision"], GSLProject(source).revision)
+        self.assertEqual(len({step["revision"] for step in history["steps"]}), 5)
+
+
+class HistoryTests(unittest.TestCase):
+    def test_regression_and_duplicate_candidate(self):
+        from gsl.repair_history import RepairHistory
+        project = GSLProject("a")
+        initial = {"passed": False, "subjects": [], "crop_suggestions": [],
+                   "diagnostics": [{"code": "GSL-AUTO-001", "severity": "error"}]}
+        history = RepairHistory(project, initial)
+        self.assertTrue(history.examine("rejected"))
+        self.assertFalse(history.examine("rejected"))
+        history.record(GSLProject("b"), dict(initial, diagnostics=initial["diagnostics"] * 2), [{}])
+        chosen, report = history.finish("no-safe-edit")
+        self.assertEqual(chosen.source, "a")
+        self.assertEqual(report["history"]["selected_step"], 0)
+        self.assertEqual(report["history"]["rejected_candidates"], 1)
+        self.assertEqual(report["history"]["repeated_candidates"], 1)
