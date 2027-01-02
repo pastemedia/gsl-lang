@@ -56,8 +56,23 @@ def _request(project, png, roles, layout, intent):
             "preview_png": b64encode(png).decode(), "thumbnail_png": b64encode(stream.getvalue()).decode()}
 
 
+DIMENSIONS = ("hierarchy", "legibility", "composition", "typography", "brand_fit")
+
+
+def scored(response):
+    """Convert a complete five-part assessment to the same scale as a single score."""
+    if not isinstance(response, dict) or "ratings" not in response:
+        return response
+    ratings = response["ratings"]
+    if ("score" in response or not isinstance(ratings, dict) or set(ratings) != set(DIMENSIONS)
+            or any(type(v) not in (int, float) or not 0 <= v <= 100 for v in ratings.values())):
+        reject("Expected either a score or five visual ratings from 0 to 100")
+    return {**response, "score": round(sum(ratings[k] for k in DIMENSIONS)/len(DIMENSIONS), 3)}
+
+
 def validate(response, expected_id, roles):
-    if (not isinstance(response, dict) or set(response) != {"proof_id", "score", "issues", "edits"}
+    response = scored(response)
+    if (not isinstance(response, dict) or set(response) - {"ratings"} != {"proof_id", "score", "issues", "edits"}
             or response["proof_id"] != expected_id):
         reject("Missing, malformed or stale visual feedback")
     score = response["score"]
@@ -99,7 +114,7 @@ def validate(response, expected_id, roles):
         if not valid:
             reject(f"Unsupported edit for {target}.{prop}")
         operations.append({"op": "set-prop", "node_id": target, "property": prop, "value": value})
-    return operations
+    return response, operations
 
 
 def refine(project, report, entry, critic, roles, rules, profile, spec):
@@ -118,7 +133,7 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
         if index and response is None:
             entry["pending_review"] = {"proof_id": identity, "preview": str(relative)}
             break
-        operations = validate(response, identity, roles)
+        response, operations = validate(response, identity, roles)
         snapshot = f"{layout}-v{index}.gsl"
         (root / snapshot).write_text(project.source, encoding="utf-8")
         record = {**response, "preview": str(relative), "source": snapshot}

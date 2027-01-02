@@ -49,10 +49,12 @@ class PublicationTests(unittest.TestCase):
         seen = []
         def review(request):
             seen.append(request["layout"])
-            return {"proof_id": request["proof_id"], "score": 90, "issues": [], "edits": []}
+            return {"proof_id": request["proof_id"], "issues": [], "edits": [],
+                    "ratings": dict(hierarchy=90, typography=80, composition=90, legibility=100, brand_fit=90)}
 
         report = create(EXAMPLES/"magazine.gsldesign", self.out, critic=review)
         self.assertTrue(report["passed"], report)
+        self.assertTrue(all(p["review"]["score"] == 90 for p in report["pages"]))
         self.assertEqual(seen, [p["id"] for p in report["pages"]])
         project = GSLProject.open(self.out/"design.gsl")
         for page in project.gir.pages[2:]:

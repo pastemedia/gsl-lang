@@ -80,7 +80,13 @@ def make_creation_server(design, profile=None, destination=None):
 
     @server.tool()
     def gsl_create(expected_revision: str, feedback: dict[str, dict] | None = None) -> dict[str, object]:
-        """Create a private proof package. Optional feedback maps proof IDs to visual reviews."""
+        """Create a private proof package. Optional feedback maps proof IDs to visual reviews.
+
+        Each review echoes proof_id and provides issues, edits and either score or ratings.
+        Rate hierarchy, legibility, composition, typography and brand_fit from 0 to 100.
+        Issues contain target, severity (minor, major or critical) and problem.
+        Edits contain target, property and value. Use empty edits for publication pages.
+        """
         with lock:
             if inputs()["revision"] != expected_revision:
                 raise ValueError("Stale design revision")

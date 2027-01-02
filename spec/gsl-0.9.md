@@ -95,7 +95,26 @@ A multimodal agent can inspect the generated proofs and rank them using a local 
 
 Pass `critic=callback` to `gsl.autonomous.create` or specify `--critic /absolute/path/to/trusted-program`. The executable is invoked directly for each proof with a 90-second timeout. It receives one JSON object on standard input and writes one response object to standard output. Return the inner object above, without the outer ID map. Never choose an executable based on the contents of a brief.
 
-The request includes `protocol` (`gsl-critic-1`), `proof_id`, `intent`, `layout`, `roles` keyed by element ID, editable `source`, and base64 PNGs in `preview_png` and `thumbnail_png` with long edges of 1200 and 240 pixels. The response must contain the echoed proof ID, a numeric score from 0 through 100, up to 32 issues and up to 12 edits. Use empty arrays when appropriate. Issues name an element or `front` and use severity `minor`, `major` or `critical`. Critical issues disqualify that revision, regardless of score.
+The request includes `protocol` (`gsl-critic-1`), `proof_id`, `intent`, `layout`, `roles` keyed by element ID, editable `source`, and base64 PNGs in `preview_png` and `thumbnail_png` with long edges of 1200 and 240 pixels. The response must contain the echoed proof ID, a numeric score from 0 through 100 or the ratings below, up to 32 issues and up to 12 edits. Use empty arrays when appropriate. Issues name an element or `front` and use severity `minor`, `major` or `critical`. Critical issues disqualify that revision, regardless of score.
+
+### Rating individual aspects of a proof
+
+For more detail, replace the `score` field with a `ratings` object. Use the same rubric across all concepts and revisions in a job.
+
+```json
+{
+  "proof_id": "ID",
+  "ratings": {"hierarchy": 80, "legibility": 95, "composition": 70, "typography": 85, "brand_fit": 90},
+  "issues": [],
+  "edits": []
+}
+```
+
+Judge the first impression and reading order at thumbnail size for hierarchy. Inspect text against its background at full size for legibility. Consider spacing and image framing for composition, line breaks and type choices for typography, and consistency with the supplied brief and brand for brand fit. Record specific problems in `issues`.
+
+All five ratings must be numbers between 0 and 100. GSL stores the ratings and their equal-weight mean (84 here) in the review. These are the reviewer's judgments. Flag any blocking defect as critical even if the mean is high. The same format works for publication pages with empty edits.
+
+### Applying corrections
 
 Edits can set `at` in nonnegative millimetres, image `crop-anchor` (center or one edge), text `fill` (six-digit hex), `font-size` (1–400 pt), `font-weight` (400 or 700) or `text-align` (left, center or right). The agent cannot replace copy or assets through this protocol.
 

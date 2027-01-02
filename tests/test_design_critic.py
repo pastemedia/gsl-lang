@@ -74,6 +74,25 @@ class VisualCritic(unittest.TestCase):
         self.assertFalse(stale["passed"])
         self.assertFalse((self.root / "stale").exists())
 
+    def test_rubric_selection_and_validation(self):
+        ratings = dict(hierarchy=90, legibility=100, composition=90, typography=80, brand_fit=90)
+        def critic(request):
+            return {"proof_id": request["proof_id"], "issues": [], "edits": [],
+                    "ratings": ratings if request["layout"] == "feature" else dict.fromkeys(ratings, 10)}
+
+        report = create(self.design, self.out, critic=critic)
+        self.assertEqual(report["selected"], "feature")
+        winner = report["concepts"][2]
+        self.assertEqual(winner["visual_score"], 90)
+        self.assertEqual(winner["visual_reviews"][0]["ratings"], ratings)
+        good = critic({"proof_id": "id", "layout": "feature"})
+        for invalid in ({}, None, dict(ratings, other=1), dict(ratings, hierarchy=True),
+                        dict(ratings, typography=float("nan")), dict(ratings, brand_fit=101)):
+            with self.subTest(invalid=invalid), self.assertRaises(GSLError):
+                validate(dict(good, ratings=invalid), "id", {})
+        with self.assertRaises(GSLError):
+            validate(dict(good, score=100), "id", {})
+
     def test_reject_untrusted_feedback(self):
         for data in (reply("old"), reply("id", True), reply("id", float("nan")),
                      reply("id", 101), reply("id", issues=[{}]), None,

@@ -281,7 +281,7 @@ def publish(module, path, out, profile, critic):
                          for layer in p.layers for n in layer.nodes if n.kind == "text"}
                 request = _request(project, file.read_bytes(), roles, page["id"], spec.intent)
                 response = critic(request)
-                edits = validate(response, request["proof_id"], roles)
+                response, edits = validate(response, request["proof_id"], roles)
                 if edits:
                     fail("Publication review accepts scores and findings only")
                 page["review"] = response
