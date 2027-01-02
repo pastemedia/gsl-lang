@@ -240,7 +240,7 @@ def attach(writer, records, language, title, pdf_ua=False):
                     elif elem.get("/Lang", "").lower() != (node.language or "").lower():
                         elem.pop("/Lang", None)
                 container = paragraph
-                if parent.writing_mode == "vertical-rl" and node.rotate_deg != 90:
+                if parent.writing_mode == "vertical-rl" and abs(node.rotate_deg) != 90:
                     attrs["A"][Name("/WritingMode")] = Name("/TbRl")
                 if node.ruby_id:
                     if node.ruby_role not in ("RB", "RT"):

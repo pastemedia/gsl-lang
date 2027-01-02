@@ -1,0 +1,22 @@
+@version 0.8;
+document greetings {
+  size: 94mm 112mm;
+  page letters {
+    rect paper { at: 0mm 0mm; size: 94mm 112mm; fill: #fcf7e9; }
+    rect line { at: 83mm 12mm; size: 1mm 88mm; fill: #b44029; }
+    text story {
+      at: 13mm 12mm; size: 65mm 88mm;
+      font-family: "Noto Sans CJK JP"; font-size: 7mm; line-height: 2;
+      language: "ja"; writing-mode: vertical-rl; text-orientation: mixed;
+      fill: #193d51;
+      span start { content: "世界"; ruby: "せかい"; fill: #a63c25; }
+      span voice { content: "の言葉で挨拶する。 アラビア語では"; }
+      span arabic { content: "مَرْحَبًا"; font-family: "DejaVu Sans"; language: "ar"; fill: #a63c25; }
+      span second { content: "、 ヘブライ語では"; }
+      span hebrew { content: "שָׁלוֹם"; font-family: "DejaVu Sans"; language: "he"; direction: rtl; fill: #a63c25; }
+      span third { content: "、 英語では"; }
+      span english { content: "Hello"; font-family: "DejaVu Sans"; language: "en"; fill: #a63c25; }
+      span finish { content: "。"; }
+    }
+  }
+}

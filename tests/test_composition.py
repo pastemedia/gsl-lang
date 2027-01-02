@@ -138,11 +138,23 @@ class CompositionTests(unittest.TestCase):
         pages = project(story).compile(True).pages
         self.assertEqual(len(pages), 2)
         self.assertEqual(pages[1].layers[0].nodes[0].children[0].content, "GSL")
+        arabic = project(story.replace("GSL", "سلام")).compile(True).pages
+        self.assertEqual(arabic[1].layers[0].nodes[0].children[0].content, "سلام")
         for bad in (story.replace("mixed", "unknown"), story.replace("vertical-rl", "horizontal-tb"),
-                    story.replace("20mm", "4mm"), story.replace("mixed", "sideways").replace("あいうGSL", "سلام"),
+                    story.replace("20mm", "4mm"),
                     story.replace("mixed", "sideways").replace('content:"あいうGSL";', 'span a {content:"東";ruby:"ひがし";}')):
             with self.subTest(bad=bad), self.assertRaises(GSLError):
                 project(bad).compile(True)
+
+    def test_mixed_word_direction(self):
+        story = """text t {size:70mm 100mm; font-family:"DejaVu Sans"; font-size:5mm;
+            writing-mode:vertical-lr; text-orientation:mixed;
+            span first {content:"Aمَرْحَبًا١٢:٣٠שָׁלוֹם";}
+            span a {content:"سلام";direction:ltr;}
+            span b {content:"42";direction:rtl;text-orientation:sideways;}}"""
+        parts = project(story).compile(True).pages[0].layers[0].nodes[0].children
+        self.assertEqual([g.content for g in parts], ["A", "مَرْحَبًا", "١٢:٣٠", "שָׁלוֹם", "سلام", "42"])
+        self.assertEqual([(g.rotate_deg, g.direction) for g in parts], [(90, "ltr"), (-90, "rtl")] * 3)
 
     def test_vertical_columns_and_limits(self):
         frame = 'text t {size:40mm 15mm; font-size:5mm; writing-mode:vertical-lr; content:"がきく。";}'

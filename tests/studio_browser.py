@@ -1,5 +1,6 @@
 """Optional browser regression test. Build gsl-cli and install Playwright and Chromium first."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -729,6 +730,14 @@ def exercise(page):
     assert "wrap-gap: 2mm;" in editor.input_value()
     assert "wrap-around: sails;" in editor.input_value()
 
+    page.select_option("#templateSelect", "Greetings")
+    arabic = page.locator('#canvasFrame [id^="arabic__"]').first
+    arabic.wait_for()
+    assert "rotate(-90" in arabic.get_attribute("transform")
+    page.select_option("#spanEdit", label="story / arabic")
+    page.select_option('[name="direction"]', "ltr")
+    save()
+    expect(arabic).to_have_attribute("transform", re.compile(r"rotate\(90.*"))
     page.select_option("#templateSelect", "Transit")
     page.locator("#canvasFrame #station__0").wait_for()
     page.select_option("#spanEdit", label="story / train")

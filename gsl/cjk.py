@@ -1,5 +1,6 @@
 """CJK grid. Measure atomic groups in half-em units."""
 import math
+import unicodedata
 from dataclasses import replace
 
 import regex
@@ -23,9 +24,14 @@ _BREAK = _PARAGRAPH | {"\u2028"}
 _ORIENTATIONS = ("upright", "mixed", "sideways")
 
 
-def _latin(g):
+def _word_direction(g):
     c = g[0]
-    return c.isascii() and c.isalnum() or "\u00c0" <= c <= "\u024f" and c.isalpha()
+    if c.isalpha() and unicodedata.bidirectional(c) in ("R", "AL"):
+        return "rtl"
+    if ((c.isascii() and c.isalnum()) or ("\u00c0" <= c <= "\u024f" and c.isalpha())
+            or "٠" <= c <= "٩" or "۰" <= c <= "۹"):
+        return "ltr"
+    return None
 
 
 def _groups(base, orientation):
@@ -37,11 +43,11 @@ def _groups(base, orientation):
         if orientation == "sideways" and not base[start].isspace():
             while i < len(base) and not base[i].isspace():
                 i += 1
-        elif orientation == "mixed" and _latin(base[start]):
+        elif orientation == "mixed" and (kind := _word_direction(base[start])):
             while i < len(base):
-                if _latin(base[i]):
+                if _word_direction(base[i]) == kind:
                     i += 1
-                elif base[i] in "-./:'’_" and i + 1 < len(base) and _latin(base[i+1]):
+                elif base[i] in "-./:'’_־׳״٫٬" and i + 1 < len(base) and _word_direction(base[i+1]) == kind:
                     i += 2
                 else:
                     break
@@ -152,10 +158,13 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
     annotated = False
     for run in runs:
         fields = compiler.layout_fields[id(run)]
-        if (abs(run.font_size_pt - frame.font_size_pt) > 1e-7 or run.direction == "rtl"
+        if (abs(run.font_size_pt - frame.font_size_pt) > 1e-7
                 or (_UNSUPPORTED | {"next-frame", "paginate", "widows", "orphans", "wrap-around", "wrap-gap"}) & fields.keys() or not run.content):
             reject(run, "Use nonempty upright spans at the frame font size")
         orientation = keyword(fields, "text-orientation", default, _ORIENTATIONS)
+        direction = keyword(fields, "direction", "auto", ("auto", "ltr", "rtl"))
+        if direction == "rtl" and (horizontal or orientation == "upright" or "ruby" in fields):
+            reject(run, "Use RTL direction on a mixed or sideways vertical span without ruby")
         base = regex.findall(r"\X", run.content)
         count += len(base)
         if count > 10000:
@@ -169,18 +178,19 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
                 reject(run, "Use one quoted ruby reading and base without whitespace")
             reading = regex.findall(r"\X", values[0].value)
             count += len(reading)
-            units.append((run, base, reading, max(2 * len(base), len(reading)), False))
+            units.append((run, base, reading, max(2 * len(base), len(reading)), 0))
             annotated = True
         else:
             for word, sideways in _groups(base, orientation):
                 cells = 2
+                rotation = 0
                 if sideways:
-                    if is_rtl("auto", word):
-                        reject(run, "Sideways text requires a left-to-right word")
-                    shaped = replace(run, direction="ltr", font_features=run.font_features or "kern=1")
+                    rtl = is_rtl(direction, word)
+                    rotation = -90 if rtl else 90
+                    shaped = replace(run, direction="rtl" if rtl else "ltr", font_features=run.font_features or "kern=1")
                     width = layout(shaped, word)[1].get_size()[0] / 131072
                     cells = max(1, math.ceil(width * 2 - 1e-8))
-                units.append((run, [word], [], cells, sideways))
+                units.append((run, [word], [], cells, rotation))
         if count > 10000:
             reject(frame, "Too many CJK glyphs")
 
@@ -202,9 +212,9 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
             # Recompute after backtracking over prohibited punctuation breaks.
             row = units[start:end]
             cursor = inset + (available - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
-            for run, base, reading, cells, sideways in row:
+            for run, base, reading, cells, rotation in row:
                 advance = cells * em / 2
-                features = (run.font_features or "kern=1") if horizontal or sideways else (run.font_features + ",vert=1,vrt2=1").strip(",")
+                features = (run.font_features or "kern=1") if horizontal or rotation else (run.font_features + ",vert=1,vrt2=1").strip(",")
                 for role, glyphs, size, axis in (("RB", base, em, base_axis), ("RT", reading, em / 2, ruby_axis)):
                     first = cursor + (advance - len(glyphs) * size) / 2
                     for i, glyph in enumerate(glyphs):
@@ -215,13 +225,13 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
                         x, y = (position, axis) if horizontal else (axis, position)
                         # Text rotates about its center. Keep that center at the
                         # middle of the reserved vertical slot.
-                        width = advance if sideways else size
+                        width = advance if rotation else size
                         x -= (width - size) / 2
                         part = replace(run, id=f"{run.id}__{len(children)}", content=glyph,
-                                       x_mm=x, y_mm=y, w_mm=width, h_mm=size, rotate_deg=90 if sideways else 0,
+                                       x_mm=x, y_mm=y, w_mm=width, h_mm=size, rotate_deg=rotation,
                                        font_size_pt=size * 72 / 25.4, line_height=1, text_align="center",
                                        font_features=features,
-                                       direction="ltr", paragraph_direction="ltr" if paragraph else None,
+                                       direction="rtl" if rotation < 0 else "ltr", paragraph_direction="ltr" if paragraph else None,
                                        reading_text=pending, children=[], ruby_id=run.id if reading else None,
                                        ruby_role=role if reading else None)
                         compiler._layout_text_node(part)

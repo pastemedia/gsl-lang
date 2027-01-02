@@ -2,17 +2,24 @@
 use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
+struct Sideways {
+    cells: usize,
+    rtl: bool,
+}
+
 struct Unit {
     run: usize,
-    sideways_cells: Option<usize>,
+    sideways: Option<Sideways>,
     base: Vec<String>,
     reading: Vec<String>,
 }
 
 impl Unit {
     fn advance(&self, em: f64) -> f64 {
-        self.sideways_cells
-            .unwrap_or_else(|| (2 * self.base.len()).max(self.reading.len())) as f64
+        self.sideways.as_ref().map_or_else(
+            || (2 * self.base.len()).max(self.reading.len()),
+            |word| word.cells,
+        ) as f64
             * em
             / 2.
     }
@@ -37,9 +44,22 @@ fn orientation<'a>(node: &'a NodeAst, default: &'a str) -> Result<&'a str, Strin
     }
 }
 
-fn latin(g: &str) -> bool {
+fn word_direction(g: &str) -> Option<&'static str> {
+    use unicode_bidi::{
+        bidi_class,
+        BidiClass::{AL, R},
+    };
     let c = g.chars().next().unwrap();
-    c.is_ascii_alphanumeric() || (('\u{c0}'..='\u{24f}').contains(&c) && c.is_alphabetic())
+    if c.is_alphabetic() && matches!(bidi_class(c), R | AL) {
+        Some("rtl")
+    } else if c.is_ascii_alphanumeric()
+        || (('\u{c0}'..='\u{24f}').contains(&c) && c.is_alphabetic())
+        || matches!(c, '٠'..='٩' | '۰'..='۹')
+    {
+        Some("ltr")
+    } else {
+        None
+    }
 }
 
 // An internal connector belongs to the same shaped word as its neighbours.
@@ -49,11 +69,15 @@ fn sideways_end(base: &[String], start: usize, orientation: &str) -> Option<usiz
         while i < base.len() && !base[i].trim().is_empty() {
             i += 1;
         }
-    } else if orientation == "mixed" && latin(&base[start]) {
+    } else if orientation == "mixed" {
+        let kind = word_direction(&base[start])?;
         while i < base.len() {
-            if latin(&base[i]) {
+            if word_direction(&base[i]) == Some(kind) {
                 i += 1;
-            } else if "-./:'’_".contains(&base[i]) && i + 1 < base.len() && latin(&base[i + 1]) {
+            } else if "-./:'’_־׳״٫٬".contains(&base[i])
+                && i + 1 < base.len()
+                && word_direction(&base[i + 1]) == Some(kind)
+            {
                 i += 2;
             } else {
                 break;
@@ -209,7 +233,10 @@ fn incompatible(n: &NodeAst) -> bool {
                 | "text-wrap"
                 | "optical-margin"
         )
-    }) || !matches!(get(&n.props, "direction"), None | Some("auto" | "ltr"))
+    }) || !matches!(
+        get(&n.props, "direction"),
+        None | Some("auto" | "ltr" | "rtl")
+    )
 }
 
 impl Composer {
@@ -248,7 +275,12 @@ fn compose(
     let mut regions = Vec::new();
     for frame in std::iter::once(&*n).chain(targets.iter().map(|t| &**t)) {
         let [w, h] = dimensions(frame)?;
-        if incompatible(frame) || auto(frame) || w <= 0. || h <= 0. {
+        if incompatible(frame)
+            || get(&frame.props, "direction") == Some("rtl")
+            || auto(frame)
+            || w <= 0.
+            || h <= 0.
+        {
             return Err("Use a fixed CJK frame without paragraph flow options".into());
         }
         if !paginate
@@ -305,7 +337,14 @@ fn compose(
         apply_kerning(&mut run)?;
         run.props.retain(|p| p.key != "text-transform");
         let orient = orientation(span, default)?;
-        set(&mut run.props, "direction", "ltr".into());
+        let direction = get(&span.props, "direction").unwrap_or("auto");
+        if direction == "rtl"
+            && (horizontal || orient == "upright" || get(&span.props, "ruby").is_some())
+        {
+            return Err(
+                "Use RTL direction on a mixed or sideways vertical span without ruby".into(),
+            );
+        }
         if get(&run.props, "font-features").is_none_or(|v| v.trim_matches('"').is_empty()) {
             set(&mut run.props, "font-features", "\"kern=1\"".into());
         }
@@ -332,28 +371,37 @@ fn compose(
             count += reading.len();
             units.push(Unit {
                 run: index,
-                sideways_cells: None,
+                sideways: None,
                 base,
                 reading,
             });
         } else {
             let mut i = 0;
             while i < base.len() {
-                let (word, sideways_cells) = if let Some(end) = sideways_end(&base, i, orient) {
+                let (word, sideways) = if let Some(end) = sideways_end(&base, i, orient) {
                     let word = base[i..end].concat();
-                    if crate::is_rtl("auto", &word) {
-                        return Err("Sideways text requires a left-to-right word".into());
-                    }
+                    let rtl = crate::is_rtl(direction, &word);
+                    set(
+                        &mut run.props,
+                        "direction",
+                        if rtl { "rtl" } else { "ltr" }.into(),
+                    );
                     let width = composer.layout(&run, &word, 0.)?.width;
                     i = end;
-                    (word, Some((width / em * 2. - 1e-8).ceil().max(1.) as usize))
+                    (
+                        word,
+                        Some(Sideways {
+                            cells: (width / em * 2. - 1e-8).ceil().max(1.) as usize,
+                            rtl,
+                        }),
+                    )
                 } else {
                     i += 1;
                     (base[i - 1].clone(), None)
                 };
                 units.push(Unit {
                     run: index,
-                    sideways_cells,
+                    sideways,
                     base: vec![word],
                     reading: vec![],
                 });
@@ -420,8 +468,13 @@ fn compose(
                         let mut part = fragment(run, format!("{}__{}", run.id, children.len()));
                         // Rotation uses the text-box center, so keep the pivot
                         // centered on the vertical slot reserved for the word.
-                        let width = if unit.sideways_cells.is_some() {
-                            set(&mut part.props, "rotate", "90deg".into());
+                        let rtl = unit.sideways.as_ref().is_some_and(|word| word.rtl);
+                        let width = if unit.sideways.is_some() {
+                            set(
+                                &mut part.props,
+                                "rotate",
+                                if rtl { "-90deg" } else { "90deg" }.into(),
+                            );
                             advance
                         } else {
                             if !horizontal {
@@ -441,7 +494,7 @@ fn compose(
                             ("at", format!("{x}mm {y}mm")),
                             ("font-size", format!("{size}mm")),
                             ("line-height", "1".into()),
-                            ("direction", "ltr".into()),
+                            ("direction", if rtl { "rtl" } else { "ltr" }.into()),
                             ("text-align", "center".into()),
                             ("@reading", std::mem::take(&mut pending)),
                             ("@composed-run", "true".into()),
@@ -754,19 +807,51 @@ mod tests {
         let doc = compile(story).unwrap();
         assert_eq!(doc.pages.len(), 2);
         assert_eq!(content(&doc.pages[1].layers[0].nodes[0].children[0]), "GSL");
+        let arabic = compile(&story.replace("GSL", "سلام")).unwrap();
+        assert_eq!(
+            content(&arabic.pages[1].layers[0].nodes[0].children[0]),
+            "سلام"
+        );
         for bad in [
             story.replace("mixed", "unknown"),
             story.replace("vertical-rl", "horizontal-tb"),
             story.replace("20mm", "4mm"),
-            story
-                .replace("mixed", "sideways")
-                .replace("あいうGSL", "سلام"),
             story.replace("mixed", "sideways").replace(
                 r#"content:"あいうGSL";"#,
                 r#"span a {content:"東";ruby:"ひがし";}"#,
             ),
         ] {
             assert!(compile(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mixed_word_direction() {
+        let doc = crate::parse_document(
+            r#"@version 0.8; document d {page p {
+            text t {size:70mm 100mm; font-family:"DejaVu Sans"; font-size:5mm;
+            writing-mode:vertical-lr; text-orientation:mixed;
+            span first {content:"Aمَرْحَبًا١٢:٣٠שָׁלוֹם";}
+            span a {content:"سلام";direction:ltr;}
+            span b {content:"42";direction:rtl;text-orientation:sideways;}}
+        }}"#,
+        )
+        .unwrap();
+        let parts = &doc.pages[0].layers[0].nodes[0].children;
+        assert_eq!(
+            parts.iter().map(content).collect::<Vec<_>>(),
+            ["A", "مَرْحَبًا", "١٢:٣٠", "שָׁלוֹם", "سلام", "42"]
+        );
+        for (i, part) in parts.iter().enumerate() {
+            let rtl = i % 2 == 1;
+            assert_eq!(
+                get(&part.props, "rotate"),
+                Some(if rtl { "-90deg" } else { "90deg" })
+            );
+            assert_eq!(
+                get(&part.props, "direction"),
+                Some(if rtl { "rtl" } else { "ltr" })
+            );
         }
     }
 

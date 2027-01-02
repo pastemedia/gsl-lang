@@ -131,8 +131,10 @@ text departure {
 ```
 
 - `upright` is the default. Each character stays upright, including Latin letters and numbers.
-- `mixed` rotates Latin letters and ASCII digits clockwise as words. It recognizes basic Latin and letters in U+00C0–U+024F, including their combining marks. Internal hyphens, periods, slashes, colons, apostrophes and underscores stay with the surrounding letters and numbers. Other characters and annotated ruby groups stay upright.
-- `sideways` rotates each whitespace-delimited left-to-right word 90 degrees clockwise. Put a ruby annotation in a separate upright or mixed span.
+- `mixed` groups basic Latin letters, letters in U+00C0–U+024F and digits (ASCII, Arabic-Indic and Persian) into clockwise words. Letters with Unicode bidi class R or AL, including Hebrew and Arabic letters, form separate counterclockwise words. Combining marks stay with their letters. Internal connectors such as hyphens, apostrophes, colons, Hebrew maqaf and Arabic decimal separators stay within a word. Other characters and annotated ruby groups stay upright.
+- `sideways` treats each whitespace-delimited token as a single word. Put a ruby annotation in a separate upright or mixed span.
+
+By default, the first strong character determines each word’s direction. Words without a strong character use left-to-right direction. Left-to-right words rotate 90 degrees clockwise and right-to-left words rotate 90 degrees counterclockwise so both read from the top of the column. Use `direction: rtl` or `direction: ltr` on an unannotated mixed or sideways span to override detection. Keep the frame direction automatic. Words remain in source order down the column. The compositor does not reorder an entire sentence or join letters across spans. See [Greetings](../examples/adaptive/greetings.gsl) for Arabic and Hebrew with vowel marks.
 
 These controls apply to `vertical-rl` and `vertical-lr`. Each word is shaped within its span, measured and centered in a slot rounded up to the next half em. It moves as a unit across columns, frames and pages. If a word cannot fit anywhere, shorten it, enlarge the frame or split it into spans at an acceptable break. The resulting GIR uses rotated text boxes. Tagged PDF keeps the word in source order with its original spelling and language.
 

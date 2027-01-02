@@ -487,7 +487,8 @@ impl Tags {
             .or_else(|| v["children"][0]["text"]["direction"].as_str())
             .unwrap_or("auto");
         elem.vertical = paint.inline.is_some_and(|g| {
-            g["writing_mode"] == "vertical-rl" && v["rotate_deg"].as_f64() != Some(90.)
+            g["writing_mode"] == "vertical-rl"
+                && v["rotate_deg"].as_f64().map(f64::abs) != Some(90.)
         });
         elem.rtl = gsl_syntax::is_rtl(direction, text.unwrap_or_default());
         elem.language = v["language"].as_str().map(str::to_owned);
@@ -773,14 +774,16 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
                 let width = pt(g["w_mm"].as_f64().unwrap_or_default());
                 // Keep the invisible text position aligned with the outlined
                 // word when a vertical story rotates it about the box center.
-                let matrix = if paint.inline.is_some() && v["rotate_deg"].as_f64() == Some(90.) {
+                let rotation = v["rotate_deg"].as_f64().unwrap_or_default();
+                let matrix = if paint.inline.is_some() && rotation.abs() == 90. {
+                    let sign = rotation.signum() as f32;
                     [
                         0.,
-                        -width,
-                        size,
+                        -sign * width,
+                        sign * size,
                         0.,
-                        x + width * 0.5 - size * 0.35,
-                        h - inset - top + (width - size) * 0.5,
+                        x + width * 0.5 - sign * size * 0.35,
+                        h - inset - top + (sign * width - size) * 0.5,
                     ]
                 } else {
                     [width.max(size), 0., 0., size, x, y]

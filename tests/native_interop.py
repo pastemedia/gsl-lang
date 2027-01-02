@@ -240,6 +240,7 @@ class NativeInterop(unittest.TestCase):
             paged.write_text((examples / "ruby.gsl").read_text().replace("102mm 56mm;", "102mm 16mm; paginate:true;"))
             pdf = Path(tmp) / "reader.pdf"
             for src, expected in (
+                (examples / "greetings.gsl", ["世界せかいの言葉で挨拶する。 アラビア語ではمَرْحَبًا、 ヘブライ語ではשָׁלוֹם、 英語ではHello。"]),
                 (examples / "transit.gsl", ["東京とうきょう駅を08:30に出発。Hikariの窓から見える富士山は、まだ雪をかぶっている。次は京都きょうと。"]),
                 (examples / "waves.gsl", ["海辺うみべの町に朝が来た。遠くから聞こえる波の音に耳を澄ます。白波しらなみが砂浜に小さな貝殻を残して、ゆっくりと引いていく。"]),
                 (examples / "harvest.gsl", ["秋の夕暮れ、田園でんえんの向こうの空を、群れ", "をなした渡り鳥わたりどりが南へ飛んでいく。"]),
@@ -260,14 +261,18 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len(doc.pages), len(expected))
                     layouts.append([(g.id, round(g.x_mm, 4), round(g.y_mm, 4))
                                     for f in frames for g in f.children])
-                    if src.name == "transit.gsl":
-                        sideways = [g for g in frames[0].children if g.rotate_deg == 90]
-                        self.assertEqual([g.content for g in sideways], ["08:30", "Hikari"])
-                        self.assertEqual(sideways[1].language, "en")
+                    if src.name in ("transit.gsl", "greetings.gsl"):
+                        sideways = [g for g in frames[0].children if abs(g.rotate_deg) == 90]
+                        labels = ["08:30", "Hikari"] if src.name == "transit.gsl" else ["مَرْحَبًا", "שָׁלוֹם", "Hello"]
+                        self.assertEqual([g.content for g in sideways], labels)
+                        if src.name == "greetings.gsl":
+                            self.assertEqual([(g.rotate_deg, g.direction, g.language) for g in sideways[:2]],
+                                             [(-90, "rtl", "ar"), (-90, "rtl", "he")])
+                        self.assertEqual(sideways[-1].language, "en")
                         if shutil.which("pdftotext"):
                             result = ET.fromstring(subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"]))
                             words = {w.text: w.attrib for w in result.iter() if w.tag.endswith("}word")}
-                            for label in ("08:30", "Hikari"):
+                            for label in labels:
                                 box = words[label]
                                 width = float(box["xMax"]) - float(box["xMin"])
                                 height = float(box["yMax"]) - float(box["yMin"])
@@ -289,7 +294,9 @@ class NativeInterop(unittest.TestCase):
                         elif isinstance(obj, dict):
                             if obj.get("/S") == "/Span":
                                 readings[obj.raw_get("/Pg").idnum] += obj["/ActualText"]
-                                if obj["/ActualText"] in ("08:30", "Hikari"):
+                                if obj["/ActualText"] in ("مَرْحَبًا", "שָׁלוֹם"):
+                                    self.assertEqual(obj["/A"]["/WritingMode"], "/RlTb")
+                                if obj["/ActualText"] in ("08:30", "Hikari", "Hello"):
                                     self.assertEqual(obj["/A"]["/WritingMode"], "/LrTb")
                             collect(obj.get("/K"))
 
