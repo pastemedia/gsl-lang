@@ -897,7 +897,43 @@ class _Word(NamedTuple):
     dash: float | None
 
 
-def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid, gap, dashes, final, band, paginate):
+def _balanced_rows(node, words, width, indent, hanging, final, greedy):
+    """Minimize line count, then squared slack, including the last line."""
+    costs = [(0, 0.)] * (len(words) + 1)
+    plan = [None] * len(words)
+    budget = 2_000_000
+    for start in reversed(range(len(words))):
+        available = width - (indent if words[start].base is not None else hanging)
+        used = step = 0.
+        best = None
+        for i in range(start, len(words)):
+            word = words[i]
+            if i > start and word.hard:
+                break
+            budget -= 1
+            if budget < 0:
+                reject(node, "Too many candidate lines for text-wrap: balance")
+            used += word.width + (word.space if i > start or word.hard else 0.)
+            step = max(step, word.step)
+            slack = available - used - (word.dash or 0.)
+            if slack >= 0 or (best is None and word.dash is None):
+                count, cost = costs[i+1]
+                penalty = .04 * width * width if word.dash is not None else 0.
+                score = count + 1, cost + slack * slack + penalty
+                if best is None or score <= best:
+                    best = score
+                    plan[start] = i+1, step, slack >= 0
+            if (final and word.dash is not None) or (used > available and best is not None):
+                break
+        if best is None:
+            plan[start] = greedy(start, width)
+            count, cost = costs[plan[start][0]]
+            best = count + 1, cost + width * width
+        costs[start] = best
+    return plan
+
+
+def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid, gap, dashes, final, band, paginate, balance):
     """Wrap measured, indivisible words at the width of each destination."""
     default_step = line_mm(node)
     words, pieces = [], []
@@ -912,7 +948,7 @@ def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid
                               grid or max((line_mm(r[0]) for r in group), default=default_step),
                               a == first, bases.get(i) if a == first else None, dashes.get(b)))
 
-    def row(start, width):
+    def greedy(start, width):
         word = words[start]
         available = width - (indent if word.base is not None else hanging)
         used, step, end = word.width + (word.space if word.hard else 0.), word.step, start + 1
@@ -931,6 +967,16 @@ def _wrap_inline(node, hard_lines, bases, breaks, regions, indent, hanging, grid
             used += nxt.space + nxt.width
             step = max(step, nxt.step)
             end += 1
+
+    row = greedy
+    if balance:
+        width = regions[0][0]
+        if band or not math.isfinite(width) or any(abs(r[0] - width) > 1e-8 for r in regions):
+            reject(node, "Balanced text requires equal finite widths without wrap-around")
+        plan = _balanced_rows(node, words, width, indent, hanging, final, greedy)
+
+        def row(start, width):
+            return plan[start]
 
     lines, paragraphs, wrapped, slots = [], {}, set(), []
     start = skipped = 0
@@ -1149,7 +1195,8 @@ def inline(node, runs, compiler, targets=(), selected=None):
         regions = [(measure or math.inf, None, {})]
     lines, paragraph_lines, wrapped, slots = _wrap_inline(
         node, lines, paragraph_lines, word_breaks, regions, indent, hanging, grid, paragraph_gap,
-        dashes, selected is not None, band, paginated)
+        dashes, selected is not None, band, paginated,
+        keyword(fields, "text-wrap", "normal", ("normal", "balance")) == "balance")
     if points and selected is None:
         # Shape the final lines with only the chosen cuts. Unused suggestions
         # must not split ligatures, contextual forms or styled fragments.

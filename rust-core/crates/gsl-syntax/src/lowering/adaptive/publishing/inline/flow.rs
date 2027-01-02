@@ -24,6 +24,7 @@ pub(super) struct Flow<'a> {
     pub paragraph_gap: f64,
     pub default_step: f64,
     pub final_pass: bool,
+    pub balance: bool,
 }
 
 struct Word {
@@ -36,6 +37,68 @@ struct Word {
     dash: Option<f64>,
 }
 impl Flow<'_> {
+    // Minimize line count first, then squared unused space (including
+    // the last line). The suffix after a mandatory break is independent.
+    fn balanced(&self, words: &[Word], width: f64) -> Result<Vec<(usize, f64, bool)>, String> {
+        let mut costs = vec![(0usize, 0.0); words.len() + 1];
+        let mut plan = vec![(0, 0., false); words.len()];
+        let mut budget = 2_000_000usize;
+        for start in (0..words.len()).rev() {
+            let available = width
+                - if words[start].base.is_some() {
+                    self.indent
+                } else {
+                    self.hanging
+                };
+            let mut used = 0.;
+            let mut step: f64 = 0.;
+            let mut best = (usize::MAX, f64::INFINITY);
+            for (i, word) in words.iter().enumerate().skip(start) {
+                if i > start && word.hard {
+                    break;
+                }
+                budget = budget
+                    .checked_sub(1)
+                    .ok_or("Too many candidate lines for text-wrap: balance")?;
+                used += word.width
+                    + if i > start || word.hard {
+                        word.space
+                    } else {
+                        0.
+                    };
+                step = step.max(word.step);
+                let slack = available - used - word.dash.unwrap_or(0.);
+                // Keep an indivisible overlong word on its own line. Never
+                // choose an overflowing discretionary break just to save a line.
+                if slack >= 0. || (best.0 == usize::MAX && word.dash.is_none()) {
+                    let tail = costs[i + 1];
+                    let penalty = if word.dash.is_some() {
+                        0.04 * width * width
+                    } else {
+                        0.
+                    };
+                    let score = (1 + tail.0, tail.1 + slack * slack + penalty);
+                    if score <= best {
+                        best = score;
+                        plan[start] = (i + 1, step, slack >= 0.);
+                    }
+                }
+                if (self.final_pass && word.dash.is_some())
+                    || (used > available && best.0 != usize::MAX)
+                {
+                    break;
+                }
+            }
+            if best.0 == usize::MAX {
+                let row = self.row(words, start, width);
+                plan[start] = row;
+                best = (1 + costs[row.0].0, costs[row.0].1 + width * width);
+            }
+            costs[start] = best;
+        }
+        Ok(plan)
+    }
+
     fn row(&self, words: &[Word], start: usize, width: f64) -> (usize, f64, bool) {
         let word = &words[start];
         let available = width
@@ -112,6 +175,24 @@ impl Flow<'_> {
                 a = b;
             }
         }
+        let plan = if self.balance {
+            let width = regions[0].width;
+            if self.exclusion.is_some()
+                || !width.is_finite()
+                || regions.iter().any(|r| (r.width - width).abs() > 1e-8)
+            {
+                return Err(
+                    "Balanced text requires equal finite widths without wrap-around".into(),
+                );
+            }
+            Some(self.balanced(&words, width)?)
+        } else {
+            None
+        };
+        let row = |i: usize, width| {
+            plan.as_ref()
+                .map_or_else(|| self.row(&words, i, width), |p| p[i])
+        };
         paragraphs.clear();
         let mut slots = vec![];
         let mut pieces = pieces.into_iter();
@@ -153,7 +234,7 @@ impl Flow<'_> {
                     } else {
                         (0., region.width)
                     };
-                    let (end, step, fits) = self.row(&words, pos, width);
+                    let (end, step, fits) = row(pos, width);
                     if shape.is_none() || step <= sample {
                         break (end, step, fits, x, width);
                     }
@@ -184,7 +265,7 @@ impl Flow<'_> {
                 // Like plain linked frames, count widow lines at the outgoing width.
                 let [orphans, mut need] = region.limits;
                 while need > 0 && pos < words.len() && words[pos].base.is_none() {
-                    pos = self.row(&words, pos, region.width).0;
+                    pos = row(pos, region.width).0;
                     need -= 1;
                 }
                 let first = rows

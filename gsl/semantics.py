@@ -711,7 +711,10 @@ class SemanticCompiler:
             from .typography import is_rtl
             if "text-align" not in decls and self.gsl_version == "0.8":
                 gn.text_align = "start"
-            composed = gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
+            balanced = keyword(decls, "text-wrap", "normal", ("normal", "balance")) == "balance"
+            if balanced and (inline_run or self.gsl_version != "0.8" or {"wrap-around", "auto-height"} & decls.keys()):
+                reject(gn, "Balanced text requires a GSL 0.8 fixed frame without wrap-around")
+            composed = balanced or gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
                        "wrap-gap", "hanging-indent", "first-line-indent", "paragraph-gap"} & decls.keys())
             if not composed and not any(isinstance(s, Node) and s.kind == "span" for s in ast_node.body):
                 rtl = is_rtl(gn.direction, gn.content)
@@ -740,14 +743,25 @@ class SemanticCompiler:
             spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
             incompatible = {"auto-height", "heading-level", "footnote",
                             "endnote", "cite", "toc", "index-list", "bibliography"}
-            if not spans:
+            if not spans and not balanced:
                 incompatible.update(("columns", "paginate", "next-frame"))
             if inline_run:
                 incompatible.discard("footnote")
             if composed and incompatible & decls.keys():
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
-            if spans:
+            if spans or balanced:
                 runs = []
+                if not spans:
+                    if "content" not in decls:
+                        reject(gn, "Balanced text needs content or spans")
+                    run = GIRNode(id=gn.id + "__body", kind="text", content=gn.content, fill=gn.fill,
+                                  font_family=gn.font_family, font_size_pt=gn.font_size_pt,
+                                  font_weight=gn.font_weight, line_height=gn.line_height,
+                                  text_decoration=gn.text_decoration, letter_spacing_pt=gn.letter_spacing_pt,
+                                  language=gn.language, source_span=gn.source_span)
+                    self.layout_fields[id(run)] = {k:v for k,v in decls.items() if k in ("language", "hyphens")}
+                    gn.content = ""
+                    runs.append(run)
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars,
                                                      inline_run=True)

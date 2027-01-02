@@ -555,6 +555,7 @@ impl Composer {
             gutter,
             paginate,
             final_pass,
+            balance: get(&n.props, "text-wrap") == Some("balance"),
             indent,
             hanging,
             grid,
@@ -752,6 +753,7 @@ impl Composer {
             !matches!(
                 p.key.as_str(),
                 "text-align"
+                    | "text-wrap"
                     | "paragraph-gap"
                     | "hanging-indent"
                     | "first-line-indent"

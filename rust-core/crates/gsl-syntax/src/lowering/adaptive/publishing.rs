@@ -311,6 +311,31 @@ impl Composer {
     }
 
     pub(super) fn compose(&mut self, n: &mut NodeAst) -> Result<(), String> {
+        match get(&n.props, "text-wrap") {
+            Some("balance") => {
+                if auto(n) || get(&n.props, "wrap-around").is_some() {
+                    return Err("Balanced text requires a fixed width without wrap-around".into());
+                }
+                // Use the same Unicode break opportunities and shaped widths
+                // for a literal paragraph as for a sequence of styled spans.
+                if n.children.is_empty() {
+                    let value = get(&n.props, "content")
+                        .ok_or("Balanced text needs content or spans")?
+                        .to_owned();
+                    let mut span = NodeAst {
+                        kind: "span".into(),
+                        id: format!("{}__body", n.id),
+                        props: vec![],
+                        children: vec![],
+                    };
+                    set(&mut span.props, "content", value);
+                    n.props.retain(|p| p.key != "content");
+                    n.children.push(span);
+                }
+            }
+            Some("normal") | None => (),
+            _ => return Err("Expected text-wrap: normal or balance".into()),
+        }
         let direction = get(&n.props, "direction").unwrap_or("auto");
         if !matches!(direction, "auto" | "rtl" | "ltr") {
             return Err("Expected text direction auto, rtl or ltr".into());

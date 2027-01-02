@@ -468,6 +468,7 @@ const advanced = (() => {
         ["language", "Text language (auto defaults to en-US)",
           [...new Set(["", "en-US", "en-GB", "ar", "he", "fa", "ur", "fr", "es", "it", "hi", "bn", raw(b, "language").slice(1, -1)])],
           raw(b, "language").slice(1, -1)],
+        ["text-wrap", "Line wrapping", ["", "normal", "balance"], raw(b, "text-wrap")],
         ["hyphens", "Hyphenation", ["", "manual", "auto"], raw(b, "hyphens")],
         ["alignment", "Paragraph alignment", ["", "start", "end", "left", "right", "center", "justify"], raw(b, "text-align")],
         ["shape", "Wrap around", ["", ...shapes.map(authoredId)], raw(b, "wrap-around")],
@@ -499,6 +500,7 @@ const advanced = (() => {
         for (const [key, val] of [
           ["direction", v.direction || null],
           ["language", v.language ? quote(v.language) : null],
+          ["text-wrap", v["text-wrap"] || null],
           ["hyphens", v.hyphens || null],
           ["text-align", v.alignment || null],
           ["wrap-around", v.shape || null],

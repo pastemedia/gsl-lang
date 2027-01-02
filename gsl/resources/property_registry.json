@@ -986,6 +986,14 @@
       "description": "Local frame length or sibling frame reference",
       "inherited": false
     },
+    "text-wrap": {
+      "type": "enum",
+      "applies_to": ["text"],
+      "default": "normal",
+      "description": "Balance line lengths across a paragraph using shaped advances",
+      "inherited": false,
+      "values": ["normal", "balance"]
+    },
     "font-features": {
       "type": "string",
       "applies_to": [

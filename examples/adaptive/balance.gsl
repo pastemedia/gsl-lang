@@ -1,0 +1,19 @@
+@version 0.8;
+document tide {
+  size: 132mm 96mm;
+  page invitation {
+    rect paper { at: 0mm 0mm; size: 132mm 96mm; fill: #fff9ed; }
+    rect rule { at: 12mm 46mm; size: 108mm 0.6mm; fill: #df6b39; }
+    text arabic {
+      at: 12mm 10mm; size: 108mm 32mm; text-wrap: balance;
+      font-family: "DejaVu Sans"; font-size: 24pt; language: "ar";
+      fill: #103d42; content: "أمسية من الشعر والموسيقى على شاطئ البحر";
+    }
+    text english {
+      at: 12mm 55mm; size: 108mm 32mm; text-wrap: balance;
+      font-family: "DejaVu Sans"; font-size: 20pt; language: "en";
+      span opening { fill: #103d42; content: "An evening of poetry and music "; }
+      span closing { fill: #993a18; font-weight: 700; content: "by the sea"; }
+    }
+  }
+}

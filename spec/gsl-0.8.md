@@ -278,6 +278,12 @@ Rust applies these rules to artwork, including nested objects. Use explicit decl
 
 ## Paragraph composition and shape wrapping
 
+Set `text-wrap: balance;` on a fixed text frame to distribute words more evenly across lines. In [Balance](../examples/adaptive/balance.gsl), the Arabic frame uses plain content and the English frame combines two styled spans. Select **More options → Line wrapping** in Studio. The default `normal` keeps the existing wrapping behavior.
+
+Both engines use the styled composer for balanced text. The composer measures shaped fragments and compares legal Unicode line breaks. It minimizes the number of lines first, then the sum of squared unused widths including the final line. A discretionary hyphen adds a penalty equal to the square of one fifth of the column width. Mandatory breaks remain in place. Reading text retains logical order and omits discretionary hyphens.
+
+Apply balancing to the source frame of a story. Equal-width columns, pagination and linked frames of the same column width are supported. Use normal wrapping for automatic height, shape exclusions, generated fields or linked frames of varying widths. Each balancing pass considers up to two million candidate lines and reports an error if that budget is exceeded.
+
 Open [Spreads](../examples/adaptive/spreads.gsl) in native Studio. Select the story on the second page and choose **More options**. Rust and Python resolve sibling artwork before wrapping plain and styled text. In [Harbour](../examples/adaptive/harbour.gsl), select **story** and change **wrap-gap** to see the first column follow the sails.
 
 ```gsl

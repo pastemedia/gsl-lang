@@ -110,6 +110,8 @@ Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual h
 
 Open [Thread](examples/adaptive/thread.gsl) to see styled Arabic and English text flow between linked frames of different widths across two pages.
 
+Open [Balance](examples/adaptive/balance.gsl) in Studio. Select **english**, choose **More options** and switch **Line wrapping** between **normal** and **balance** to see how the last few words move across the two lines. [Paragraph composition](spec/gsl-0.8.md#paragraph-composition-and-shape-wrapping) explains the available settings.
+
 Open [Columns](examples/adaptive/columns.gsl) in Studio to edit a bilingual story with balanced columns, styled spans, a baseline grid and widow and orphan limits.
 
 Open [Guide](examples/adaptive/guide.gsl) in Studio to inspect the loop in نهار, English and Arabic hanging indents and a tagged PDF link description.

@@ -753,9 +753,11 @@ def exercise(page):
     page.select_option("#objectList", "programme")
     page.click("#properties")
     expect(page.locator('[name="columns"]')).to_have_value("2")
+    page.select_option('[name="text-wrap"]', "balance")
     page.fill('[name="column-gap"]', "6mm")
     save()
     assert "column-gap: 6mm;" in editor.input_value()
+    assert "text-wrap: balance;" in editor.input_value()
     assert "widows: 2;" in editor.input_value()
 
     page.select_option("#templateSelect", "Guide")

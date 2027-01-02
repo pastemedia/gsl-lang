@@ -232,6 +232,49 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len({c.id for c in fragments}), len(fragments))
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
+    def test_balanced_paragraphs(self):
+        def engines(src):
+            yield GSLProject.open(src).gir
+            yield GIRDocument.from_json(native("gir", src))
+
+        for doc in engines(ROOT / "examples/adaptive/balance.gsl"):
+            arabic, english = doc.pages[0].layers[0].nodes[-2:]
+            for frame, direction, text in [
+                (arabic, "rtl", "أمسية من الشعر والموسيقى على شاطئ البحر"),
+                (english, "ltr", "An evening of poetry and music by the sea"),
+            ]:
+                self.assertEqual(frame.children[0].paragraph_direction, direction)
+                self.assertEqual("".join(c.reading_text for c in frame.children), text)
+                self.assertEqual(len({round(c.y_mm, 2) for c in frame.children}), 2)
+            self.assertGreater(arabic.children[0].x_mm, arabic.children[1].x_mm)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "wrap.gsl"
+            story = ('@version 0.8; document d { size:100mm 100mm; page p {'
+                     'text story {size:35mm 7mm; font-family:"DejaVu Sans"; font-size:12pt;'
+                     'baseline-grid:7mm; paginate:true; text-wrap:balance; '
+                     'span a {content:"blue blue ";} span b {content:"blue blue";}}}}')
+            for mode, expected in [("normal", [3, 1]), ("balance", [2, 2])]:
+                src.write_text(story.replace("balance", mode))
+                for doc in engines(src):
+                    self.assertEqual([len(p.layers[0].nodes[0].children) for p in doc.pages], expected)
+            linked = story.replace("paginate:true", "next-frame:tail")[:-2] + "text tail {size:35mm 8mm;} }}"
+            src.write_text(linked)
+            for doc in engines(src):
+                self.assertEqual([len(n.children) for n in doc.pages[0].layers[0].nodes], [2, 2])
+            src.write_text(story.split("span a")[0].replace("35mm", "17mm") +
+                           'language:"en"; hyphens:auto; content:"hyphenation";}}}')
+            for doc in engines(src):
+                parts = [r for p in doc.pages for r in p.layers[0].nodes[0].children]
+                self.assertEqual("".join(r.reading_text for r in parts), "hyphenation")
+                self.assertTrue(any(r.discretionary_hyphen for r in parts))
+            for bad in ["invalid", "balance; wrap-around:missing"]:
+                src.write_text(story.replace("balance", bad))
+                with self.assertRaises(GSLError):
+                    GSLProject.open(src).gir
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native("gir", src)
+
     def test_styled_columns_reading_order(self):
         src = ROOT / "examples/adaptive/columns.gsl"
         validator = os.environ.get("GSL_VERAPDF")
