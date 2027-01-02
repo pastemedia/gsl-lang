@@ -83,6 +83,9 @@ def layout(node, text):
         raise GSLError([Diagnostic("GSL-TEXT-001", "error", "Install Pango and Cairo to shape text")]) from exc
     ctx = cairo.Context(cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, None))
     line = pc.create_layout(ctx)
+    # Measurements and outlines share a 128 px/em design space. Rounding each
+    # advance to a pixel here can change line breaks and half-em grid slots.
+    p.pango.pango_context_set_round_glyph_positions(line.context.pointer, False)
     font = p.FontDescription()
     font.family = node.font_family
     font.weight = node.font_weight

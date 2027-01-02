@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Python now preserves fractional glyph advances when shaping text with Pango. This fixes horizontal and vertical page breaks near frame boundaries. Existing sources with tightly fitted text may reflow when recompiled.
 - Adjacent `sideways-phrase` spans now share bidirectional layout, cursive shaping and one pagination slot. Insert a hard break to start a new phrase. Try Express in Studio.
 - Added `text-orientation: sideways-phrase` in Rust, Python and Studio. A vertical column can now keep a mixed-direction phrase together through pagination and tagged PDF export. Try Platform in Studio.
 - Added automatic right-to-left word shaping in vertical columns, span direction overrides and matching selection and reading direction in tagged PDFs. Try Greetings in Studio.

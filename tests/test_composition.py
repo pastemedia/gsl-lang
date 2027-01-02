@@ -19,6 +19,17 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_fractional_plain_text_wrap(self):
+        # A 0.01 mm width change straddles both labels' natural advances.
+        for label, counts in (("قطار GU 42", [2, 2, 1]), ("דובאי BS 42", [2, 1, 1])):
+            for width, count in zip((27.49, 27.5, 27.51), counts):
+                with self.subTest(label=label, width=width):
+                    body = f"""text t {{size:{width}mm 30mm; font-size:5mm;
+                               font-family:"DejaVu Sans"; content:"{label}";}}"""
+                    node = project(body).compile(True).pages[0].layers[0].nodes[0]
+                    self.assertEqual(len(node.wrapped_lines), count)
+                    self.assertEqual(" ".join(node.wrapped_lines), label)
+
     def test_horizontal_ruby_wrap_and_alignment(self):
         story = """text t {size:20mm 20mm; font-size:5mm; text-align:center;
                     span pre {content:"朝の";}

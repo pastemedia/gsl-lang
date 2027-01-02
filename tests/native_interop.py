@@ -232,6 +232,67 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len({c.id for c in fragments}), len(fragments))
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
+    def test_indic_conjunct_advances_and_reading(self):
+        source = """@version 0.8;
+        document d {size:110mm 80mm; page p {
+          text story {at:8mm 10mm; size:80mm 60mm; font-size:7mm; line-height:1.5;
+            font-family:"Noto Sans Devanagari"; language:"hi";
+            span a {content:"शिक्षा और ";}
+            span b {content:"विज्ञान\u2028"; fill:#a24132;}
+            span c {content:"শিক্ষা ও "; language:"bn"; font-family:"Noto Sans Bengali";}
+            span science {content:"বিজ্ঞান"; language:"bn"; font-family:"Noto Sans Bengali"; fill:#a24132;}
+          }
+        }}"""
+        expected = "शिक्षा और विज्ञान\u2028শিক্ষা ও বিজ্ঞান"
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "conjuncts.gsl"
+            src.write_text(source)
+            pdf = Path(tmp) / "conjuncts.pdf"
+            layouts = []
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    native("pdf", src, "--tagged", "--language", "hi", "--out", str(pdf))
+                else:
+                    doc = GSLProject.open(src).compile(True)
+                    export_pdf(doc, pdf, tagged=True, language="hi")
+                frame = doc.pages[0].layers[0].nodes[0]
+                self.assertEqual([g.content for g in frame.children], expected.split())
+                self.assertEqual("".join(g.reading_text for g in frame.children), expected)
+                self.assertEqual([g.language or frame.language for g in frame.children], ["hi"] * 3 + ["bn"] * 3)
+                layouts.append([(g.x_mm, g.y_mm, g.w_mm) for g in frame.children])
+                if shutil.which("pdftotext"):
+                    text = subprocess.check_output(["pdftotext", "-raw", str(pdf), "-"], encoding="utf-8")
+                    self.assertEqual(text.split(), expected.split())
+            for rust, python in zip(*layouts):
+                for a, b in zip(rust, python):
+                    self.assertAlmostEqual(a, b, delta=.001)
+
+    def test_fractional_advances_at_page_boundaries(self):
+        # With DejaVu Sans these phrases measure 5.5009765625 em and exactly
+        # 5.5 em. Rounding each glyph at 128 px/em reverses which one fits.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "boundary.gsl"
+            for label, pages in (("قطار GU 42", 2), ("דובאי BS 42", 1)):
+                for vertical in (False, True):
+                    with self.subTest(label=label, vertical=vertical):
+                        frame = "size:27.5mm 5mm;"
+                        if vertical:
+                            frame = ('size:5mm 32.5mm; writing-mode:vertical-rl; text-orientation:sideways-phrase; '
+                                     'span head {content:"A"; text-orientation:upright;}')
+                        src.write_text('@version 0.8; document d {size:90mm 90mm; page p { text story {'
+                                       'font-size:5mm; font-family:"DejaVu Sans"; line-height:1; paginate:true; '
+                                       + frame + 'span label {content:"' + label + '";} } } }')
+                        layouts = []
+                        for doc in (GSLProject.open(src).compile(True), GIRDocument.from_json(native("gir", src))):
+                            self.assertEqual(len(doc.pages), pages)
+                            rows = [page.layers[0].nodes[0].children for page in doc.pages]
+                            self.assertEqual("".join(g.reading_text for row in rows for g in row),
+                                             ("A" if vertical else "") + label)
+                            layouts.append([[(g.content, round(g.x_mm, 4), round(g.y_mm, 4), round(g.w_mm, 4))
+                                             for g in row] for row in rows])
+                        self.assertEqual(*layouts)
+
     def test_ruby_continuations(self):
         validator = os.environ.get("GSL_VERAPDF")
         examples = ROOT / "examples/adaptive"
@@ -316,14 +377,7 @@ class NativeInterop(unittest.TestCase):
 
                     collect(reader.trailer["/Root"]["/StructTreeRoot"])
                     self.assertEqual([v.strip() for v in readings.values()], expected)
-                if src.name == "express.gsl":
-                    # Pango rounds individual glyph advances at 128px per em.
-                    self.assertEqual(len(layouts[0]), len(layouts[1]))
-                    for (a, x, y), (b, u, v) in zip(*layouts):
-                        self.assertEqual(a, b)
-                        self.assertAlmostEqual(x, u, delta=.1)
-                        self.assertAlmostEqual(y, v, delta=.1)
-                elif src.name == "waves.gsl":
+                if src.name == "waves.gsl":
                     # Kurbo and Python flatten cubics independently. Compare
                     # the projected boundary within the 0.01 mm path tolerance.
                     self.assertEqual(len(layouts[0]), len(layouts[1]))
