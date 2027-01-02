@@ -7,6 +7,7 @@ use crate::length_mm as length;
 mod placement;
 mod publishing;
 pub(crate) use publishing::Composer;
+pub use publishing::expand_reader_tables;
 mod vector;
 
 fn get<'a>(props: &'a [Prop], key: &str) -> Option<&'a str> {

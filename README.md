@@ -98,6 +98,19 @@ python3 -m gsl export examples/adaptive/reader.gsl --format pdf --interactive --
 
 Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnotes: true;` in a separate frame on each page with notes and `endnotes: true;` in a single frame for the document. See [notes and PDF links](spec/gsl-0.8.md#notes-and-pdf-links) for the syntax and print behavior.
 
+### Native tagged PDF and PDF/UA-1
+
+Try [Shore](examples/adaptive/shore.gsl) in Rust Studio to see automatic US English hyphenation and text wrapping around a curved SVG path. Select a story and use **More options** to choose a wrap shape and hyphenation mode.
+
+```sh
+cargo build --manifest-path rust-core/Cargo.toml -p gsl-cli
+rust-core/target/debug/gsl-cli pdf examples/adaptive/shore.gsl --tagged --language en-US --out shore.pdf
+# Requires the veraPDF CLI on PATH
+rust-core/target/debug/gsl-cli pdf examples/adaptive/spreads.gsl --pdf-ua --language en --title "Estuary field notes" --out accessible.pdf
+```
+
+Both the Rust CLI and Python exporter support `--pdf-ua`. They publish the staged PDF only after [veraPDF](https://verapdf.org/) reports a PDF/UA-1 pass. Use `--ua-validator /path/to/verapdf` for a local installation. Check reading order, alternative text, language and keyboard navigation manually. See the [export guide](spec/gsl-0.8.md#tagged-pdf).
+
 ### Facing pages and accessible publishing
 
 Open [Spreads](examples/adaptive/spreads.gsl) in native Studio to edit a field guide with justified paragraphs, a baseline grid, shape-aware wrapping and merged table cells. Use **More options** on a story, table or image. See the [composition guide](spec/gsl-0.8.md#paragraph-composition-and-shape-wrapping) for supported frames and [tagged PDF](spec/gsl-0.8.md#tagged-pdf) for reading order and alternative text.

@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added native Rust tagged PDF export and staged PDF/UA-1 validation with veraPDF in Rust and Python.
+- Added path-aware paragraph layout and offline dictionary hyphenation for US English in both compilers and Rust Studio.
 - Added fixed-frame paragraph grids, indents, paragraph gaps, discretionary hyphens, justification and shape-aware wrapping in Rust and Python.
 - Added alternating binding offsets, facing PDF and EPUB layouts, paired SVG proofs and merged table cells.
 - Added tagged PDF export through Python with semantic structure, alternative text and annotation references. Studio now edits paragraph settings, cell merges and image descriptions.

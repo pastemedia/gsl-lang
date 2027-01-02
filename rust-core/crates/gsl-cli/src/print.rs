@@ -7,6 +7,7 @@ mod navigation;
 use moxcms::RenderingIntent;
 mod press;
 mod separate;
+mod tagged;
 use gsl_gir::preflight;
 use gsl_syntax::DocumentAst;
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
@@ -70,7 +71,8 @@ impl Job<'_> {
         } else {
             None
         };
-        let facing = self.layout.is_none() && selected.is_none()
+        let facing = self.layout.is_none()
+            && selected.is_none()
             && self.doc.props.iter().any(|p| p.key == "binding-offset");
         let mut registry = press::Registry::default();
         if let Some(profiles) = self.profiles {
@@ -164,7 +166,7 @@ impl Job<'_> {
             }
             let page_id = page_ref.ok_or("Missing PDF page")?;
             let links = if interactive {
-                navigation::links(&mut pdf, &mut alloc, p, &page_refs, inset, h)?
+                navigation::links(&mut pdf, &mut alloc, p, &page_refs, inset, h, None)?
             } else {
                 vec![]
             };
@@ -336,6 +338,8 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
     let (mut variant, mut time, mut page, mut output) = (None, None, None, None);
     let (mut json, mut proof, mut bleed, mut crop) = (false, false, true, None);
     let mut validator = None;
+    let (mut tagged, mut ua, mut language, mut title, mut ua_validator) =
+        (false, false, None, None, None);
     let mut flags = args[2..].iter();
     while let Some(flag) = flags.next() {
         let mut value = || {
@@ -393,6 +397,11 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
                 })
             }
             "--out" if export || soft => output = Some(Path::new(value()?)),
+            "--tagged" if args[0] == "pdf" => tagged = true,
+            "--pdf-ua" if args[0] == "pdf" => ua = true,
+            "--language" if args[0] == "pdf" => language = Some(value()?),
+            "--title" if args[0] == "pdf" => title = Some(value()?),
+            "--ua-validator" if args[0] == "pdf" => ua_validator = Some(value()?),
             "--proof" if export => proof = true,
             "--pdfx-validator" if export => validator = Some(value()?),
             "--no-bleed" if export => bleed = false,
@@ -400,6 +409,23 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--no-crop-marks" if export => crop = Some(false),
             _ => return Err(format!("Unknown print option {flag}").into()),
         }
+    }
+    tagged |= ua;
+    if (ua_validator.is_some() && !ua) || (!tagged && (language.is_some() || title.is_some())) {
+        return Err(
+            "Use --ua-validator with --pdf-ua and --language/--title with tagged output".into(),
+        );
+    }
+    if tagged
+        && (validator.is_some()
+            || options.convert_cmyk
+            || proof
+            || page.is_some()
+            || crop == Some(true))
+    {
+        return Err(
+            "Tagged output requires a complete reader PDF without print or proof options".into(),
+        );
     }
     let src = fs::read_to_string(&input)?;
     if export && ((intent.is_some() && !options.convert_cmyk) || (options.convert_cmyk && proof)) {
@@ -477,6 +503,21 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             },
             crop: crop.unwrap_or(preflight::profile(&gir["document"])["crop_marks"] == true),
         };
+        if tagged {
+            let bytes = tagged::render(
+                &job,
+                language.ok_or("Tagged output requires --language")?,
+                title.unwrap_or(&doc.id),
+                ua,
+            )?;
+            publish_checked(out, &bytes, ".pdf", ua, |path| {
+                if ua {
+                    tagged::validate(ua_validator.unwrap_or("verapdf"), path)?;
+                }
+                Ok(())
+            })?;
+            return Ok(true);
+        }
         if validator.is_some() && !job.profiles.is_some_and(|p| p.pdfx) {
             return Err("--pdfx-validator requires a PDF/X-4 job without --proof".into());
         }
@@ -581,7 +622,10 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         let gir = serde_json::from_str(&src)?;
         (gsl_gir::document_from_gir(&gir)?, gir)
     } else {
-        let doc = gsl_syntax::parse_document_with_options(&src, variant, time.unwrap_or(0.))?;
+        let mut doc = gsl_syntax::parse_document_with_options(&src, variant, time.unwrap_or(0.))?;
+        if tagged {
+            gsl_syntax::expand_reader_tables(&mut doc)?;
+        }
         let gir = serde_json::from_str(&gsl_gir::validated_gir(&doc, &src, ".")?)?;
         (doc, gir)
     };
@@ -667,6 +711,24 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
 }
 
 fn publish(out: &Path, bytes: &[u8], validator: Option<&str>, suffix: &str) -> Result<()> {
+    publish_checked(out, bytes, suffix, validator.is_some(), |path| {
+        if let Some(checker) = validator {
+            let status = std::process::Command::new(checker).arg(path).status()?;
+            if !status.success() {
+                return Err(format!("PDF/X-4 validator rejected the staged PDF ({status})").into());
+            }
+        }
+        Ok(())
+    })
+}
+
+fn publish_checked(
+    out: &Path,
+    bytes: &[u8],
+    suffix: &str,
+    validated: bool,
+    check: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let dir = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -675,16 +737,9 @@ fn publish(out: &Path, bytes: &[u8], validator: Option<&str>, suffix: &str) -> R
     let mut tmp = tempfile::Builder::new().suffix(suffix).tempfile_in(dir)?;
     tmp.write_all(bytes)?;
     tmp.flush()?;
-    if let Some(checker) = validator {
-        let status = std::process::Command::new(checker)
-            .arg(tmp.path())
-            .status()?;
-        if !status.success() {
-            return Err(format!("PDF/X-4 validator rejected the staged PDF ({status})").into());
-        }
-        if fs::read(tmp.path())? != bytes {
-            return Err("PDF/X-4 validator modified the staged PDF".into());
-        }
+    check(tmp.path())?;
+    if validated && fs::read(tmp.path())? != bytes {
+        return Err("PDF validator modified the staged PDF".into());
     }
     tmp.persist(out)?;
     Ok(())

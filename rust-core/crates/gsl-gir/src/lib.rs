@@ -363,7 +363,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             if let Some(decoration @ ("underline" | "line-through"))=prop_val(n,"text-decoration") {
                 extra.push_str(&format!(r#" text-decoration="{decoration}""#));
             }
-            if cfg!(target_arch = "wasm32") {
+            if cfg!(target_arch = "wasm32") || prop_val(n,"@selectable").is_some() {
                 let weight = shaping::weight(n);
                 let step = prop_val(n, "line-height").and_then(|s| s.parse::<f64>().ok()).unwrap_or(1.25) * fs_mm;
                 let (tx, anchor) = match prop_val(n, "text-align") {

@@ -89,7 +89,7 @@ pub(super) fn lower(n: &mut NodeAst) -> Result<(), String> {
 const TOLERANCE: f64 = 0.001;
 type Contours = Vec<Vec<[f64; 2]>>;
 
-fn contours(node: &NodeAst) -> Result<Contours, String> {
+pub(super) fn contours(node: &NodeAst) -> Result<Contours, String> {
     let path = BezPath::from_svg(&outline(node)?).map_err(|_| "Invalid outline")?;
     if !path.is_finite()
         || path.elements().len() > 100_000

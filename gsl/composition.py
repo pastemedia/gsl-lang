@@ -6,6 +6,7 @@ import re
 
 from .ast_nodes import IdentValue, StringValue
 from .publishing import line_mm, reject
+from .path_wrap import PathBands
 from .typography import layout
 
 
@@ -38,6 +39,8 @@ def merges(node, declaration, rows, limit):
 
 def interval(frame, shape, y, height, gap):
     """Choose the wider continuous interval clear of the entire line band."""
+    if isinstance(shape, PathBands):
+        return shape.interval(y, height, gap)
     if shape is None:
         return 0., frame.w_mm
     if shape.kind == "circle":
@@ -72,6 +75,21 @@ def length(compiler, node, fields, name, default=0.):
     return value
 
 
+@lru_cache(maxsize=1)
+def _dictionary():
+    from pathlib import Path
+    import pyphen
+    return pyphen.Pyphen(filename=Path(__file__).with_name("resources") / "hyph_en_US.dic", left=2, right=3)
+
+
+def _hyphenate(word):
+    import string
+    stem = word.strip(string.punctuation)
+    if 5 <= len(stem) <= 128 and stem.isascii() and stem.isalpha():
+        return word.replace(stem, _dictionary().inserted(stem, hyphen="\u00ad"), 1)
+    return word
+
+
 def compose(frame, compiler, fields, siblings):
     if (frame.kind != "text" or frame.w_mm <= 0 or frame.h_mm <= 0 or frame.rotate_deg
             or frame.href or frame.link_page or frame.line_links or frame.bookmark_level
@@ -82,8 +100,13 @@ def compose(frame, compiler, fields, siblings):
         values = fields["wrap-around"].values
         if len(values) == 1 and isinstance(values[0], IdentValue):
             shape = siblings.get(values[0].name)
-        if not shape or shape.kind not in ("circle", "ellipse", "rect", "image") or shape.rotate_deg:
-            reject(frame, "Expected an unrotated sibling circle, ellipse, rectangle or image")
+        if not shape or shape.kind not in ("circle", "ellipse", "rect", "image", "path") or shape.rotate_deg:
+            reject(frame, "Expected an unrotated sibling circle, ellipse, rectangle, path or image")
+        if shape.kind == "path":
+            try:
+                shape = PathBands(shape, frame)
+            except (ArithmeticError, ValueError, IndexError, TypeError) as exc:
+                reject(frame, f"Invalid wrap path: {exc}")
     elif "wrap-gap" in fields:
         reject(frame, "wrap-gap needs wrap-around")
     gap = length(compiler, frame, fields, "wrap-gap")
@@ -100,11 +123,13 @@ def compose(frame, compiler, fields, siblings):
     def width(word):
         return layout(frame, word)[1].get_size()[0] * em / 131072
 
+    from .layout import keyword
+    automatic = keyword(fields, "hyphens", "manual", ("manual", "auto")) == "auto"
     space = width(" ")
     children = []
     y = 0.
     for para in frame.content.split("\n"):
-        words = para.split()
+        words = [_hyphenate(w) for w in para.split()] if automatic else para.split()
         start = 0
         if not words:
             y += step
@@ -173,7 +198,7 @@ def compose_pages(pages, compiler, doc, document):
         siblings = {n.id: n for n in nodes}
         for n in nodes:
             fields = compiler.layout_fields.get(id(n), {})
-            if ({"first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
+            if ({"hyphens", "first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
                     & fields.keys() or n.text_align == "justify"):
                 compose(n, compiler, fields, siblings)
             elif n.children:

@@ -448,11 +448,14 @@ def export_pdf(
     crop_marks: Optional[bool] = None,
     validator: Optional[str] = None,
     *, strict: bool = False, interactive: bool = False,
-    tagged=False, language="und", title=None, facing=False,
+    tagged=False, language="und", title=None, facing=False, pdf_ua=False, ua_validator=None,
 ) -> Path:
     from ..icc import output_profile
     from ..preflight import enforce_output
     gir.page_at(0)
+    if ua_validator and not pdf_ua:
+        raise GSLError([Diagnostic("GSL-PDF-TAGS", "error", "Use ua_validator with pdf_ua=True")])
+    tagged = tagged or pdf_ua
     interactive = interactive or tagged
     if interactive and validator:
         raise GSLError([Diagnostic("GSL-EXP-002", "error", "Interactive PDF cannot use PDF/X validation")])
@@ -536,7 +539,7 @@ def export_pdf(
             writer.root_object[NameObject("/PageLayout")] = NameObject("/TwoPageRight")
         if tagged:
             from .pdf_tags import attach
-            attach(writer, records, language, title or gir.id)
+            attach(writer, records, language, title or gir.id, pdf_ua)
         if not interactive:
             _attach_pdfx4_output_intent(writer, icc_path=icc_path)
 
@@ -552,6 +555,12 @@ def export_pdf(
                 except (OSError, subprocess.SubprocessError) as exc:
                     raise GSLError([Diagnostic("GSL-PDF-VALIDATION", "error", str(exc))],
                                    ExitCode.PREFLIGHT_FAILURE) from exc
+            if pdf_ua:
+                from .pdf_tags import validate
+                original = candidate.read_bytes()
+                validate(candidate, ua_validator or "verapdf")
+                if candidate.read_bytes() != original:
+                    raise GSLError([Diagnostic("GSL-PDF-TAGS", "error", "Validator modified the staged PDF")])
             candidate.replace(out)
     finally:
         tmp_out.unlink(missing_ok=True)

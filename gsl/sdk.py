@@ -85,11 +85,13 @@ class GSLProject:
 
     def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None,
                    *, validator: Optional[str] = None, strict: bool = False, interactive: bool = False,
-                   tagged: bool = False, language: str = "und", title: Optional[str] = None, facing: bool = False) -> Path:
+                   tagged: bool = False, language: str = "und", title: Optional[str] = None, facing: bool = False,
+                   pdf_ua: bool = False, ua_validator: Optional[str] = None) -> Path:
         gir = self.compile(strict=True) if strict or validator else self.gir
         return export_pdf(gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks,
                           validator=validator, strict=strict, interactive=interactive,
-                          tagged=tagged, language=language, title=title, facing=facing)
+                          tagged=tagged, language=language, title=title, facing=facing,
+                          pdf_ua=pdf_ua, ua_validator=ua_validator)
 
     def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False,
                    page_index: int = 0, *, strict_codes: bool = False, verify_codes: bool = False,

@@ -443,6 +443,7 @@ pub fn parse_document_with_options(
 
 mod batch;
 pub use batch::BatchTemplate;
+pub use lowering::adaptive::expand_reader_tables;
 
 /// Remove one GSL string delimiter pair, preserving quotes inside the value.
 pub fn string_content(raw: &str) -> &str {

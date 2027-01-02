@@ -36,6 +36,30 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(story.children[second].x_mm, 4)
         self.assertEqual(story.children[second].y_mm - story.children[second - 1].y_mm, 12)
 
+    def test_automatic_hyphens_and_manual_override(self):
+        from gsl.composition import _hyphenate
+        self.assertEqual(_hyphenate("(hyphenation!)"), "(hy\u00adphen\u00adation!)")
+        self.assertEqual(_hyphenate("hy\u00adphenation"), "hy\u00adphenation")
+        for setting in ("manual", "unknown"):
+            with self.assertRaises(GSLError):
+                project(f'text a {{ size:14mm 60mm; hyphens:{setting}; content:"hyphenation"; }}').compile(True)
+
+    def test_disjoint_path_and_empty_path(self):
+        template = ('path islands {{ d:"{}"; }} text t {{ size:100mm 50mm; wrap-around:islands; '
+                    'wrap-gap:2mm; content:"Test"; }}')
+        doc = project(template.format("M0 0 H20 V30 H0 Z M80 0 H100 V30 H80Z")).compile(True)
+        self.assertAlmostEqual(doc.pages[0].layers[0].nodes[1].children[0].x_mm, 22, delta=.02)
+        with self.assertRaises(GSLError):
+            project(template.format("M0 0")).compile(True)
+
+    def test_ua_missing_validator_preserves_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "reader.pdf"
+            out.write_bytes(b"original")
+            with self.assertRaises(GSLError):
+                GSLProject.open(BOOK).export_pdf(out, pdf_ua=True, language="en", ua_validator="missing-checker")
+            self.assertEqual(out.read_bytes(), b"original")
+
     def test_discretionary_hyphen(self):
         for width, lines in [(14, ["sea-", "shore"]), (60, ["seashore"])]:
             doc = project(f'text t {{ size:{width}mm 35mm; baseline-grid:6mm; content:"sea\u00adshore"; }}').compile(True)

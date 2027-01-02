@@ -44,10 +44,35 @@ def begin(canvas, records, node, opacity, parent):
     return True
 
 
-def attach(writer, records, language, title):
+def validate(path, checker):
+    import subprocess
+    try:
+        result = subprocess.run([checker, "-f", "ua1", "--format", "text", str(path.resolve())],
+                                capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        fail(f"Cannot run veraPDF: {exc}")
+    if result.returncode or not re.fullmatch(r"PASS [^\r\n]+ ua1", result.stdout.strip()):
+        fail(f"PDF/UA-1 validation failed: {result.stdout} {result.stderr}")
+
+
+def attach(writer, records, language, title, pdf_ua=False):
     if not re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", language) or language.lower() == "und":
         fail("Tagged PDF needs an explicit language such as en or fr-CA")
+    from xml.sax.saxutils import escape
+    from pypdf.generic import DecodedStreamObject
+    if not title.strip() or any(ord(ch) < 32 for ch in title):
+        fail("Expected a nonempty document title without control characters")
     writer.add_metadata({"/Title": title})
+    declaration = "<pdfuaid:part>1</pdfuaid:part>" if pdf_ua else ""
+    metadata = DecodedStreamObject()
+    metadata.update(dictionary(Type=Name("/Metadata"), Subtype=Name("/XML")))
+    metadata.set_data(f"""<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">
+<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{escape(title)}</rdf:li></rdf:Alt></dc:title>
+<dc:language><rdf:Bag><rdf:li>{language}</rdf:li></rdf:Bag></dc:language>{declaration}
+</rdf:Description></rdf:RDF></x:xmpmeta>""".encode())
+    writer.root_object[Name("/Metadata")] = writer._add_object(metadata)
     root = dictionary(Type=Name("/StructTreeRoot"), K=Array())
     tree = writer._add_object(root)
     catalog = writer.root_object

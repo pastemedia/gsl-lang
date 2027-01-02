@@ -34,6 +34,67 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_reader_structure(self):
+        source = ROOT / "examples/adaptive/spreads.gsl"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "reader.pdf"
+            native("pdf", source, "--tagged", "--language", "en-GB", "--title", "Birds & tides", "--out", str(out))
+            reader = PdfReader(out)
+            catalog = reader.trailer["/Root"]
+            self.assertEqual(catalog["/Lang"], "en-GB")
+            self.assertEqual(reader.metadata.title, "Birds & tides")
+            self.assertTrue(catalog["/MarkInfo"]["/Marked"])
+            self.assertNotIn(b"<pdfuaid:part>", catalog["/Metadata"].get_data())
+            nums = catalog["/StructTreeRoot"]["/ParentTree"]["/Nums"]
+            parents = dict(zip(nums[::2], nums[1::2]))
+            for i, page in enumerate(reader.pages):
+                self.assertEqual(page["/Tabs"], "/S")
+                self.assertEqual(page["/StructParents"], i)
+                self.assertEqual(len(parents[i]), page.get_contents().get_data().count(b"/MCID"))
+                for j, ref in enumerate(parents[i]):
+                    self.assertEqual(ref.get_object()["/K"][0], j)
+            self.assertEqual(parents[0][0].get_object()["/S"], "/H1")
+            link = reader.pages[0]["/Annots"][0].get_object()
+            self.assertEqual(parents[link["/StructParent"]].get_object()["/S"], "/Link")
+            self.assertEqual(parents[1][1].get_object()["/Alt"], "A round tidal pool")
+            self.assertEqual(parents[2][2].get_object()["/A"]["/ColSpan"], 2)
+            self.assertEqual(parents[2][3].get_object()["/A"]["/RowSpan"], 2)
+
+    def test_path_dictionary_interop(self):
+        src = ROOT / "examples/adaptive/shore.gsl"
+        for doc in (GIRDocument.from_json(native("gir", src)), GSLProject.open(src).compile(True)):
+            story = doc.pages[0].layers[0].nodes[-1]
+            self.assertTrue(any(run.content.endswith("-") for run in story.children))
+            self.assertIn("Sedimentation", story.reading_text)
+            starts = {}
+            for node in story.children:
+                starts.setdefault(node.y_mm, node.x_mm)
+            self.assertGreater(starts[22], starts[0] + 15)
+            self.assertLess(starts[44], starts[22])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX validator fixture")
+    def test_ua_rejection_is_atomic(self):
+        src = ROOT / "examples/adaptive/shore.gsl"
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf, validator = Path(tmp) / "test.pdf", Path(tmp) / "check"
+            pdf.write_bytes(b"original")
+            validator.write_text('#!/bin/sh\necho "FAIL $5 ua1"\n')
+            validator.chmod(0o700)
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("pdf", src, "--pdf-ua", "--language", "en", "--ua-validator", str(validator), "--out", str(pdf))
+            self.assertEqual(pdf.read_bytes(), b"original")
+
+    @unittest.skipUnless(os.environ.get("GSL_VERAPDF"), "Set GSL_VERAPDF to the veraPDF CLI")
+    def test_pdf_ua_machine_checks(self):
+        src = ROOT / "examples/adaptive/spreads.gsl"
+        checker = os.environ["GSL_VERAPDF"]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "native.pdf"
+            native("pdf", src, "--pdf-ua", "--language", "en", "--ua-validator", checker, "--out", str(out))
+            other = GSLProject.open(src).export_pdf(Path(tmp) / "python.pdf", pdf_ua=True, language="en", ua_validator=checker)
+            for path in (out, other):
+                self.assertIn(b"<pdfuaid:part>1", PdfReader(path).trailer["/Root"]["/Metadata"].get_data())
+
     def test_facing_composition_and_tagged_interchange(self):
         src = ROOT / "examples/adaptive/spreads.gsl"
         native_doc = GIRDocument.from_json(native("gir", src))

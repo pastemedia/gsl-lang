@@ -1,0 +1,25 @@
+@version 0.8;
+document shoreline {
+  size: 130mm 125mm;
+  page coast {
+    text title {
+      at: 12mm 10mm; size: 106mm 15mm;
+      font-size: 22pt; heading-level: 1;
+      fill: #164b53; content: "A changing shoreline";
+    }
+    path headland {
+      at: 12mm 32mm;
+      d: "M 0 0 L 18 0 C 16 19 52 20 42 32 Q 36 40 23 38 L 0 61 Z";
+      fill: #24736e;
+      alt: "A curved headland projects east into the estuary.";
+    }
+    text account {
+      at: 12mm 32mm; size: 106mm 84mm;
+      font-size: 11pt; baseline-grid: 5.5mm;
+      paragraph-gap: 4mm; text-align: justify;
+      hyphens: auto; wrap-around: headland; wrap-gap: 3mm;
+      content: "The shoreline changes with every tide. Sedimentation gradually extends the headland while the current carries smaller particles downstream. At low water, the exposed bank becomes a temporary feeding ground for migrating birds.
+Along the narrowest channel, researchers record the distribution of shellfish and measure the distance between the tide and the grass.";
+    }
+  }
+}

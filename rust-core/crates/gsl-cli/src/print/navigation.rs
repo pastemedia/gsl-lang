@@ -126,6 +126,7 @@ pub(super) fn links(
     refs: &[Option<Ref>],
     inset: f32,
     height: f32,
+    tagged: Option<(Ref, i32)>,
 ) -> Result<Vec<Ref>> {
     let mut result = vec![];
     for (n, x, y, angle) in nodes(page) {
@@ -178,6 +179,11 @@ pub(super) fn links(
             );
             let id = alloc.bump();
             let mut link = pdf.annotation(id);
+            if let Some((pg, base)) = tagged {
+                link.page(pg)
+                    .struct_parent(base + result.len() as i32)
+                    .contents(TextStr(t["content"].as_str().unwrap_or_default()));
+            }
             link.subtype(AnnotationType::Link)
                 .border(0., 0., 0., None)
                 .rect(Rect::new(

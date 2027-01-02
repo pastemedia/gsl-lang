@@ -418,9 +418,10 @@ const advanced = (() => {
     if (b.kind === "text") {
       const mode = raw(b, "paginate") === "true" ? "Automatic" : b.props["next-frame"] ? "Linked" : "Single";
       const target = raw(b, "next-frame");
-      const shapes = children(parent(b)).filter((s) => ["rect", "image", "ellipse", "circle"].includes(s.kind));
+      const shapes = children(parent(b)).filter((s) => ["rect", "image", "ellipse", "circle", "path"].includes(s.kind));
       const measures = ["baseline-grid", "paragraph-gap", "first-line-indent", "wrap-gap"];
       const fields = [
+        ["hyphens", "Hyphenation (US English)", ["", "manual", "auto"], raw(b, "hyphens")],
         ["alignment", "Paragraph alignment", ["", "left", "right", "center", "justify"], raw(b, "text-align")],
         ["shape", "Wrap around", ["", ...shapes.map((s) => s.id)], raw(b, "wrap-around")],
         ...measures.map((key) => [key, key + " (length)", "text", raw(b, key)]),
@@ -440,6 +441,7 @@ const advanced = (() => {
           changes.push(prop(b, key, val || null));
         }
         for (const [key, val] of [
+          ["hyphens", v.hyphens || null],
           ["text-align", v.alignment || null],
           ["wrap-around", v.shape || null],
           ["class", v.classes.trim() ? quote(v.classes.trim()) : null],

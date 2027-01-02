@@ -1330,6 +1330,14 @@
       "default": null,
       "description": "One-based row, column, row span and column span per merge."
     },
+    "hyphens": {
+      "type": "enum",
+      "values": ["manual", "auto"],
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": "manual",
+      "description": "Enable automatic US English hyphenation in a fixed paragraph."
+    },
     "wrap-around": {
       "type": "ident",
       "applies_to": [

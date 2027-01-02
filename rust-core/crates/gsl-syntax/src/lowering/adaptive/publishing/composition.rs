@@ -36,6 +36,7 @@ struct Shape {
     rx: f64,
     ry: f64,
     oval: bool,
+    contours: Vec<Vec<[f64; 2]>>,
 }
 
 impl Shape {
@@ -45,6 +46,24 @@ impl Shape {
         }
         let [x, y] = pair(&shape.props, "at")?.unwrap_or_default();
         let [fx, fy] = pair(&frame.props, "at")?.unwrap_or_default();
+        if shape.kind == "path" {
+            let mut contours = super::super::vector::contours(shape)?;
+            if contours.iter().map(Vec::len).sum::<usize>() > 100000 {
+                return Err("Excessive wrap path".into());
+            }
+            for [x, y] in contours.iter_mut().flatten() {
+                *x -= fx;
+                *y -= fy;
+            }
+            return Ok(Self {
+                x: 0.,
+                y: 0.,
+                rx: 0.,
+                ry: 0.,
+                oval: false,
+                contours,
+            });
+        }
         let (x, y, rx, ry) = match shape.kind.as_str() {
             "circle" => {
                 let r = length(get(&shape.props, "radius").ok_or("Missing radius")?)?;
@@ -64,11 +83,15 @@ impl Shape {
             y: y - fy,
             rx,
             ry,
+            contours: vec![],
             oval: matches!(shape.kind.as_str(), "circle" | "ellipse"),
         })
     }
 
     fn interval(&self, y: f64, step: f64, gap: f64, w: f64) -> (f64, f64) {
+        if !self.contours.is_empty() {
+            return path_interval(&self.contours, y, step, gap + 0.01, w);
+        }
         let d = 0f64.max(y - self.y - gap).max(self.y - y - step - gap);
         if d >= self.ry {
             return (0., w);
@@ -102,6 +125,7 @@ impl Composer {
             let prop = |key| get(&n.props, key);
             if prop("text-align") != Some("justify")
                 && ![
+                    "hyphens",
                     "baseline-grid",
                     "paragraph-gap",
                     "first-line-indent",
@@ -175,12 +199,26 @@ impl Composer {
             paragraph = (paragraph / step - 1e-9).ceil() * step;
         }
         let align = get(&n.props, "text-align").unwrap_or("left").to_owned();
+        let automatic = match get(&n.props, "hyphens") {
+            Some("auto") => true,
+            Some("manual") | None => false,
+            _ => return Err("Expected hyphens: auto or manual".into()),
+        };
         let text = transformed(n);
         let space = self.layout(n, " ", 0.)?.width;
         let mut y = 0.;
         let mut cache = HashMap::new();
         for para in text.split('\n') {
-            let mut words: Vec<_> = para.split_whitespace().map(str::to_owned).collect();
+            let mut words: Vec<_> = para
+                .split_whitespace()
+                .map(|word| {
+                    if automatic {
+                        hyphenation::suggest(word)
+                    } else {
+                        word.to_owned()
+                    }
+                })
+                .collect();
             let mut widths = vec![0.; words.len()];
             let mut start = 0;
             if words.is_empty() {
@@ -289,5 +327,70 @@ impl Composer {
         set(&mut n.props, "@reading", text.replace('\u{ad}', ""));
         finish_group(n, w, h, y);
         Ok(())
+    }
+}
+
+// Project every clipped edge, including the implicit closing edge. A contour
+// reserves the entire space between its outer intersections in the line band.
+fn path_interval(contours: &[Vec<[f64; 2]>], y: f64, step: f64, gap: f64, w: f64) -> (f64, f64) {
+    let (low, high) = (y - gap, y + step + gap);
+    let mut blocked = vec![];
+    for line in contours {
+        let mut left = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        let mut prev = line[line.len() - 1];
+        for &point in line {
+            let ([mut a, top], [mut b, bottom]) = if point[1] < prev[1] {
+                (point, prev)
+            } else {
+                (prev, point)
+            };
+            prev = point;
+            if bottom < low || top > high {
+                continue;
+            }
+            if bottom > top {
+                let slope = (b - a) / (bottom - top);
+                a += (low - top).max(0.) * slope;
+                b -= (bottom - high).max(0.) * slope;
+            }
+            left = left.min(a).min(b);
+            right = right.max(a).max(b);
+        }
+        if left <= right {
+            blocked.push((left - gap, right + gap));
+        }
+    }
+    blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    blocked.push((w, w));
+    let mut x = 0f64;
+    let mut best = (0., 0.);
+    for (left, right) in blocked {
+        if left.min(w) - x > best.1 {
+            best = (x, left.min(w) - x);
+        }
+        x = x.max(right);
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_interval;
+
+    #[test]
+    fn sloping_edge_uses_both_ends_of_line_band() {
+        let triangle = vec![vec![[0., 0.], [60., 60.], [0., 60.]]];
+        assert_eq!(path_interval(&triangle, 10., 5., 2., 100.), (19., 81.));
+        assert_eq!(path_interval(&triangle, 64., 5., 2., 100.), (0., 100.));
+    }
+
+    #[test]
+    fn separate_contours_leave_room_in_the_middle() {
+        let contours = vec![
+            vec![[0., 0.], [20., 0.], [20., 20.], [0., 20.]],
+            vec![[70., 0.], [100., 0.], [100., 20.], [70., 20.]],
+        ];
+        assert_eq!(path_interval(&contours, 2., 5., 2., 100.), (22., 46.));
     }
 }

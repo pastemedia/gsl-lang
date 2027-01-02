@@ -65,6 +65,9 @@ pub(super) fn outline(
     text: &str,
     size: f64,
 ) -> Option<String> {
+    if prop_val(n, "@selectable").is_some() {
+        return None;
+    }
     let lines = prop_val(n, "@lines");
     let text = lines.unwrap_or(text);
     let direction = prop_val(n, "direction").unwrap_or("auto");

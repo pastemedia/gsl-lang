@@ -181,6 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--var", action="append")
     p_exp.add_argument("--out", required=True)
 
+    p_exp.add_argument("--pdf-ua", action="store_true", help="Require veraPDF PDF/UA-1 validation")
+    p_exp.add_argument("--ua-validator", help="Path to veraPDF CLI for --pdf-ua")
     p_exp.add_argument("--tagged", action="store_true", help="Export a structured interactive PDF with --language")
     p_exp.add_argument("--facing", action="store_true", help="Facing PDF or EPUB pages, or a paired SVG proof")
     p_exp.add_argument("--interactive", action="store_true", help="Export PDF with clickable links and no PDF/X intent")
@@ -360,6 +362,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
             if args.chapter and args.format != "epub":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "Additional chapters require EPUB output")])
+            args.tagged = args.tagged or args.pdf_ua
+            if args.ua_validator and not args.pdf_ua:
+                raise GSLError([Diagnostic("GSL-PDF-TAGS", "error", "Use --ua-validator with --pdf-ua")])
             args.interactive = args.interactive or args.tagged
             if (args.pdfx_validator or args.interactive) and args.format != "pdf":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "PDF options require PDF output")])
@@ -380,8 +385,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print(f"Output intent: {description} ({selected.name})")
                 out = export_pdf(gir, args.out, include_bleed=True, crop_marks=args.crop_marks,
                                  validator=args.pdfx_validator, strict=args.strict, interactive=args.interactive,
-                                 tagged=args.tagged, language=args.language, title=args.title, facing=args.facing)
-                print("Tagged PDF." if args.tagged else "Interactive PDF." if args.interactive else
+                                 tagged=args.tagged, language=args.language, title=args.title, facing=args.facing,
+                                 pdf_ua=args.pdf_ua, ua_validator=args.ua_validator)
+                print("PDF/UA-1 machine checks passed. Review reading order and descriptions manually." if args.pdf_ua else
+                      "Tagged PDF." if args.tagged else "Interactive PDF." if args.interactive else
                       "External validator accepted PDF." if args.pdfx_validator else
                       "PDF/X-4 metadata only, conformance unverified.")
             else:

@@ -13,7 +13,7 @@ fn print_usage() {
            gsl-cli gir <file.gsl> [--variant name] [--time seconds]              Compile GSL source to unified GIR v0.2 JSON\n\
            gsl-cli svg <file.gsl|file.gir> [--variant name] [--time seconds] [--page <id|index>]  Render GSL source to standalone SVG natively\n\
            gsl-cli animate <file.gsl> --duration seconds --out file.gif [--fps 12] [--ppi 96] [--variant name] [--page id|index]\n\
-           gsl-cli pdf <file.gsl|file.gir> --out file.pdf [--crop-marks] [--no-bleed] [--proof|--convert-cmyk] [--pdfx-validator executable] [--page id|index]\n\
+           gsl-cli pdf <file.gsl|file.gir> --out file.pdf [--crop-marks] [--no-bleed] [--proof|--convert-cmyk] [--pdfx-validator executable] [--page id|index] [--tagged|--pdf-ua] [--language en] [--title title] [--ua-validator verapdf]\n\
            gsl-cli preflight <file.gsl|file.gir> [--json] [--min-ppi n] [--max-tac n] [--ppi n] [--require-cmyk]\n\
            gsl-cli proof <file.gsl|file.gir> --out proof.png [--page id|index] [--ppi 144] [--gamut-warning] [--json]\n\
            gsl-cli separate <file.gsl|file.gir> --out-dir plates [--page id|index] [--ppi 150] [--tac-limit 300] [--no-overprint] [--json]\n\

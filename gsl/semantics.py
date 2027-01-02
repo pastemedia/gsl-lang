@@ -703,7 +703,7 @@ class SemanticCompiler:
                 gn.text_columns = max(1, int(self.eval_number(decls["columns"].values[0], 1, 8, ast_node.name)))
             if "column-gap" in decls:
                 gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
-            if ((gn.text_align == "justify" or {"baseline-grid", "wrap-around", "wrap-gap",
+            if ((gn.text_align == "justify" or {"hyphens", "baseline-grid", "wrap-around", "wrap-gap",
                     "first-line-indent", "paragraph-gap"} & decls.keys())
                     and {"paginate", "next-frame", "auto-height", "columns", "heading-level", "footnote",
                          "endnote", "cite", "toc", "index-list", "bibliography"} & decls.keys()):

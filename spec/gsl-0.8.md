@@ -206,7 +206,9 @@ Small birds trace the changing edge of the water.";
 
 - The baseline grid starts in the frame. The step must fit at least one em. Paragraph gaps round up to a whole grid step. Without a grid, line spacing comes from `line-height`.
 - Each newline starts a paragraph. The first-line indent applies to each paragraph. Justification distributes spare width across word spaces except on the last line or a single-word line. Use a Unicode soft hyphen (U+00AD) inside a word to permit a break. A visible hyphen appears only at a chosen break. These controls use whitespace-delimited words and suit left-to-right prose.
-- Reference one unrotated sibling circle, ellipse, rectangle or image by ID. The compiler tests the full line band against the shape plus `wrap-gap`, chooses the wider side and skips obstructed lines. Images use their rectangular bounds. A fully blocked or overflowing frame raises a diagnostic.
+- Set `hyphens: auto;` for dictionary hyphenation or `hyphens: manual;` for author-supplied soft hyphens only. The automatic mode uses the bundled [US English patterns](../gsl/resources/README_hyph_en_US.txt) offline. It matches ASCII alphabetic words of 5–128 letters, preserves surrounding punctuation and leaves at least two letters before a break and three after. A word containing a soft hyphen keeps only its explicit break opportunities. GIR reading text omits discretionary marks.
+- Reference one unrotated sibling circle, ellipse, rectangle, path or image by ID. The compiler tests the full line band against the shape plus `wrap-gap`, chooses the wider side and skips obstructed lines. Images use their rectangular bounds. A fully blocked or overflowing frame raises a diagnostic.
+- A path uses its local SVG `d` outline translated by `at`. Curves and arcs are flattened. Open subpaths close implicitly. The outer intersections of each contour reserve a horizontal interval for the entire line band. The widest remaining interval wins, with ties going left. Text can occupy the gap between separate contours. Holes inside a contour stay empty. Allow extra clearance for a thick stroke. See [Shore](../examples/adaptive/shore.gsl).
 - Use plain, unrotated, fixed-size frames. Keep linked or automatically paginated stories, multi-column frames, inline spans and generated navigation fields separate. The compiler emits a group with positioned runs and preserves the reading text in GIR. Font metrics can differ slightly between platforms.
 
 ## Facing pages
@@ -217,11 +219,22 @@ The Python CLI accepts `--facing` and the SDK accepts `facing=True` for PDF, SVG
 
 ## Tagged PDF
 
-Use `python3 -m gsl export book.gsl --format pdf --tagged --language en --title "Field notes" --out book.pdf` or `project.export_pdf("book.pdf", tagged=True, language="en")`. The Python exporter also accepts native Rust GIR as input. This interactive mode omits PDF/X metadata and rejects a PDF/X validator.
+Both CLIs accept GSL source and GIR. The Rust renderer writes each semantic object as a marked artwork form and connects it to the structure tree and parent tree. It uses embedded text for ordinary runs and preserves reading text for shaped artwork. The Python SDK provides `project.export_pdf("book.pdf", tagged=True, language="en")`.
+
+```sh
+gsl-cli pdf book.gsl --tagged --language en --title "Field notes" --out book.pdf
+python3 -m gsl export book.gsl --format pdf --tagged --language en --out book.pdf
+```
+
+Tagged export requires a document language. Native tagged export handles the full reader document, omits production plates and rejects page selection, crop marks, color conversion, proofing and PDF/X validation. Use normal blending at full opacity on groups and layers. Put transparency on individual objects. For legacy tables use the original source so the Rust compiler can expand the cells.
 
 Place objects in the intended reading order within visible layers. Use `heading-level` for headings, and supply a meaningful `alt` string for each informative graphic. Images and machine-readable codes require an explicit description or `alt: "";` to mark them decorative. Shapes without descriptions and crop marks are artifacts. The document includes page sections, paragraphs, headings, linked annotations, figures, table rows and cells with header scope and span attributes. The title defaults to the document ID.
 
-Inspect the structure and verify reading order, descriptions, contrast and keyboard navigation in the target reader. Tagged output alone does not certify PDF/UA conformance.
+### Validated PDF/UA-1 export
+
+Use `--pdf-ua` in place of `--tagged` to add the PDF/UA-1 XMP identifier and require a successful veraPDF result. The exporter runs `verapdf -f ua1 --format text` against a temporary PDF. Supply the executable with `--ua-validator` if it is outside PATH. The equivalent Python SDK arguments are `pdf_ua=True, language="en", ua_validator="/path/to/verapdf"`. A missing validator, failed report, unexpected output or modified candidate prevents replacement of the destination. Plain `--tagged` works without a validator and omits the PDF/UA claim.
+
+To run the integration check, set `GSL_VERAPDF` to the veraPDF CLI path and run `python3 -m unittest discover -s tests -p native_interop.py -k pdf_ua`. The checked examples use veraPDF 1.30.4. Inspect the structure and verify reading order, descriptions, contrast and keyboard navigation in the target reader. Machine checks alone cannot certify full PDF/UA conformance.
 
 ## Tables with repeated headers
 

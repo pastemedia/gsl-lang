@@ -2,9 +2,28 @@
 //! are UTF-8 byte indices into the original story, including paragraph breaks.
 mod composition;
 mod contents;
+mod hyphenation;
 pub(super) mod navigation;
 mod notes;
 mod tables;
+
+/// Expand fixed tables into semantic cells when preparing a native reader PDF.
+pub fn expand_reader_tables(doc: &mut DocumentAst) -> Result<(), String> {
+    fn expand(nodes: &mut [NodeAst]) -> Result<(), String> {
+        for n in nodes {
+            if n.kind == "table" {
+                *n = tables::split(n, "")?.remove(0);
+            } else {
+                expand(&mut n.children)?;
+            }
+        }
+        Ok(())
+    }
+    for layer in doc.pages.iter_mut().flat_map(|page| &mut page.layers) {
+        expand(&mut layer.nodes)?;
+    }
+    crate::validate_ids(doc)
+}
 use super::{get, length, pair, set, DocumentAst, NodeAst};
 use cosmic_text::{
     Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
