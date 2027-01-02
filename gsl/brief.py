@@ -66,6 +66,17 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     contrast_all = None
     proofread, discounts, preserved_text = None, [], {}
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name == "panel-bounds":
+            v = decl.values
+            if (len(v) != 5 or not isinstance(v[0], NumberValue) or v[0].unit
+                    or not v[0].value.is_integer() or v[0].value < 1
+                    or not all(isinstance(x, IdentValue) for x in v[1:3])
+                    or not all(isinstance(x, NumberValue) and x.unit == "mm" and isfinite(x.value) for x in v[3:])
+                    or not 0 <= v[3].value < v[4].value):
+                reject("Expected page number, page ID, frame ID and increasing panel limits in mm", decl)
+            inside.append(Inside(v[1].name, v[2].name, 0., decl.span,
+                                 (int(v[0].value), v[3].value, v[4].value)))
+            continue
         if isinstance(decl, Declaration) and decl.name == "proofread":
             values = decl.values
             if (proofread is not None or len(values) != 1 or not isinstance(values[0], IdentValue)
@@ -162,7 +173,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                                  first.name, second.name, gap.value, decl.span))
             continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, inside, visible-area, protect-subject, allow-overlap, contrast, contrast-all, clearance, above or left-of", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, panel-bounds, row, stack, inside, visible-area, protect-subject, allow-overlap, contrast, contrast-all, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values
@@ -187,6 +198,12 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
         reject("Expected a positive integer page count", block)
     if 2 * inset >= min(w, h):
         reject("Safe inset leaves no space for copy", block)
+    for i, rule in enumerate(inside):
+        if rule.panel:
+            side, left, right = rule.panel
+            if side > pages or left < inset-.001 or right > w-inset+.001:
+                reject("Panel bounds exceed the safe area or page count", block)
+            inside[i] = Inside(rule.page, rule.target, inset, rule.span, rule.panel)
     copy = props.get("copy", [])
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)

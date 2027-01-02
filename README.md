@@ -12,6 +12,8 @@ gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 
 [Compose books and magazines](spec/gsl-0.9.md#autonomous-book-and-magazine-publishing) from chapter text or a manuscript and export proof pages, a tagged PDF and a fixed-layout EPUB. Repeat `illustration` for [automatic chapter galleries](spec/gsl-0.9.md#automatic-chapter-galleries). The [Open Press example](examples/a4_poster/press-journal.gsldesign) includes cover art, a captioned illustration and two-column text.
 
+[Compose folded brochures](spec/gsl-0.9.md#folded-brochures) from named panels. The [studio tour example](examples/a4_poster/press-brochure.gsldesign) generates two print sides, a separate fold guide and reusable panel checks.
+
 [Set physical formats and viewing distance](spec/gsl-0.9.md#physical-design-formats-and-viewing-distance) for flex banners, posters, invitations, leaflets and more.
 
 [Compose an entire campaign](spec/gsl-0.9.md#adaptive-print-and-screen-campaigns) from one brief with independently verified print PDFs and screen PNGs.

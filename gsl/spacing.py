@@ -188,6 +188,7 @@ class Inside:
     target: str
     inset: float
     span: SourceSpan
+    panel: tuple[int, float, float] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -201,11 +202,20 @@ class InsideDiagnostic(Diagnostic):
             "page": self.rule.page, "inset_mm": self.rule.inset,
             "move_mm": None if self.delta is None else [round(self.delta.real, 6), round(self.delta.imag, 6)],
         }
+        if self.rule.panel:
+            side, left, right = self.rule.panel
+            data["inside"].update(side=side, panel_mm=[left, right])
         return data
 
 
 def inside_issues(rules, pages, gir):
     for rule in rules:
+        if rule.panel:
+            side, low, high = rule.panel
+            if side > len(pages) or pages[side-1][0] != rule.page:
+                yield Diagnostic("GSL-BRIEF-012", "error", f"Expected {rule.page} on side {side}",
+                                 rule.span, rule.target)
+                continue
         matches = [(frames[rule.target], page.trim_box) for (name, frames), page in zip(pages, gir.pages)
                    if name == rule.page and rule.target in frames]
         if len(matches) != 1 or not matches[0][0].supports_spacing():
@@ -215,8 +225,10 @@ def inside_issues(rules, pages, gir):
         frame, box = matches[0]
         points = frame.corners()
         x, y = [p.real for p in points], [p.imag for p in points]
-        left, top = rule.inset - min(x), rule.inset - min(y)
-        right, bottom = box.w_mm - rule.inset - max(x), box.h_mm - rule.inset - max(y)
+        if not rule.panel:
+            low, high = rule.inset, box.w_mm - rule.inset
+        left, top = low - min(x), rule.inset - min(y)
+        right, bottom = high - max(x), box.h_mm - rule.inset - max(y)
         if max(left, top, -right, -bottom) <= .001:
             continue
         delta = None
@@ -224,6 +236,7 @@ def inside_issues(rules, pages, gir):
         if left <= right + .001 and top <= bottom + .001:
             delta = complex(max(left, min(0., right)), max(top, min(0., bottom)))
             hint = f"Move {rule.target} by ({delta.real:+.6f}, {delta.imag:+.6f}) mm"
-        yield InsideDiagnostic("GSL-BRIEF-011", "error",
-                               f"Keep {rule.target} at least {rule.inset:g}mm inside trim on {rule.page}",
+        message = (f"Keep {rule.target} within panel {low:g} to {high:g}mm and the trim inset on {rule.page}"
+                   if rule.panel else f"Keep {rule.target} at least {rule.inset:g}mm inside trim on {rule.page}")
+        yield InsideDiagnostic("GSL-BRIEF-012" if rule.panel else "GSL-BRIEF-011", "error", message,
                                frame.node.source_span, rule.target, hint, rule=rule, delta=delta)

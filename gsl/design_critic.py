@@ -167,3 +167,23 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
     score, index, project, report = best
     entry.update(visual_score=score, selected_review=index)
     return project, report
+
+
+def review_pages(project, report, root, critic, intent):
+    """Identify page proofs and let an optional visual reviewer veto delivery."""
+    for page in report["pages"]:
+        file = Path(page["preview"])
+        png = file.read_bytes()
+        page["preview"] = str(file.relative_to(root))
+        page["proof_id"] = proof_id(project, png)
+        if critic is not None:
+            roles = {n.id: n.id.split("_")[0] for p in project.gir.pages if p.id == page["id"]
+                     for layer in p.layers for n in layer.nodes if n.kind in ("text", "image")}
+            request = _request(project, png, roles, page["id"], intent)
+            response = critic(request)
+            response, edits = validate(response, request["proof_id"], roles)
+            if edits:
+                reject("Page review accepts scores and findings only")
+            page["review"] = response
+    return not any(issue["severity"] == "critical" for page in report["pages"]
+                   for issue in page.get("review", {}).get("issues", []))

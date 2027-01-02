@@ -1,0 +1,16 @@
+@version 0.9;
+@brochure "Open Press studio tour" {
+    fold: roll-fold;
+    size: 297mm 210mm;
+    tuck: 3mm;
+    bleed: 3mm;
+    safe-inset: 8mm;
+    theme: paper;
+    panel: front "Open Press" "A tour of the print studio\nSaturday  /  10 am to 4 pm";
+    illustration: front "assets/press.jpg" "Four process inks surrounded by registration marks";
+    panel: flap "Before you visit" "Allow forty minutes for the tour. Bring a sketchbook if you would like to try the drawing table.\n\nLeave a little time at the end to explore the print archive.";
+    panel: back "Visit the studio" "North Quay Printworks\n12 River Street\n\nThe step-free entrance is on the courtyard side. Ask at the welcome desk for a large-print guide.";
+    panel: left "01 / Paper" "Start at the sample table. Run your fingers over a sheet of cotton paper, then compare it with a smooth coated stock.\n\nLook at the same photograph on each. Where are the shadows deepest?";
+    panel: center "02 / Ink" "At the mixing bench, the printer weighs each colour before working it into a thin film.\n\nHold a proof under the daylight lamp and look for the small crosses along the edge of the sheet.";
+    panel: right "03 / Fold" "Follow the printed sheets to the finishing bench. Try folding the blank sample with the grain, then across it. Notice how much more resistance you feel.\n\nTake a finished print home.";
+}

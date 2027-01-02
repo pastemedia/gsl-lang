@@ -244,6 +244,46 @@ Both design and review briefs support the following checks.
 
 The checks never rewrite business facts. Resolve inconsistencies against approved material before regenerating artwork.
 
+## Folded brochures
+
+An agent supplies approved copy by panel ID. GSL chooses the physical placement, fits the text and images, and creates two upright pages in outside–inside order. Run the [Open Press brochure](../examples/a4_poster/press-brochure.gsldesign) from the repository.
+
+```bash
+gsl create examples/a4_poster/press-brochure.gsldesign --out studio-tour
+gsl review studio-tour/design.gsl --brief studio-tour/checks.gslbrief --auto-layout
+```
+
+```gsl
+@version 0.9;
+@brochure "Studio tour" {
+    fold: half-fold;
+    size: 297mm 210mm;
+    bleed: 3mm;
+    safe-inset: 7mm;
+    theme: forest;
+    panel: front "Open Press" "Saturday from 10 am";
+    panel: left "The paper room" "Compare the textures of three uncoated papers.";
+    panel: right "The ink bench" "Pull a proof and hang it on the drying rack.";
+    panel: back "Visit us" "North Quay Printworks, 12 River Street";
+}
+```
+
+Each panel requires an ID, a quoted heading and a quoted body. Supply every listed ID exactly once, in any declaration order. The table shows physical order from left to right when looking directly at each side. Turn the sheet around a vertical edge to see the reverse upright.
+
+| Fold | Outside, page 1 | Inside, page 2 |
+| --- | --- | --- |
+| `half-fold` | back, front | left, right |
+| `roll-fold` | flap, back, front | left, center, right |
+| `z-fold` | three, four, front | one, two, back |
+
+- Size refers to the unfolded trim. Defaults are 297 × 210 mm, 3 mm bleed, 6 mm clearance from trim and each fold, 10 pt minimum type and 4.5 contrast. Use a positive `safe-inset`. Panels need at least 20 mm usable width and 35 mm usable height.
+- For a roll-fold, `tuck: 3mm;` makes the folding flap 3 mm narrower than a full panel. This is the default reduction. On a 297 mm sheet the outside widths are 97, 100 and 100 mm. The inside reverses these widths. Half-fold and Z-fold panels are equal. Confirm reduction, fold direction and duplex settings with the printer for the chosen stock.
+- Add one optional raster per panel using `illustration: front "assets/press.jpg" "Four process inks";`. Images are fitted without cropping. The composer measures copy at panel width and tries reducing heading size, image scale and body size while respecting minimum type and resolution. If the content cannot fit, the output directory stays absent.
+- The usual theme, profile, proofreading and contrast checks apply. A visual reviewer can score or veto either sheet side. Direct visual edits are currently limited to single-page design concepts.
+- Use `fold-map.svg` to review the panels and distances measured from left trim. This guide embeds the two proof images. The checked `design.pdf` has bleed and trim boxes and omits guide lines and crop marks. The package also includes editable `design.gsl`, `checks.gslbrief`, proof PNGs, local images and a report with panel geometry, fold positions and type sizes.
+
+After editing, run `gsl repair studio-tour/design.gsl --brief studio-tour/checks.gslbrief --auto-layout --out studio-tour/fixed.gsl` to correct misplaced frames. Recompose from the brief to refresh the PDF and guide as a set.
+
 ## Autonomous book and magazine publishing
 
 Use `gsl create examples/briefs/coast.gsldesign --out coast` to create the [book](../examples/briefs/coast.gsldesign). The [magazine](../examples/briefs/magazine.gsldesign) uses the same manuscript with two-column pages. Both jobs generate editable GSL, a checked tagged PDF, a fixed-layout EPUB, one proof PNG per page, a reusable review brief and a JSON report.

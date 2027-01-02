@@ -271,6 +271,9 @@ def create(path, out, profile=None, *, critic=None):
             fail("Choose a new output directory")
         source = path.read_text(encoding="utf-8")
         module = parse_source(source, str(path))
+        if any(isinstance(d, Directive) and d.name == "brochure" for d in module.items):
+            from .brochure import brochure
+            return brochure(module, path, out, profile, critic)
         if any(isinstance(d, Directive) and d.name == "publication" for d in module.items):
             from .publication import publish
             return publish(module, path, out, profile, critic)

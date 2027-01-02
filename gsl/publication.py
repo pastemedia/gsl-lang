@@ -12,7 +12,7 @@ from .art_direction import direction
 from .ast_nodes import Declaration, Directive, IdentValue, StringValue
 from .autonomous import THEMES, fail, parse_design, quote, stage_assets
 from .brand import read_profile
-from .design_critic import _request, proof_id, validate
+from .design_critic import review_pages
 from .color import contrast_ratio
 from .diagnostics import GSLError
 from .formatter import format_module
@@ -415,21 +415,8 @@ def publish(module, path, out, profile, critic):
             return summary
         if images:
             summary["illustrations"] = _placements(project.gir, images, chapters)
-        for page in report["pages"]:
-            file = Path(page["preview"])
-            page["preview"] = str(file.relative_to(root))
-            page["proof_id"] = proof_id(project, file.read_bytes())
-            if critic is not None:
-                roles = {n.id: n.id.split("_")[0] for p in project.gir.pages if p.id == page["id"]
-                         for layer in p.layers for n in layer.nodes if n.kind in ("text", "image")}
-                request = _request(project, file.read_bytes(), roles, page["id"], spec.intent)
-                response = critic(request)
-                response, edits = validate(response, request["proof_id"], roles)
-                if edits:
-                    fail("Publication review accepts scores and findings only")
-                page["review"] = response
         summary.update(pages=report["pages"], chapter_pages=pages, revision=report["revision"])
-        if any(issue["severity"] == "critical" for p in report["pages"] for issue in p.get("review", {}).get("issues", [])):
+        if not review_pages(project, report, root, critic, spec.intent):
             return summary
         project.export_pdf(root/"design.pdf", brief=checks, profile=profile, title=spec.intent,
                            interactive=True, language=language, tagged=True)
