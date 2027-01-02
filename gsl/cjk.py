@@ -21,7 +21,7 @@ _PARAGRAPH = {"\n", "\r", "\r\n", "\x85", "\u2029"}
 _BREAK = _PARAGRAPH | {"\u2028"}
 
 
-_ORIENTATIONS = ("upright", "mixed", "sideways")
+_ORIENTATIONS = ("upright", "mixed", "sideways", "sideways-phrase")
 
 
 def _word_direction(g):
@@ -40,7 +40,10 @@ def _groups(base, orientation):
     while i < len(base):
         start = i
         i += 1
-        if orientation == "sideways" and not base[start].isspace():
+        if orientation == "sideways-phrase" and base[start] not in _BREAK:
+            while i < len(base) and base[i] not in _BREAK:
+                i += 1
+        elif orientation == "sideways" and not base[start].isspace():
             while i < len(base) and not base[i].isspace():
                 i += 1
         elif orientation == "mixed" and (kind := _word_direction(base[start])):
@@ -170,7 +173,7 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
         if count > 10000:
             reject(frame, "Too many CJK glyphs")
         if "ruby" in fields:
-            if orientation == "sideways":
+            if orientation in ("sideways", "sideways-phrase"):
                 reject(run, "Use upright or mixed orientation for ruby")
             values = fields["ruby"].values
             if (len(values) != 1 or not isinstance(values[0], StringValue)

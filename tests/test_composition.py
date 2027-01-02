@@ -146,6 +146,19 @@ class CompositionTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(GSLError):
                 project(bad).compile(True)
 
+    def test_sideways_phrase_pagination(self):
+        story = """text t {size:5mm 42mm; font-size:5mm; font-family:"DejaVu Sans";
+            writing-mode:vertical-rl; text-orientation:sideways-phrase; paginate:true;
+            content:"قطار GSL 42 Train 42 دبي";}"""
+        pages = project(story).compile(True).pages
+        self.assertEqual(len(pages), 2)
+        phrases = [g for p in pages for g in p.layers[0].nodes[0].children]
+        self.assertEqual([(g.content, g.rotate_deg) for g in phrases],
+                         [("قطار GSL 42", -90), ("Train 42 دبي", 90)])
+        self.assertEqual("".join(g.reading_text for g in phrases), "قطار GSL 42\u2028Train 42 دبي")
+        with self.assertRaises(GSLError):
+            project(story.replace("42mm", "10mm")).compile(True)
+
     def test_mixed_word_direction(self):
         story = """text t {size:70mm 100mm; font-family:"DejaVu Sans"; font-size:5mm;
             writing-mode:vertical-lr; text-orientation:mixed;

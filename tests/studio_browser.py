@@ -730,6 +730,17 @@ def exercise(page):
     assert "wrap-gap: 2mm;" in editor.input_value()
     assert "wrap-around: sails;" in editor.input_value()
 
+    page.select_option("#templateSelect", "Platform")
+    phrase = page.locator('#canvasFrame [id^="hebrew__"]')
+    expect(phrase).to_have_count(1)
+    page.select_option("#objectList", "story")
+    page.click("#properties")
+    expect(page.locator('[name="text-orientation"]')).to_have_value("sideways-phrase")
+    page.keyboard.press("Escape")
+    page.select_option("#spanEdit", label="story / hebrew")
+    page.select_option('[name="text-orientation"]', "sideways")
+    save()
+    expect(phrase).to_have_count(4)
     page.select_option("#templateSelect", "Greetings")
     arabic = page.locator('#canvasFrame [id^="arabic__"]').first
     arabic.wait_for()

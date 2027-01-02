@@ -240,6 +240,7 @@ class NativeInterop(unittest.TestCase):
             paged.write_text((examples / "ruby.gsl").read_text().replace("102mm 56mm;", "102mm 16mm; paginate:true;"))
             pdf = Path(tmp) / "reader.pdf"
             for src, expected in (
+                (examples / "platform.gsl", ["出発案内 قطار GSL 42 إلى دبي Train GSL 42 to دبي רכבת GSL 42 לדובאי"]),
                 (examples / "greetings.gsl", ["世界せかいの言葉で挨拶する。 アラビア語ではمَرْحَبًا、 ヘブライ語ではשָׁלוֹם、 英語ではHello。"]),
                 (examples / "transit.gsl", ["東京とうきょう駅を08:30に出発。Hikariの窓から見える富士山は、まだ雪をかぶっている。次は京都きょうと。"]),
                 (examples / "waves.gsl", ["海辺うみべの町に朝が来た。遠くから聞こえる波の音に耳を澄ます。白波しらなみが砂浜に小さな貝殻を残して、ゆっくりと引いていく。"]),
@@ -261,18 +262,23 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len(doc.pages), len(expected))
                     layouts.append([(g.id, round(g.x_mm, 4), round(g.y_mm, 4))
                                     for f in frames for g in f.children])
-                    if src.name in ("transit.gsl", "greetings.gsl"):
+                    rotated = {
+                        "transit.gsl": [("08:30", "ja"), ("Hikari", "en")],
+                        "greetings.gsl": [("مَرْحَبًا", "ar"), ("שָׁלוֹם", "he"), ("Hello", "en")],
+                        "platform.gsl": [("قطار GSL 42 إلى دبي", "ar"), ("Train GSL 42 to دبي", "en"),
+                                         ("רכבת GSL 42 לדובאי", "he")],
+                    }.get(src.name, [])
+                    modes = {label: "/RlTb" if lang in ("ar", "he") else "/LrTb" for label, lang in rotated}
+                    if rotated:
                         sideways = [g for g in frames[0].children if abs(g.rotate_deg) == 90]
-                        labels = ["08:30", "Hikari"] if src.name == "transit.gsl" else ["مَرْحَبًا", "שָׁלוֹם", "Hello"]
-                        self.assertEqual([g.content for g in sideways], labels)
-                        if src.name == "greetings.gsl":
-                            self.assertEqual([(g.rotate_deg, g.direction, g.language) for g in sideways[:2]],
-                                             [(-90, "rtl", "ar"), (-90, "rtl", "he")])
-                        self.assertEqual(sideways[-1].language, "en")
+                        self.assertEqual([(g.content, g.language or frames[0].language) for g in sideways], rotated)
+                        for g in sideways:
+                            rtl = modes[g.content] == "/RlTb"
+                            self.assertEqual((g.rotate_deg, g.direction), (-90, "rtl") if rtl else (90, "ltr"))
                         if shutil.which("pdftotext"):
                             result = ET.fromstring(subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"]))
-                            words = {w.text: w.attrib for w in result.iter() if w.tag.endswith("}word")}
-                            for label in labels:
+                            words = {w.text.strip(): w.attrib for w in result.iter() if w.tag.endswith("}word")}
+                            for label in modes:
                                 box = words[label]
                                 width = float(box["xMax"]) - float(box["xMin"])
                                 height = float(box["yMax"]) - float(box["yMin"])
@@ -294,10 +300,9 @@ class NativeInterop(unittest.TestCase):
                         elif isinstance(obj, dict):
                             if obj.get("/S") == "/Span":
                                 readings[obj.raw_get("/Pg").idnum] += obj["/ActualText"]
-                                if obj["/ActualText"] in ("مَرْحَبًا", "שָׁלוֹם"):
-                                    self.assertEqual(obj["/A"]["/WritingMode"], "/RlTb")
-                                if obj["/ActualText"] in ("08:30", "Hikari", "Hello"):
-                                    self.assertEqual(obj["/A"]["/WritingMode"], "/LrTb")
+                                label = obj["/ActualText"].strip()
+                                if label in modes:
+                                    self.assertEqual(obj["/A"]["/WritingMode"], modes[label])
                             collect(obj.get("/K"))
 
                     collect(reader.trailer["/Root"]["/StructTreeRoot"])

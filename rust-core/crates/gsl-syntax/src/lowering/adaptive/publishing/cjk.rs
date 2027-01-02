@@ -14,6 +14,10 @@ struct Unit {
     reading: Vec<String>,
 }
 
+fn hard_break(g: &str) -> bool {
+    matches!(g, "\n" | "\r" | "\r\n" | "\u{85}" | "\u{2028}" | "\u{2029}")
+}
+
 impl Unit {
     fn advance(&self, em: f64) -> f64 {
         self.sideways.as_ref().map_or_else(
@@ -24,10 +28,7 @@ impl Unit {
             / 2.
     }
     fn newline(&self) -> bool {
-        matches!(
-            self.base[0].as_str(),
-            "\n" | "\r" | "\r\n" | "\u{85}" | "\u{2028}" | "\u{2029}"
-        )
+        hard_break(&self.base[0])
     }
     fn can_follow(&self, previous: &Self) -> bool {
         !"」』）］】〉》〕。、！？：；ーぁぃぅぇぉっゃゅょァィゥェォッャュョ"
@@ -39,8 +40,8 @@ impl Unit {
 
 fn orientation<'a>(node: &'a NodeAst, default: &'a str) -> Result<&'a str, String> {
     match get(&node.props, "text-orientation").unwrap_or(default) {
-        value @ ("mixed" | "upright" | "sideways") => Ok(value),
-        _ => Err("Expected text-orientation: upright, mixed or sideways".into()),
+        value @ ("mixed" | "upright" | "sideways" | "sideways-phrase") => Ok(value),
+        _ => Err("Expected text-orientation: upright, mixed, sideways or sideways-phrase".into()),
     }
 }
 
@@ -65,7 +66,11 @@ fn word_direction(g: &str) -> Option<&'static str> {
 // An internal connector belongs to the same shaped word as its neighbours.
 fn sideways_end(base: &[String], start: usize, orientation: &str) -> Option<usize> {
     let mut i = start + 1;
-    if orientation == "sideways" && !base[start].trim().is_empty() {
+    if orientation == "sideways-phrase" && !hard_break(&base[start]) {
+        while i < base.len() && !hard_break(&base[i]) {
+            i += 1;
+        }
+    } else if orientation == "sideways" && !base[start].trim().is_empty() {
         while i < base.len() && !base[i].trim().is_empty() {
             i += 1;
         }
@@ -354,7 +359,7 @@ fn compose(
             return Err("Too many CJK glyphs".into());
         }
         if let Some(value) = get(&span.props, "ruby") {
-            if orient == "sideways" {
+            if matches!(orient, "sideways" | "sideways-phrase") {
                 return Err("Use upright or mixed orientation for ruby".into());
             }
             let ruby = crate::string_content(value);
@@ -823,6 +828,28 @@ mod tests {
         ] {
             assert!(compile(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn sideways_phrase_pagination() {
+        let story = r#"@version 0.8; document d {page p {
+            text t {size:5mm 42mm; font-size:5mm; font-family:"DejaVu Sans";
+            writing-mode:vertical-rl; text-orientation:sideways-phrase; paginate:true;
+            content:"قطار GSL 42 Train 42 دبي";}
+        }}"#;
+        let doc = crate::parse_document(story).unwrap();
+        assert_eq!(doc.pages.len(), 2);
+        let mut phrases = doc
+            .pages
+            .iter()
+            .flat_map(|p| &p.layers[0].nodes[0].children);
+        for (label, rotation) in [("قطار GSL 42", "-90deg"), ("Train 42 دبي", "90deg")] {
+            let phrase = phrases.next().unwrap();
+            assert_eq!(content(phrase), label);
+            assert_eq!(get(&phrase.props, "rotate"), Some(rotation));
+        }
+        assert!(phrases.next().is_none());
+        assert!(crate::parse_document(&story.replace("42mm", "10mm")).is_err());
     }
 
     #[test]

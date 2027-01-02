@@ -476,7 +476,7 @@ const advanced = (() => {
         ...fontFields(b),
         ["optical-margin", "Optical margins", ["", "none", "auto"], raw(b, "optical-margin")],
         ["text-justify", "Justification method", ["", "inter-word", "kashida"], raw(b, "text-justify")],
-        ["text-orientation", "Vertical text orientation", ["", "upright", "mixed", "sideways"], raw(b, "text-orientation")],
+        ["text-orientation", "Vertical text orientation", ["", "upright", "mixed", "sideways", "sideways-phrase"], raw(b, "text-orientation")],
         ["writing-mode", "Writing mode", ["", "horizontal-tb", "vertical-rl", "vertical-lr"], raw(b, "writing-mode")],
         ["text-wrap", "Line wrapping", ["", "normal", "balance"], raw(b, "text-wrap")],
         ["hyphens", "Hyphenation", ["", "manual", "auto"], raw(b, "hyphens")],
@@ -1088,7 +1088,7 @@ const advanced = (() => {
   function spanSettings(b) {
     requireThat(b && !locked(b), "Unlock this span before editing.");
     const fields = [
-      ["text-orientation", "Vertical orientation (blank inherits)", ["", "upright", "mixed", "sideways"], raw(b, "text-orientation")],
+      ["text-orientation", "Vertical orientation (blank inherits)", ["", "upright", "mixed", "sideways", "sideways-phrase"], raw(b, "text-orientation")],
       ["ruby", "Ruby reading (CJK text)", "text", raw(b, "ruby").slice(1, -1)],
       ["footnote", "Footnote (requires a footnotes frame, blank removes)", "text", raw(b, "footnote").slice(1, -1)],
       ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],

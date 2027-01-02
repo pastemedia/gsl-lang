@@ -1,0 +1,18 @@
+@version 0.8;
+document platform {
+  size: 96mm 116mm;
+  page station {
+    rect paper { at: 0mm 0mm; size: 96mm 116mm; fill: #f8f4eb; }
+    rect line { at: 80mm 12mm; size: 1mm 92mm; fill: #b44029; }
+    text story {
+      at: 14mm 12mm; size: 60mm 92mm;
+      font-family: "Noto Sans CJK JP"; font-size: 6mm; line-height: 2;
+      language: "ja"; writing-mode: vertical-rl; text-orientation: sideways-phrase;
+      fill: #193d51;
+      span title { content: "出発案内 "; text-orientation: upright; }
+      span arabic { content: "قطار GSL 42 إلى دبي "; font-family: "DejaVu Sans"; language: "ar"; fill: #a63c25; }
+      span english { content: "Train GSL 42 to دبي "; font-family: "DejaVu Sans"; language: "en"; }
+      span hebrew { content: "רכבת GSL 42 לדובאי"; font-family: "DejaVu Sans"; language: "he"; fill: #a63c25; }
+    }
+  }
+}

@@ -989,9 +989,9 @@
     "text-orientation": {
       "type": "enum",
       "applies_to": ["text", "span"],
-      "values": ["upright", "mixed", "sideways"],
+      "values": ["upright", "mixed", "sideways", "sideways-phrase"],
       "default": "upright",
-      "description": "Orient words within vertical text columns",
+      "description": "Orient words or phrases within vertical text columns",
       "inherited": false
     },
     "writing-mode": {

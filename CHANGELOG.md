@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added `text-orientation: sideways-phrase` in Rust, Python and Studio. A vertical column can now keep a mixed-direction phrase together through pagination and tagged PDF export. Try Platform in Studio.
 - Added automatic right-to-left word shaping in vertical columns, span direction overrides and matching selection and reading direction in tagged PDFs. Try Greetings in Studio.
 - Added `text-orientation` for mixed and sideways words in vertical frames and spans. Both engines preserve words across column breaks and align PDF selection with rotated text. Try Transit in Studio.
 - Added wrapping around sibling artwork for vertical CJK and horizontal ruby text in Rust, Python and Studio. The Waves example keeps base characters and readings clear of a curved path.
