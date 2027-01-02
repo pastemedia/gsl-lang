@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GSL Studio v0.2 — Interactive Graphic Styling Language IDE</title>
+<title>GSL Studio v0.8 — Interactive Graphic Styling Language IDE</title>
 <style>
   :root {
     --bg: #0f172a;
@@ -189,6 +189,8 @@
     font-family: inherit;
   }
   .diag-item.error { border-left-color: var(--err); }
+  #artboardControls input { vertical-align: middle; accent-color: var(--accent); }
+  #artVariant { background: var(--bg); color: var(--text); padding: 4px; border: 1px solid var(--border); }
   .diag-item.warning { border-left-color: var(--warn); }
 </style>
 </head>
@@ -196,7 +198,7 @@
 <header>
   <div class="brand">
     <span>GSL Studio</span>
-    <span class="badge">v0.6 • AI &amp; Print IDE</span>
+    <span class="badge">v0.8 • AI &amp; Print IDE</span>
   </div>
   <div class="toolbar">
     <select id="templateSelect" title="Load GSL template">
@@ -263,6 +265,11 @@
         <button class="tab" data-view="critique">AI Critique</button>
       </div>
       <span id="preflightBadge" style="color:var(--ok);font-weight:600;">PREFLIGHT PASS</span>
+    </div>
+    <div class="pane-header" id="artboardControls">
+      <label>Variant <input id="artVariant" placeholder="Default" size="12"></label>
+      <label>Time <input id="artTime" type="range" min="0" max="10" step="0.05" value="0">
+        <output id="artSeconds">0.00 s</output></label>
     </div>
     <div id="previewWrap" class="preview-wrap">
       <div id="canvasFrame" class="canvas-frame"></div>
@@ -700,17 +707,46 @@ document.querySelectorAll(".tab").forEach(btn => {
   btn.addEventListener("click", () => showTab(btn.dataset.view));
 });
 
+const variantInput = document.getElementById("artVariant");
+const timeInput = document.getElementById("artTime");
+let previewRequest = 0;
+let renderedSource = null;
+let renderedRevision = null;
+const framePositions = new Map();
+variantInput.addEventListener("change", compileViaServerOrOffline);
+timeInput.addEventListener("input", () => {
+  document.getElementById("artSeconds").value = Number(timeInput.value).toFixed(2) + " s";
+  compileViaServerOrOffline();
+});
 async function compileViaServerOrOffline() {
+  const request = ++previewRequest;
+  const snapshot = editor.value;
+  const variant = variantInput.value.trim();
+  const seconds = Number(timeInput.value);
+  renderedSource = null;
   if (location.protocol.startsWith("http")) {
     try {
       const r = await fetch("/api/compile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: editor.value }),
+        body: JSON.stringify({ source: snapshot, variant, time: seconds }),
       });
-      if (r.ok) {
-        const j = await r.json();
-        if (j.ok && j.svg) {
+      const j = await r.json();
+      if (request !== previewRequest || snapshot !== editor.value) return;
+      if (!r.ok || !j.ok) {
+        statusText.textContent = j.diagnostics?.[0]?.message || j.error || "Compilation failed";
+        preflightBadge.textContent = "CHECK SOURCE";
+        return;
+      }
+      if (j.svg) {
+          renderedRevision = j.revision;
+          renderedSource = snapshot;
+          framePositions.clear();
+          function indexFrame(n) {
+            framePositions.set(n.id, n.geometry);
+            (n.children || []).forEach(indexFrame);
+          }
+          j.gir.document.pages[0].layers.forEach(l => l.nodes.forEach(indexFrame));
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
           girOut.textContent = JSON.stringify(j.gir, null, 2);
@@ -723,10 +759,9 @@ async function compileViaServerOrOffline() {
           preflightBadge.style.color = "var(--ok)";
           statusText.textContent = `Live GSL Compiler • '${j.document_id}' (${j.warnings.length} warning(s))`;
           return;
-        }
       }
     } catch (_) {
-      // Fallback to offline browser parser below
+      if (request !== previewRequest) return;
     }
   }
   compileAndRender();
@@ -741,7 +776,7 @@ editor.addEventListener("input", () => {
   pushHistory(editor.value);
   compileViaServerOrOffline();
 });
-chkGuides.addEventListener("change", compileAndRender);
+chkGuides.addEventListener("change", compileViaServerOrOffline);
 
 document.getElementById("btnUndo").addEventListener("click", () => {
   if (historyIdx > 0) {
@@ -864,14 +899,15 @@ document.getElementById("btnAiCritique").addEventListener("click", async () => {
 // Interactive click-to-drag SVG node repositioning (persists back to .gsl via /api/patch)
 function attachCanvasDrag() {
   const svg = canvasFrame.querySelector("svg");
-  if (!svg) return;
+  if (!svg || svg.dataset.dragBound || variantInput.value.trim() || Number(timeInput.value)) return;
+  svg.dataset.dragBound = "true";
   let dragState = null;
 
-  function clientToSvgMm(evt) {
+  function clientToSvgMm(evt, el) {
     const pt = svg.createSVGPoint();
     pt.x = evt.clientX;
     pt.y = evt.clientY;
-    const ctm = svg.getScreenCTM();
+    const ctm = el.parentElement.getScreenCTM();
     if (!ctm) return { x: 0, y: 0 };
     return pt.matrixTransform(ctm.inverse());
   }
@@ -883,29 +919,37 @@ function attachCanvasDrag() {
     el.addEventListener("pointerdown", evt => {
       if (evt.button !== 0) return;
       evt.stopPropagation();
-      const start = clientToSvgMm(evt);
-      const bx = parseFloat(el.getAttribute("x") ?? el.getAttribute("cx") ?? "0") || 0;
-      const by = parseFloat(el.getAttribute("y") ?? el.getAttribute("cy") ?? "0") || 0;
-      dragState = { source: editor.value, id, el, startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
+      const start = clientToSvgMm(evt, el);
+      const frame = framePositions.get(id);
+      if (!frame || renderedSource !== editor.value) return;
+      const bx = frame.x_mm, by = frame.y_mm;
+      dragState = { source: editor.value, revision: renderedRevision, id, el, transform: el.getAttribute("transform") || "",
+                    startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
       el.setPointerCapture(evt.pointerId);
       el.style.cursor = "grabbing";
     });
     el.addEventListener("pointermove", evt => {
       if (!dragState || dragState.el !== el) return;
-      const p = clientToSvgMm(evt);
+      const p = clientToSvgMm(evt, el);
       const dx = p.x - dragState.startX;
       const dy = p.y - dragState.startY;
       dragState.curX = Math.round((dragState.origX + dx) * 2) / 2; // 0.5mm snap
       dragState.curY = Math.round((dragState.origY + dy) * 2) / 2;
-      el.setAttribute("transform", `translate(${dragState.curX - dragState.origX}, ${dragState.curY - dragState.origY})`);
+      el.setAttribute("transform", `translate(${dragState.curX - dragState.origX}, ${dragState.curY - dragState.origY}) ${dragState.transform}`);
       statusText.textContent = `Moving '${dragState.id}' -> ${dragState.curX.toFixed(1)}mm ${dragState.curY.toFixed(1)}mm`;
+    });
+    el.addEventListener("pointercancel", () => {
+      if (dragState?.el !== el) return;
+      el.setAttribute("transform", dragState.transform);
+      el.style.cursor = "grab";
+      dragState = null;
     });
     el.addEventListener("pointerup", async evt => {
       if (!dragState || dragState.el !== el) return;
       const st = dragState;
       dragState = null;
       el.style.cursor = "grab";
-      el.removeAttribute("transform");
+      el.setAttribute("transform", st.transform);
       if (Math.abs(st.curX - st.origX) < 0.25 && Math.abs(st.curY - st.origY) < 0.25) return;
       if (!location.protocol.startsWith("http")) return;
       try {
@@ -913,17 +957,15 @@ function attachCanvasDrag() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            source: st.source,
+            source: st.source, expected_revision: st.revision,
             patches: [{ op: "set-prop", node_id: st.id, property: "at", value: `${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm` }],
           }),
         });
         const j = await r.json();
-        if (editor.value === st.source && j.ok && j.source) {
+        if (renderedRevision === st.revision && editor.value === st.source && j.ok && j.source) {
           editor.value = j.source;
           pushHistory(editor.value);
-          lastSvg = j.svg;
-          canvasFrame.innerHTML = lastSvg;
-          attachCanvasDrag();
+          await compileViaServerOrOffline();
           statusText.textContent = `Moved '${st.id}' -> at: ${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm`;
         }
       } catch (_) {}

@@ -42,6 +42,14 @@ class Layout(unittest.TestCase):
         a, b = row("wrap: wrap; rect a {size: 80mm 10mm;} rect b {size: 40mm 10mm;}")
         self.assertEqual((b.x_mm, b.y_mm), (0, 14))
 
+    def test_nested_flex_inside_auto_sized_grid_cell(self):
+        group = compile_nodes("""group grid {
+            size: 100mm 60mm; layout: grid; columns: 1fr 1fr; rows: 1fr;
+            group cell {layout: flex; justify: end; align: center; rect mark {size: 5mm 10mm;}}
+        }""")[0]
+        mark = group.children[0].children[0]
+        self.assertEqual((mark.x_mm, mark.y_mm), (45, 25))
+
     def test_grid_tracks(self):
         group = compile_nodes("""group grid {
             size: 100mm 60mm; layout: grid; columns: 12mm 1fr 2fr; gap: 2mm;
@@ -76,3 +84,103 @@ class Layout(unittest.TestCase):
         self.assertEqual(grid.children[2].y_mm, 53.5)
         with self.assertRaises(GSLError):
             GSLProject.open(ART, variant="missing").compile()
+
+
+class Publishing(unittest.TestCase):
+    def test_linked_story(self):
+        story = "One two three four five six seven eight nine ten eleven twelve."
+        source = '''@version 0.8; document d {size: 100mm 60mm;
+            page p {text a {size: 32mm 5mm; font-size: 10pt; overflow: error;
+                content: "STORY"; next-frame: b;}}
+            page q {text b {width: 70mm; height: auto;}}
+        }'''.replace("STORY", story)
+        a, b = [p.layers[0].nodes[0] for p in GSLProject(source).compile(True).pages]
+        self.assertEqual(len(a.wrapped_lines), 1)
+        self.assertTrue(b.content)
+        self.assertEqual(a.content + " " + b.content, story)
+        self.assertGreater(b.h_mm, 0)
+
+    def test_invalid_threads(self):
+        for other in ("", "text b {content: \"busy\";}", "text b {next-frame: a;}"):
+            with self.subTest(other=other), self.assertRaises(GSLError):
+                compile_nodes("text a {size: 20mm 10mm; next-frame: b;} " + other)
+
+    def test_columns_preserve_text(self):
+        story = "A short line and then several longer words to flow across both columns."
+        group = compile_nodes('text story {width: 65mm; height: auto; columns: 2; column-gap: 5mm; '
+                              'content: "' + story + '";}')[0]
+        a, b = group.children
+        self.assertEqual((a.w_mm, b.x_mm), (30, 35))
+        self.assertEqual(a.content + " " + b.content, story)
+        self.assertLessEqual(abs(len(a.wrapped_lines) - len(b.wrapped_lines)), 1)
+
+    def test_rich_spans(self):
+        group = compile_nodes('''text title {width: 80mm; height: auto; font-size: 14pt;
+            span intro {content: "Hello ";}
+            span brand {content: "Studio"; font-weight: 700; fill: #ff0000; font-features: "liga=1";}
+        }''')[0]
+        intro, brand = group.children
+        self.assertEqual(brand.font_weight, 700)
+        self.assertEqual(brand.font_features, "liga=1")
+        self.assertGreater(brand.x_mm, intro.w_mm)
+        self.assertEqual(brand.fill.to_rgb_tuple(), (255, 0, 0))
+
+
+class Vector(unittest.TestCase):
+    def test_compound_fill_and_clip(self):
+        import subprocess
+        from PIL import Image
+        import xml.etree.ElementTree as ET
+
+        job = GSLProject("""@version 0.8; document d {size:60mm 40mm;page p {
+            group g { combine:difference; fill:#000000; rect outer {size:20mm 20mm;}
+                circle hole {at:10mm 10mm;radius:5mm;} }
+            mask m {at:30mm 0mm; circle boundary {at:10mm 10mm;radius:8mm;}
+                rect art {size:20mm 20mm;fill:#000000;} }
+        }}""")
+        doc = GIRDocument.from_json(job.compile(True).to_json())
+        self.assertTrue(doc.pages[0].layers[0].nodes[1].clip_d)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            job.render_png(root / "art.png", ppi=254)
+            pdf = job.export_pdf(root / "art.pdf", crop_marks=False)
+            svg = ET.parse(job.export_svg(root / "art.svg"))
+            self.assertIsNotNone(svg.find(".//{*}clipPath"))
+            subprocess.run(["pdftoppm", "-singlefile", "-png", "-r", "254", str(pdf),
+                            str(root / "proof")], check=True)
+            for name in ("art.png", "proof.png"):
+                with self.subTest(name=name), Image.open(root / name) as image:
+                    self.assertEqual([image.getpixel((x, 100))[0] < 60 for x in (20, 100, 310, 400)],
+                                     [True, False, False, True])
+
+
+class Timeline(unittest.TestCase):
+    def test_sampling_and_animation(self):
+        from PIL import Image
+        from gsl.studio_server import process_api_request
+
+        path = ART.with_name("motion.gsl")
+        job = GSLProject.open(path)
+        frame = job.at_time(1).gir
+        band = frame.pages[0].layers[0].nodes[1].children[0]
+        self.assertEqual(band.x_mm, 34)
+        status, response = process_api_request("/api/compile", {"source": job.source, "time": 1})
+        self.assertEqual(status, 200)
+        self.assertIn('x="34.0000"', response["svg"])
+        self.assertEqual(process_api_request("/api/compile", {"source": job.source, "time": -1})[0], 400)
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "motion.gif"
+            self.assertEqual(main(["animate", str(path), "--fps", "4", "--duration", "2", "--out", str(out)]), 0)
+            with Image.open(out) as image:
+                self.assertGreater(image.n_frames, 2)
+                self.assertEqual(image.info["loop"], 0)
+            prior = out.read_bytes()
+            with self.assertRaises(GSLError):
+                job.animate(out, 10, fps=200)
+            self.assertEqual(out.read_bytes(), prior)
+
+    def test_mixed_units(self):
+        rect = compile_nodes('rect box {size: tween(1in, 40mm, 1, 3) 2mm;}')[0]
+        self.assertEqual(rect.w_mm, 25.4)
+        with self.assertRaises(GSLError):
+            compile_nodes('rect box {size: tween(2mm, 4deg, 0, 1) 5mm;}')

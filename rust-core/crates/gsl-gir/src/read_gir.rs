@@ -95,6 +95,9 @@ fn node(v: &Value) -> Result<NodeAst, String> {
     }
     let g = &v["geometry"];
     let mut props = styles(v);
+    if let Some(clip) = v["clip_d"].as_str() {
+        props.push(field("@clip", clip));
+    }
     if matches!(kind, "qrcode" | "barcode") {
         let expected = if kind == "qrcode" { "qr" } else { "code128" };
         if v["code"]["type"] != expected {
@@ -194,6 +197,12 @@ fn node(v: &Value) -> Result<NodeAst, String> {
     }
     if kind == "text" {
         let t = &v["text"];
+        if let Some(lines) = t["wrapped_lines"].as_array() {
+            let text = lines.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+            if !text.is_empty() {
+                props.push(field("@lines", text.join("\n")));
+            }
+        }
         props.push(field(
             "content",
             format!(

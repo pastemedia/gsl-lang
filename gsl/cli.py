@@ -83,9 +83,10 @@ def _load_gir(
     strict: bool = False,
     variables: Optional[Dict[str, str]] = None,
     variant: Optional[str] = None,
+    time_seconds: float = 0.,
 ):
-    if variant and (html_path or svg_path or not source_path or Path(source_path).suffix.lower() == ".gir"):
-        raise GSLError([Diagnostic("GSL-VARIANT-002", "error", "Variants require GSL source")])
+    if (variant or time_seconds) and (html_path or svg_path or not source_path or Path(source_path).suffix.lower() == ".gir"):
+        raise GSLError([Diagnostic("GSL-VARIANT-002", "error", "Variants and time sampling require GSL source")])
     if html_path:
         hp = Path(html_path).resolve()
         if not hp.exists():
@@ -115,7 +116,7 @@ def _load_gir(
 
     source = p.read_text(encoding="utf-8") if p.is_file() else None
     mod = parse_file(p, source=source)
-    comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables, variant=variant)
+    comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables, variant=variant, time_seconds=time_seconds)
     gir = comp.compile(mod, raw_source=source)
     return gir, comp.diagnostics
 
@@ -223,7 +224,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--out", required=True)
 
     for command in (p_chk, p_cmp, p_exp, p_ren, p_pre, p_imp):
+        command.add_argument("--time", type=float, default=0., help="Sample timeline in seconds")
         command.add_argument("--variant", help="Apply a named GSL artboard variant")
+
+    animation = sub.add_parser("animate", help="Render a looping GIF from GSL source")
+    animation.add_argument("input")
+    animation.add_argument("--duration", type=float, required=True)
+    animation.add_argument("--fps", type=int, default=12)
+    animation.add_argument("--ppi", type=float, default=96.)
+    animation.add_argument("--variant")
+    animation.add_argument("--page", type=int, default=0)
+    animation.add_argument("--out", required=True)
 
     p_sep = sub.add_parser("separate", help="Generate CMYK + Spot separation plates and TAC ink heatmap")
     p_sep.add_argument("input")
@@ -292,7 +303,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "check":
-            gir, diags = _load_gir(args.input, variant=args.variant, strict=args.strict)
+            gir, diags = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict)
             if args.as_json:
                 print(json.dumps({"status": "ok", "document_id": gir.id, "diagnostics": [d.to_dict() for d in diags]}, indent=2, ensure_ascii=False))
             else:
@@ -312,7 +323,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "compile":
-            gir, diags = _load_gir(args.input, variant=args.variant, html_path=args.html, style_path=args.style, svg_path=args.svg, strict=args.strict, variables=_parse_kv_vars(args.var))
+            gir, diags = _load_gir(args.input, variant=args.variant, time_seconds=args.time, html_path=args.html, style_path=args.style, svg_path=args.svg, strict=args.strict, variables=_parse_kv_vars(args.var))
             out = Path(args.out)
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(gir.to_json(indent=2), encoding="utf-8")
@@ -320,8 +331,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Compiled GIR v{gir.gir_version} -> {out}")
             return int(ExitCode.SUCCESS)
 
+        if args.command == "animate":
+            from .sdk import GSLProject
+            job = GSLProject.open(args.input, variant=args.variant)
+            job.animate(args.out, args.duration, fps=args.fps, ppi=args.ppi, page_index=args.page)
+            return int(ExitCode.SUCCESS)
+
         if args.command == "render":
-            gir, _ = _load_gir(args.input, variant=args.variant, variables=_parse_kv_vars(args.var))
+            gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time, variables=_parse_kv_vars(args.var))
             notices = []
             try:
                 out, (pw, ph) = render_raster(
@@ -334,7 +351,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "export":
-            gir, _ = _load_gir(args.input, variant=args.variant, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
+            gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
             if args.pdfx_validator and args.format != "pdf":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "PDF/X validation requires PDF output")])
             if args.format == "svg":
@@ -353,7 +370,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "preflight":
-            gir, _ = _load_gir(args.input, variant=args.variant)
+            gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time)
             kwargs = {}
             if args.profile:
                 prof_data = json.loads(Path(args.profile).read_text(encoding="utf-8"))
@@ -406,7 +423,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "impose":
-            gir, _ = _load_gir(args.input, variant=args.variant, strict=args.strict)
+            gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict)
             if args.mode == "step-and-repeat":
                 summary = impose_step_and_repeat(
                     gir,

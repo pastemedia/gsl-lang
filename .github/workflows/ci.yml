@@ -40,6 +40,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Check WebAssembly bindings
+        working-directory: rust-core
+        run: cargo check --locked --target wasm32-unknown-unknown -p gsl-ffi
       - name: Test Rust Workspace
         working-directory: rust-core
         run: cargo test --workspace --locked

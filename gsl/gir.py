@@ -106,6 +106,7 @@ class GIRNode:
     to_x_mm: float = 0.0
     to_y_mm: float = 0.0
     path_d: str = ""
+    clip_d: str = ""
     # Text fields
     content: str = ""
     font_family: str = "Noto Sans"
@@ -186,6 +187,8 @@ class GIRNode:
             d["radius_mm"] = round(self.radius_mm, 6)
         if self.kind == "line":
             d["to_mm"] = [round(self.to_x_mm, 6), round(self.to_y_mm, 6)]
+        if self.clip_d:
+            d["clip_d"] = self.clip_d
         if self.kind == "path":
             d["d"] = self.path_d
         if self.kind in ("qrcode", "barcode"):
@@ -274,6 +277,7 @@ class GIRNode:
             to_x_mm=to_mm[0],
             to_y_mm=to_mm[1],
             path_d=d.get("d", ""),
+            clip_d=d.get("clip_d", ""),
             content=text.get("content", ""),
             direction=text.get("direction", "auto"),
             font_features=text.get("font_features", ""),

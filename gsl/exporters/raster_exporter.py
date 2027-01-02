@@ -16,13 +16,13 @@ from .image_render import image_path, render_image
 from ..typography import shaped, raster
 
 import math
-import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import List, Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, features as pil_features
+from ..vector import commands, path_mask
+from PIL import ImageChops, Image, ImageDraw, ImageFilter, ImageFont, features as pil_features
 
 _HAS_RAQM = bool(pil_features.check("raqm"))
 
@@ -32,101 +32,6 @@ from ..diagnostics import Diagnostic, ExitCode, GSLError
 from ..preflight import check_page_codes, validate_resolution
 from ..gir import GIRDocument, GIRGradient, GIRNode, GIRPage
 from ..units import Length, mm_to_px_float, page_pixel_dimensions
-
-
-_PATH_TOKEN_RE = re.compile(r"[MLHVCQZmlhvcqz]|-?\d+(?:\.\d+)?")
-
-
-def _parse_simple_polygon_mm(d: str, ox: float, oy: float) -> List[Tuple[float, float]]:
-    """Parse SVG path data including M/L/H/V/Z and cubic (C/c) / quadratic (Q/q) Bezier curves."""
-    tokens = _PATH_TOKEN_RE.findall(d)
-    pts: List[Tuple[float, float]] = []
-    cmd = ""
-    cx, cy = 0.0, 0.0
-    i = 0
-
-    def sample_cubic(p0, p1, p2, p3, steps=16):
-        for s in range(1, steps + 1):
-            t = s / steps
-            u = 1.0 - t
-            x = u**3 * p0[0] + 3 * u**2 * t * p1[0] + 3 * u * t**2 * p2[0] + t**3 * p3[0]
-            y = u**3 * p0[1] + 3 * u**2 * t * p1[1] + 3 * u * t**2 * p2[1] + t**3 * p3[1]
-            pts.append((ox + x, oy + y))
-
-    def sample_quad(p0, p1, p2, steps=12):
-        for s in range(1, steps + 1):
-            t = s / steps
-            u = 1.0 - t
-            x = u**2 * p0[0] + 2 * u * t * p1[0] + t**2 * p2[0]
-            y = u**2 * p0[1] + 2 * u * t * p1[1] + t**2 * p2[1]
-            pts.append((ox + x, oy + y))
-
-    while i < len(tokens):
-        t = tokens[i]
-        if t.isalpha():
-            cmd = t
-            i += 1
-            if cmd in ("Z", "z") and pts:
-                pts.append(pts[0])
-            continue
-        if cmd in ("M", "L"):
-            cx, cy = float(tokens[i]), float(tokens[i + 1])
-            pts.append((ox + cx, oy + cy))
-            i += 2
-        elif cmd in ("m", "l"):
-            cx += float(tokens[i])
-            cy += float(tokens[i + 1])
-            pts.append((ox + cx, oy + cy))
-            i += 2
-        elif cmd == "H":
-            cx = float(tokens[i])
-            pts.append((ox + cx, oy + cy))
-            i += 1
-        elif cmd == "h":
-            cx += float(tokens[i])
-            pts.append((ox + cx, oy + cy))
-            i += 1
-        elif cmd == "V":
-            cy = float(tokens[i])
-            pts.append((ox + cx, oy + cy))
-            i += 1
-        elif cmd == "v":
-            cy += float(tokens[i])
-            pts.append((ox + cx, oy + cy))
-            i += 1
-        elif cmd == "C" and i + 5 < len(tokens):
-            p0 = (cx, cy)
-            p1 = (float(tokens[i]), float(tokens[i + 1]))
-            p2 = (float(tokens[i + 2]), float(tokens[i + 3]))
-            p3 = (float(tokens[i + 4]), float(tokens[i + 5]))
-            sample_cubic(p0, p1, p2, p3)
-            cx, cy = p3
-            i += 6
-        elif cmd == "c" and i + 5 < len(tokens):
-            p0 = (cx, cy)
-            p1 = (cx + float(tokens[i]), cy + float(tokens[i + 1]))
-            p2 = (cx + float(tokens[i + 2]), cy + float(tokens[i + 3]))
-            p3 = (cx + float(tokens[i + 4]), cy + float(tokens[i + 5]))
-            sample_cubic(p0, p1, p2, p3)
-            cx, cy = p3
-            i += 6
-        elif cmd == "Q" and i + 3 < len(tokens):
-            p0 = (cx, cy)
-            p1 = (float(tokens[i]), float(tokens[i + 1]))
-            p2 = (float(tokens[i + 2]), float(tokens[i + 3]))
-            sample_quad(p0, p1, p2)
-            cx, cy = p2
-            i += 4
-        elif cmd == "q" and i + 3 < len(tokens):
-            p0 = (cx, cy)
-            p1 = (cx + float(tokens[i]), cy + float(tokens[i + 1]))
-            p2 = (cx + float(tokens[i + 2]), cy + float(tokens[i + 3]))
-            sample_quad(p0, p1, p2)
-            cx, cy = p2
-            i += 4
-        else:
-            i += 1
-    return pts
 
 
 def _render_gradient_image(w: int, h: int, grad: GIRGradient, eff_op: float) -> Image.Image:
@@ -204,14 +109,9 @@ def _patterned_stroke(overlay, node, color, ppi, offset_x, offset_y):
         ctx.move_to(x, y)
         ctx.line_to(node.to_x_mm, node.to_y_mm)
     elif node.kind == "path":
-        points = _parse_simple_polygon_mm(node.path_d, x, y)
-        if not points:
-            return
-        ctx.move_to(*points[0])
-        for pt in points[1:]:
-            ctx.line_to(*pt)
-        if node.path_d.rstrip().lower().endswith("z"):
-            ctx.close_path()
+        operations = {"M": ctx.move_to, "L": ctx.line_to, "C": ctx.curve_to, "Z": ctx.close_path}
+        for op, coords in commands(node.path_d, x, y):
+            operations[op](*coords)
     elif node.kind == "circle":
         ctx.arc(x, y, node.radius_mm, 0, math.tau)
     elif node.kind == "ellipse":
@@ -328,12 +228,12 @@ def _draw_node(
         if stroke_rgba:
             draw.line([tx(node.x_mm), ty(node.y_mm), tx(node.to_x_mm), ty(node.to_y_mm)], fill=stroke_rgba, width=stroke_w)
     elif node.kind == "path":
-        pts_mm = _parse_simple_polygon_mm(node.path_d, node.x_mm, node.y_mm)
-        pts_px = [(tx(px), ty(py)) for px, py in pts_mm]
-        if len(pts_px) >= 3 and fill_rgba:
-            draw.polygon(pts_px, fill=fill_rgba)
-        if len(pts_px) >= 2 and stroke_rgba:
-            draw.line(pts_px, fill=stroke_rgba, width=stroke_w)
+        for color, width in ((fill_rgba, 0), (stroke_rgba, node.stroke_width_mm)):
+            if color and node.path_d:
+                mask = path_mask(node.path_d, overlay.size, tx(node.x_mm), ty(node.y_mm), ppi, width)
+                paint = Image.new("RGBA", overlay.size, color)
+                paint.putalpha(ImageChops.multiply(mask, paint.getchannel("A")))
+                overlay.alpha_composite(paint)
     elif node.kind in ("qrcode", "barcode"):
         x0, y0 = tx(node.x_mm), ty(node.y_mm)
         w_px, h_px = mm_to_px_float(node.w_mm, ppi), mm_to_px_float(node.h_mm, ppi)
@@ -399,6 +299,10 @@ def _draw_node(
     elif node.kind == "group":
         for ch in node.children:
             _draw_node(overlay, ch, base_dir, offset_x_mm - node.x_mm, offset_y_mm - node.y_mm, ppi, eff_op)
+
+        if node.clip_d:
+            mask = path_mask(node.clip_d, overlay.size, tx(node.x_mm), ty(node.y_mm), ppi)
+            overlay.putalpha(ImageChops.multiply(overlay.getchannel("A"), mask))
 
     if patterned:
         _patterned_stroke(overlay, node, patterned, ppi, offset_x_mm, offset_y_mm)

@@ -370,6 +370,7 @@ dependencies = [
  "gsl-gir",
  "gsl-syntax",
  "gsl-units",
+ "wasm-bindgen",
 ]
 
 [[package]]

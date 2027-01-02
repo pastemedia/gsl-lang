@@ -29,6 +29,16 @@ def native(command, source):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_v08_vector_mask_and_translated_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            gir = Path(folder) / "motion.gir"
+            job = GSLProject.open(ROOT / "examples/adaptive/motion.gsl").at_time(1)
+            gir.write_text(job.gir.to_json())
+            root = ET.fromstring(native("svg", gir))
+            self.assertEqual(root.find(".//*[@id='ring']").get("transform"), "translate(40,20)")
+            self.assertEqual(root.find(".//*[@id='window']").get("clip-path"), "url(#mask_window)")
+            self.assertIsNotNone(root.find(".//*[@id='mask_window']/{*}path"))
+
     def test_v08_resolved_grid_to_native_svg(self):
         with tempfile.TemporaryDirectory() as folder:
             gir = Path(folder) / "layout.gir"

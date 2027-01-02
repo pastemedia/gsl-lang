@@ -7,7 +7,7 @@ directive   = "@" IDENT { value } ( ";" | block ) ;
 node        = node_kind IDENT block ;
 node_kind   = "document" | "page" | "layer" | "group"
             | "rect" | "circle" | "ellipse" | "line" | "path"
-            | "text" | "image" | "mask" | "output" | "slot" | "instance" | "use"
+            | "text" | "image" | "mask" | "output" | "span" | "slot" | "instance" | "use"
             | "table" | "star" | "polygon" | "barcode" | "qrcode" ;
 
 rule        = selector block ;

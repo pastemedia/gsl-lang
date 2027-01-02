@@ -93,3 +93,15 @@ mod tests {
         }
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = renderGir)]
+pub fn render_gir(json: &str, page: Option<String>) -> Result<String, String> {
+    gsl_gir::gir_to_svg_page(json, page.as_deref())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = renderSource)]
+pub fn render_source(source: &str, page: Option<String>) -> Result<String, String> {
+    gsl_gir::compile_to_svg_page(source, page.as_deref())
+}

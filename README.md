@@ -43,7 +43,9 @@ python3 -m unittest discover -s tests -p native_interop.py -v
 
 See the [supported interchange subset](spec/gsl-0.7.md#native-interchange) before using these commands on other artwork.
 
-## Feature Matrix (v0.1 – v0.7)
+## Feature Matrix (v0.1 – v0.8)
+
+- **Publishing and motion** — Styled spans, linked stories, measured columns, vector combinations, clipping masks, timeline sampling, [GIF animation](examples/adaptive/motion.gsl) and a [WebAssembly renderer](sdk/wasm/README.md).
 
 - **Core Compiler & Unified GIR v0.2**: Formal EBNF grammar (`grammar/gsl.ebnf`), property registry (`spec/property_registry.json`), JSON schema (`schemas/gir.schema.json`), exact rational units (`1in = 25.4mm = 72pt = 96px`), CMYK/Lab/Spot colour model, and curated print swatches (`gsl/swatches.py`).
 - **Complete Graphic Design Primitives (v0.6)**: `linear-gradient(...)` & `radial-gradient(...)` fills (SVG, Raster, and clipped PDF `/Shading`), drop `shadow`, `blend` modes (`multiply`, `screen`, `overlay`, `darken`, `lighten` in SVG, Raster, and PDF `/ExtGState /BM`), `rotate` (`deg`/`rad`), `stroke-dasharray`/`linecap`/`linejoin`, Bézier `path` parity, `polygon`, `star`, `table`, `letter-spacing`/`text-transform`/`text-decoration`, multi-column `columns`, and vector `qrcode` + `barcode` (Code 128B) nodes.

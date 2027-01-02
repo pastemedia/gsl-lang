@@ -99,7 +99,11 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
     if path in ("/api/compile", "/api/preflight"):
         try:
             mod = parse_file(work_dir / "studio.gsl", source=source, project_root=work_dir)
-            compiler = SemanticCompiler(base_dir=work_dir)
+            variant = payload.get("variant") or None
+            seconds = payload.get("time", 0)
+            if (variant is not None and not isinstance(variant, str)) or not isinstance(seconds, (float, int)):
+                return 400, {"ok": False, "error": "Expected variant name and numeric time"}
+            compiler = SemanticCompiler(base_dir=work_dir, variant=variant, time_seconds=seconds)
             gir = compiler.compile(mod, raw_source=source)
             if path == "/api/preflight":
                 report = run_preflight(gir)

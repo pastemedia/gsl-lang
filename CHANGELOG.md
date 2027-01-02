@@ -1,6 +1,9 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added inline spans with OpenType controls, measured columns and linked text frames.
+- Added boolean paths, vector clipping, timeline sampling and GIF output. Studio supports live variants, time scrubbing and revision-checked drag edits.
+- Added WebAssembly bindings to render GIR to SVG with host fonts.
 - Added design expressions, viewport units, parent dimensions, flex and grid group layout, automatic text height, variants and component slots in the Python reference compiler.
 - Kept GIR 0.2 compatible with native SVG. See the [0.8 guide](spec/gsl-0.8.md).
 

@@ -73,7 +73,12 @@ pub(super) fn outline(
     if size <= 0. || (simple && prop_val(n, "size").is_none() && !text.contains('\n')) {
         return None;
     }
+    // WebAssembly has no system font directory. Let the SVG host shape text.
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
     let system = fonts.get_or_insert_with(FontSystem::new);
+    system.db().faces().next()?;
     let family = names
         .split(", ")
         .find(|name| {

@@ -161,3 +161,8 @@ def arrange(group, fields, compiler):
     items = [c for c in group.children if c.visible]
     if items:
         (grid if layout == "grid" else flex)(items, fields, width, height, pad, gap, compiler)
+        # Size nested containers before laying out their children.
+        for child in items:
+            nested = compiler.layout_fields.get(id(child), {})
+            if child.kind == "group" and "layout" in nested:
+                arrange(child, nested, compiler)

@@ -1,0 +1,22 @@
+@version 0.8;
+document motion {
+  size: 80mm 40mm;
+  page stage {
+    rect background { size: 80mm 40mm; fill: #163435; }
+    mask window {
+      circle aperture { at: 40mm 20mm; radius: 16mm; }
+      rect band {
+        at: tween(8mm, 60mm, 0, 2) 0mm;
+        size: 12mm 40mm;
+        fill: #edb843;
+      }
+    }
+    group ring {
+      at: 40mm 20mm;
+      combine: difference;
+      fill: #f4f0e8;
+      circle outside { radius: 17mm; }
+      circle inside { radius: 16mm; }
+    }
+  }
+}

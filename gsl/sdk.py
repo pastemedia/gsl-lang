@@ -23,7 +23,8 @@ from .separations import SeparationReport, generate_separations
 class GSLProject:
     """Ergonomic programmatic interface for compiling, patching, proofing, imposing, and exporting GSL."""
 
-    def __init__(self, source: str, base_dir: str | Path = ".", source_path: Optional[Path] = None, variables: Optional[Dict[str, str]] = None, *, variant: Optional[str] = None):
+    def __init__(self, source: str, base_dir: str | Path = ".", source_path: Optional[Path] = None, variables: Optional[Dict[str, str]] = None, *, variant: Optional[str] = None, time_seconds: float = 0.):
+        self.time_seconds = time_seconds
         self.variant = variant
         self.source = source
         self.base_dir = Path(base_dir).resolve()
@@ -36,9 +37,17 @@ class GSLProject:
         p = Path(path).resolve()
         return cls(source=p.read_text(encoding="utf-8"), base_dir=p.parent, source_path=p, variables=variables, variant=variant)
 
+    def at_time(self, seconds: float) -> "GSLProject":
+        return GSLProject(self.source, self.base_dir, self.source_path, self.variables,
+                          variant=self.variant, time_seconds=seconds)
+
+    def animate(self, out_path: str | Path, duration: float, **kwargs) -> Path:
+        from .timeline import animate
+        return animate(self, out_path, duration, **kwargs)
+
     def compile(self, strict: bool = False) -> GIRDocument:
         mod = parse_file(self.source_path or self.base_dir / "<memory>", source=self.source)
-        comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables, variant=self.variant)
+        comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables, variant=self.variant, time_seconds=self.time_seconds)
         self._gir = comp.compile(mod, raw_source=self.source)
         return self._gir
 

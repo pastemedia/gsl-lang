@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import hashlib
 import math
 from pathlib import Path
@@ -40,6 +41,7 @@ from .gir import (
     GIRShadow,
 )
 from .layout import arrange, keyword
+from .publishing import columns, inline, reject, thread_frames
 from .registry import load_property_registry
 from .swatches import PRINT_SWATCHES
 from .units import Length
@@ -58,7 +60,11 @@ class SemanticCompiler:
         strict: bool = False,
         variables: Optional[Dict[str, str]] = None,
         variant: Optional[str] = None,
+        time_seconds: float = 0.,
     ):
+        if not math.isfinite(time_seconds) or time_seconds < 0:
+            raise GSLError([Diagnostic("GSL-TIME-003", "error", "Expected nonnegative finite time")])
+        self.time_seconds = time_seconds
         self.variant = variant
         self.base_dir = Path(base_dir).resolve()
         self.strict = strict
@@ -294,12 +300,16 @@ class SemanticCompiler:
     def _layout_text_node(self, node: GIRNode) -> None:
         layout_text(node, self._error)
 
-    def remeasure(self, node: GIRNode) -> None:
+    def remeasure(self, node: GIRNode, *, final=False) -> None:
         fields = self.layout_fields.get(id(node), {})
         if node.kind == "text":
             auto = keyword(fields, "auto-height", "false", ("true", "false")) == "true"
             if auto:
                 node.h_mm = 0.
+            if not final and "next-frame" in fields:
+                if auto:
+                    reject(node, "Use a fixed height before next-frame")
+                return
             self._layout_text_node(node)
             if auto:
                 node.h_mm = len(node.wrapped_lines) * node.line_height * node.font_size_pt * 25.4 / 72
@@ -382,7 +392,10 @@ class SemanticCompiler:
         ast_node: Node,
         inherited: Dict[str, Declaration],
         local_vars: Optional[Dict[str, str]] = None,
+        *, managed=False,
     ) -> GIRNode:
+        if ast_node.kind == "span":
+            self._error("GSL-STORY-002", "Span requires a text parent", ast_node.span)
         # Handle `use <template_name> { at: ...; param: "val"; }`
         if ast_node.kind == "use":
             tpl = self.templates.get(ast_node.name)
@@ -661,7 +674,16 @@ class SemanticCompiler:
                 gn.text_columns = max(1, int(self.eval_number(decls["columns"].values[0], 1, 8, ast_node.name)))
             if "column-gap" in decls:
                 gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
-            if gn.text_columns > 1 and gn.w_mm > 0 and gn.content.strip():
+            spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
+            if spans:
+                runs = []
+                for span in spans:
+                    run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars)
+                    runs.append(run)
+                inline(gn, runs, self)
+            elif gn.text_columns > 1 and self.gsl_version == "0.8":
+                columns(gn, self)
+            elif gn.text_columns > 1 and gn.w_mm > 0 and gn.content.strip():
                 words = gn.content.split()
                 n_cols = gn.text_columns
                 gap = gn.column_gap_mm
@@ -722,12 +744,17 @@ class SemanticCompiler:
             self._inspect_image_node(gn)
 
         for item in ast_node.body:
-            if isinstance(item, Node):
-                gn.children.append(self._compile_graphic_node(item, child_inherited, local_vars))
+            if isinstance(item, Node) and not (ast_node.kind == "text" and item.kind == "span"):
+                gn.children.append(self._compile_graphic_node(
+                    item, child_inherited, local_vars, managed="layout" in decls))
 
-        if ast_node.kind == "group":
+        if ast_node.kind == "mask" or (ast_node.kind == "group" and "combine" in decls):
+            from .vector import compose
+            compose(gn, keyword(decls, "combine", None, ("union", "intersection", "difference", "xor")))
+        elif ast_node.kind == "group":
             if "layout" in decls:
-                arrange(gn, decls, self)
+                if not managed:
+                    arrange(gn, decls, self)
             else:
                 self._apply_group_flow(gn, decls)
 
@@ -983,6 +1010,7 @@ class SemanticCompiler:
                 )
             )
 
+        thread_frames(pages, self)
         for page in pages:
             seen = set()
             for layer in page.layers:

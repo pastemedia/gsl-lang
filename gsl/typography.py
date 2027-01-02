@@ -35,7 +35,7 @@ def layout(node, text):
     return ctx, line, p, pc
 
 
-def wrap(node):
+def wrap(node, *, starts=None):
     ctx, line, p, _ = layout(node, node.content)
     if node.w_mm > 0:
         line.width = min(2**31-1, round(node.w_mm * 72 / 25.4 * 131072 / node.font_size_pt))
@@ -45,6 +45,8 @@ def wrap(node):
     for index in range(line.get_line_count()):
         row = p.pango.pango_layout_get_line_readonly(line.pointer, index)
         offset = p.pango.pango_layout_line_get_start_index(row)
+        if starts is not None:
+            starts.append(offset)
         length = p.pango.pango_layout_line_get_length(row)
         result.append(data[offset:offset + length].decode().rstrip())
     node.missing_glyphs = p.pango.pango_layout_get_unknown_glyphs_count(line.pointer)

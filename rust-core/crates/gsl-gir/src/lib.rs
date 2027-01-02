@@ -167,7 +167,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
                     "circle" | "path" | "line" | "group" => (x, y),
                     _ => (x + w / 2.0, y + h / 2.0),
                 };
-                if n.kind == "group" {
+                if matches!(n.kind.as_str(), "group" | "path") {
                     group_transform.push_str(&format!(" rotate({deg:.3})"));
                 } else {
                     extra.push_str(&format!(" transform=\"rotate({:.3} {} {})\"", deg, cx, cy));
@@ -216,6 +216,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             out.push_str(&format!("{indent}<line id=\"{id}\" x1=\"{x}\" y1=\"{y}\" x2=\"{x2}\" y2=\"{y2}\"{extra} />\n"));
         }
         "path" => {
+            extra.push_str(&format!(r#" transform="{group_transform}""#));
             let d = prop_val(n, "d").unwrap_or("").trim_matches('"');
             out.push_str(&format!(
                 "{}<path id=\"{}\" d=\"{}\" fill=\"{}\"{} />\n",
@@ -334,6 +335,22 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
 "#,xml_escape(content),xml_escape(&families),xml_escape(fill)));
                 return Ok(());
             }
+            if cfg!(target_arch = "wasm32") {
+                let weight = shaping::weight(n);
+                let step = prop_val(n, "line-height").and_then(|s| s.parse::<f64>().ok()).unwrap_or(1.25) * fs_mm;
+                let (tx, anchor) = match prop_val(n, "text-align") {
+                    Some("center") => (x + w / 2., "middle"),
+                    Some("right") => (x + w, "end"),
+                    _ => (x, "start"),
+                };
+                out.push_str(&format!(r#"{indent}<text id="{id}" text-anchor="{anchor}" font-family="{}" font-size="{fs_mm}" font-weight="{weight}" fill="{}"{extra}>"#, xml_escape(&families), xml_escape(fill)));
+                for (i, line) in prop_val(n, "@lines").unwrap_or(content).split('\n').enumerate() {
+                    let ty = y + fs_mm * 0.85 + i as f64 * step;
+                    out.push_str(&format!(r#"<tspan x="{tx}" y="{ty}">{}</tspan>"#, xml_escape(line)));
+                }
+                out.push_str("</text>\n");
+                return Ok(());
+            }
             if prop_val(n, "direction") == Some("rtl") {
                 extra.push_str(" direction=\"rtl\" text-anchor=\"end\"");
             }
@@ -344,6 +361,10 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
         }
         "group" => {
             if !n.children.is_empty() {
+                if let Some(clip) = prop_val(n, "@clip") {
+                    out.push_str(&format!(r#"<clipPath id="mask_{id}"><path d="{}"/></clipPath>"#, xml_escape(clip)));
+                    extra.push_str(&format!(r#" clip-path="url(#mask_{id})""#));
+                }
                 out.push_str(&format!("{}<g id=\"{}\" transform=\"{}\"{}>\n", indent, id, group_transform, extra));
                 for ch in &n.children {
                     node_to_svg(ch, out, &format!("{}  ", indent), fonts, base)?;

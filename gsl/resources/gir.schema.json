@@ -497,6 +497,7 @@
           "minItems": 2,
           "maxItems": 2
         },
+        "clip_d": { "type": "string" },
         "d": {
           "type": "string"
         },

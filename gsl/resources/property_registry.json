@@ -175,7 +175,8 @@
         "barcode",
         "table",
         "polygon",
-        "star"
+        "star",
+        "group"
       ],
       "inherited": true,
       "default": "#000000",
@@ -191,7 +192,8 @@
         "path",
         "table",
         "polygon",
-        "star"
+        "star",
+        "group"
       ],
       "inherited": false,
       "default": "none",
@@ -207,7 +209,8 @@
         "path",
         "table",
         "polygon",
-        "star"
+        "star",
+        "group"
       ],
       "inherited": false,
       "default": "0.25mm",
@@ -1111,6 +1114,30 @@
       "inherited": false,
       "default": false,
       "description": "Fit text frame height to wrapped lines."
+    },
+    "next-frame": {
+      "type": "ident",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Continue the story in this empty text frame."
+    },
+    "combine": {
+      "type": "enum",
+      "values": [
+        "union",
+        "intersection",
+        "difference",
+        "xor"
+      ],
+      "applies_to": [
+        "group"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Combine child vector outlines."
     }
   }
 }

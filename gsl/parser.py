@@ -45,6 +45,7 @@ NODE_KINDS = frozenset(
         "use",
         "instance",
         "slot",
+        "span",
     }
 )
 

@@ -38,7 +38,7 @@ from ..image_orientation import oriented_asset
 from ..image_resolution import DEFAULT_PRESS_PPI
 from ..gir import GIRDocument, GIRNode, GIRPage, GIRPlate
 from ..units import mm_to_pt
-from .raster_exporter import _PATH_TOKEN_RE
+from ..vector import commands
 from .image_render import EFFECT_PPI, has_image_filters, image_path, render_image
 
 _REGISTERED_FONTS: Dict[str, str] = {}
@@ -131,6 +131,14 @@ def _blurred_shadow(c, node, color, opacity, x, top, width, height):
     shadow.putalpha(mask.filter(ImageFilter.GaussianBlur(sigma * scale)))
     c.setFillAlpha(1)
     c.drawImage(ImageReader(shadow), x - pad, top - height - pad, outer_w, outer_h, mask="auto")
+
+
+def _vector_path(c, data, x, top):
+    path = c.beginPath()
+    operations = {"M": path.moveTo, "L": path.lineTo, "C": path.curveTo, "Z": path.close}
+    for op, coords in commands(data):
+        operations[op](*(x + mm_to_pt(v) if i % 2 == 0 else top - mm_to_pt(v) for i, v in enumerate(coords)))
+    return path
 
 
 def _draw_node_pdf(
@@ -316,67 +324,7 @@ def _draw_node_pdf(
             y2 = trim_top_y - mm_to_pt(node.to_y_mm)
             c.line(x_pt, y_top_pt, x2, y2)
     elif node.kind == "path" and node.path_d:
-        tokens = _PATH_TOKEN_RE.findall(node.path_d)
-        p = c.beginPath()
-        cmd = ""
-        cx, cy = 0.0, 0.0
-        i = 0
-
-        def px(val: float) -> float:
-            return x_pt + mm_to_pt(val)
-
-        def py(val: float) -> float:
-            return y_top_pt - mm_to_pt(val)
-
-        while i < len(tokens):
-            t = tokens[i]
-            if t.isalpha():
-                cmd = t
-                i += 1
-                if cmd in ("Z", "z"):
-                    p.close()
-                continue
-            if cmd == "M":
-                cx, cy = float(tokens[i]), float(tokens[i + 1])
-                p.moveTo(px(cx), py(cy))
-                i += 2
-            elif cmd == "m":
-                cx += float(tokens[i]); cy += float(tokens[i + 1])
-                p.moveTo(px(cx), py(cy))
-                i += 2
-            elif cmd == "L":
-                cx, cy = float(tokens[i]), float(tokens[i + 1])
-                p.lineTo(px(cx), py(cy))
-                i += 2
-            elif cmd == "l":
-                cx += float(tokens[i]); cy += float(tokens[i + 1])
-                p.lineTo(px(cx), py(cy))
-                i += 2
-            elif cmd == "H":
-                cx = float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
-            elif cmd == "h":
-                cx += float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
-            elif cmd == "V":
-                cy = float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
-            elif cmd == "v":
-                cy += float(tokens[i]); p.lineTo(px(cx), py(cy)); i += 1
-            elif cmd == "C" and i + 5 < len(tokens):
-                x1, y1, x2, y2, x3, y3 = (float(tokens[i + k]) for k in range(6))
-                p.curveTo(px(x1), py(y1), px(x2), py(y2), px(x3), py(y3))
-                cx, cy = x3, y3
-                i += 6
-            elif cmd == "Q" and i + 3 < len(tokens):
-                qx, qy, ex, ey = (float(tokens[i + k]) for k in range(4))
-                c1x = cx + (2.0 / 3.0) * (qx - cx)
-                c1y = cy + (2.0 / 3.0) * (qy - cy)
-                c2x = ex + (2.0 / 3.0) * (qx - ex)
-                c2y = ey + (2.0 / 3.0) * (qy - ey)
-                p.curveTo(px(c1x), py(c1y), px(c2x), py(c2y), px(ex), py(ey))
-                cx, cy = ex, ey
-                i += 4
-            else:
-                i += 1
-        c.drawPath(p, stroke=int(has_stroke), fill=int(has_fill))
+        c.drawPath(_vector_path(c, node.path_d, x_pt, y_top_pt), stroke=int(has_stroke), fill=int(has_fill), fillMode=1)
     elif node.kind in ("qrcode", "barcode"):
         c.setFillColor(CMYKColor(0, 0, 0, 0, alpha=eff_op))
         c.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt, stroke=0, fill=1)
@@ -454,6 +402,8 @@ def _draw_node_pdf(
                 c.line(draw_x, ly, draw_x + str_w, ly)
             cur_y -= line_step
     elif node.kind == "group":
+        if node.clip_d:
+            c.clipPath(_vector_path(c, node.clip_d, x_pt, y_top_pt), stroke=0, fill=0, fillMode=1)
         for ch in node.children:
             _draw_node_pdf(
                 c, ch, base_dir, x_pt, y_top_pt, eff_op, font_policy,

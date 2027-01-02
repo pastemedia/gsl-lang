@@ -51,3 +51,63 @@ Define a top-level `@variant square { size: 140mm 140mm; #tiles { columns: repea
 ```
 
 Use `instance label { component: Badge; tint: red; slot icon { rect bar { size: 2mm 8mm; } } }` in a page. Slot bodies replace the default content. IDs are scoped to the instance and unknown slots fail compilation.
+
+## Publishing
+
+Use named spans in a left-to-right text frame for inline changes of weight, colour, font family, size, decoration or OpenType features. The compiler measures styled words with Pango, wraps at whitespace, and aligns their baselines. Spaces belong in the span content.
+
+```gsl
+text heading {
+  width: 85mm;
+  height: auto;
+  font-family: "DejaVu Sans";
+  span lead { content: "New "; }
+  span accent { content: "editions"; fill: #19786b; font-weight: 700; font-features: "kern=1,liga=1"; }
+}
+```
+
+Use `next-frame` to pass remaining plain text into another named empty text frame, even on another page. Each nonterminal frame requires a positive width and enough fixed height for at least one line. The final frame can use automatic height or its own overflow policy. Cycles, duplicate incoming links and nonempty targets are errors.
+
+```gsl
+page first {
+  text intro {
+    size: 40mm 12mm;
+    content: "Start the story in a narrow column and continue across the page turn.";
+    next-frame: continuation;
+  }
+}
+page second {
+  text continuation { width: 50mm; height: auto; }
+}
+```
+
+For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and specify a width. GSL 0.8 distributes measured lines across columns. Earlier documents retain the legacy word-count split. Styled spans, linked stories and multi-column frames are separate composition modes. Use ordinary text frames for bidirectional paragraphs. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
+
+## Vector geometry and masks
+
+Use `combine: union`, `intersection`, `difference` or `xor` on a group with two or more outlines. Operands are processed in source order. The group supplies paint and transform. Rectangles, ellipses, circles and paths are supported. Rotate the resulting group as a unit. A `mask` takes its first child as a vector clipping outline and applies it to all remaining children. Masks use hard edges. Bitmap luminance masks are outside this implementation.
+
+```gsl
+group washer {
+  at: 30mm 30mm;
+  combine: difference;
+  fill: #19786b;
+  circle outer { radius: 20mm; }
+  circle hole { radius: 8mm; }
+}
+```
+
+## Timeline and Studio
+
+`tween(2mm, 40mm, 0, 2)` interpolates linearly from 2 to 40 mm over two seconds. Values hold at either end. Endpoints accept compatible lengths or matching numeric units. Use seconds without a unit for start and end. Sample a still at a specific time, or export a looping GIF.
+
+```sh
+gsl render examples/adaptive/motion.gsl --time 1 --out frame.png
+gsl animate examples/adaptive/motion.gsl --duration 2 --fps 12 --out motion.gif
+```
+
+In Python use `project.at_time(1).export_svg("frame.svg")` or `project.animate("motion.gif", 2, fps=12)`. The GIF writer requires a fixed canvas, 1–100 fps, at most 1200 frames and up to 100 million frame pixels in total. It stages the output before replacement.
+
+Run `gsl studio` for the reference compiler. Type a variant name and press Enter or leave the field, or scrub the preview time. Drag editable, explicitly positioned objects on the default artboard at time zero. Dragging submits a revision-checked patch and recompiles the updated source. Managed positions, generated fragments and generated instance IDs should be edited through their source declarations. The standalone offline preview retains the legacy parser.
+
+See [WebAssembly SDK](../sdk/wasm/README.md) for deployment in browsers and Node.

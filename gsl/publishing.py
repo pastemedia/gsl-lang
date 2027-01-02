@@ -1,0 +1,148 @@
+"""Compose linked text frames and inline runs into self-contained GIR nodes."""
+from dataclasses import replace
+import math
+import re
+
+from .ast_nodes import IdentValue
+from .diagnostics import Diagnostic, GSLError
+from .typography import layout, wrap
+
+
+def reject(node, message):
+    raise GSLError([Diagnostic("GSL-STORY-001", "error", message, node.source_span, node.id)])
+
+
+def line_mm(node):
+    return node.font_size_pt * node.line_height * 25.4 / 72
+
+
+def take_lines(frame, text, capacity):
+    """Split at Pango's UTF-8 line boundaries, preserving paragraph separators."""
+    frame.font_features = frame.font_features or "kern=1"
+    frame.content = text
+    starts = []
+    lines = wrap(frame, starts=starts)
+    if capacity >= len(lines):
+        return text, ""
+    data = text.encode()
+    split = starts[capacity]
+    return data[:split].decode().rstrip(" \r\n"), data[split:].decode()
+
+
+def thread_frames(pages, compiler):
+    frames = {}
+    links = {}
+    incoming = set()
+    pending = [n for p in pages for layer in p.layers for n in layer.nodes]
+    while pending:
+        frame = pending.pop()
+        pending.extend(frame.children)
+        decl = compiler.layout_fields.get(id(frame), {}).get("next-frame")
+        if frame.kind == "text":
+            frames[frame.id] = frame
+        if not decl:
+            continue
+        if (frame.kind != "text" or len(decl.values) != 1
+                or not isinstance(decl.values[0], IdentValue)):
+            reject(frame, "Expected next-frame on a plain text frame with one target ID")
+        target = decl.values[0].name
+        if target in incoming:
+            reject(frame, f"Multiple stories feed {target}")
+        incoming.add(target)
+        links[frame.id] = target
+
+    for source, target in links.items():
+        if target not in frames or frames[target].content:
+            reject(frames[source], f"Expected empty text frame {target}")
+    visited = set()
+    for head in links.keys() - incoming:
+        name = head
+        remaining = frames[name].content
+        while name in links:
+            frame = frames[name]
+            visited.add(name)
+            if frame.w_mm <= 0 or frame.h_mm <= 0 or line_mm(frame) <= 0:
+                reject(frame, "A linked frame needs a positive width, height and line spacing")
+            capacity = math.floor(frame.h_mm / line_mm(frame) + 1e-8)
+            if not capacity:
+                reject(frame, "Linked frame is shorter than one line")
+            frame.content, remaining = take_lines(frame, remaining, capacity)
+            compiler.remeasure(frame, final=True)
+            name = links[name]
+        frames[name].content = remaining
+        compiler.remeasure(frames[name], final=True)
+    for name in links.keys() - visited:
+        reject(frames[name], "Cycle in text frame links")
+
+
+def columns(node, compiler):
+    count = node.text_columns
+    gap = node.column_gap_mm
+    width = (node.w_mm - gap * (count - 1)) / count
+    if width <= 0 or gap < 0 or line_mm(node) <= 0:
+        reject(node, "Invalid column width, gap or line spacing")
+    template = replace(node, kind="text", text_columns=1, w_mm=width, x_mm=0., y_mm=0.,
+                       opacity=1., rotate_deg=0., shadow=None, blend="normal", children=[])
+    # Balance by measured lines, preserving word and paragraph boundaries.
+    template.font_features = template.font_features or "kern=1"
+    lines = wrap(template)
+    per_column = math.ceil(len(lines) / count)
+    remaining = node.content
+    node.kind, node.fill = "group", None
+    for index in range(count):
+        if not remaining:
+            break
+        column = replace(template, id=f"{node.id}_col{index+1}", x_mm=index * (width + gap))
+        if index + 1 == count:
+            column.content = remaining
+        else:
+            column.content, remaining = take_lines(column, remaining, per_column)
+        compiler._layout_text_node(column)
+        node.children.append(column)
+    if not node.h_mm:
+        node.h_mm = per_column * line_mm(node)
+
+
+def inline(node, runs, compiler):
+    """Lay out styled words on common baselines, keeping runs editable in GIR."""
+    if node.content or node.text_columns > 1 or node.direction == "rtl":
+        reject(node, "Use named spans in a single left-to-right text frame without content")
+    lines = [[]]
+    used = space = 0.
+    for run in runs:
+        if run.font_size_pt <= 0:
+            reject(run, "Span font size must be positive")
+        run.font_features = run.font_features or "kern=1"
+        for word in re.findall(r"\n|[^\S\n]+|\S+", run.content):
+            if word == "\n":
+                lines.append([])
+                used = space = 0.
+                continue
+            width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
+            if word.isspace():
+                space += width
+                continue
+            if node.w_mm and used and used + space + width > node.w_mm:
+                lines.append([])
+                used = space = 0.
+            x = used + space
+            lines[-1].append((run, word, x, width))
+            used, space = x + width, 0.
+    node.kind, node.fill = "group", None
+    y = 0.
+    for line in lines:
+        size = max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
+        extent = sum(line[-1][2:]) if line else 0.
+        shift = max(0., node.w_mm - extent) * {"center": .5, "right": 1}.get(node.text_align, 0)
+        for run, word, x, width in line:
+            fragment = replace(run, id=f"{run.id}__{len(node.children)}", content=word,
+                               x_mm=x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72,
+                               w_mm=0., h_mm=0., text_align="left")
+            compiler._layout_text_node(fragment)
+            fragment.w_mm = width
+            node.children.append(fragment)
+        y += max((line_mm(r) for r, *_ in line), default=line_mm(node))
+    if node.h_mm and y > node.h_mm and node.overflow == "error":
+        reject(node, "Styled text exceeds its frame")
+    if not node.h_mm:
+        node.h_mm = y

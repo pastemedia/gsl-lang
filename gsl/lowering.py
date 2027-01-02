@@ -116,6 +116,9 @@ def lower(module, compiler):
             return resolve(deepcopy(tokens[v.namespace][v.member]), {}, trail + (key,))
         if isinstance(v, FunctionValue):
             v.args = [resolve(arg, env, trail) for arg in v.args]
+            if v.name == "tween":
+                from .timeline import tween
+                return tween(v, compiler.time_seconds, fail)
         return v
 
     remaining = 50000
@@ -159,6 +162,8 @@ def lower(module, compiler):
                     child.name = names[child.name]
                     for d in child.body:
                         if isinstance(d, Declaration):
+                            if d.name == "next-frame" and isinstance(d.values[0], IdentValue):
+                                d.values[0].name = names.get(d.values[0].name, d.values[0].name)
                             pending = list(d.values)
                             while pending:
                                 v = pending.pop()

@@ -192,6 +192,10 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
             lines.append(f'{indent}  <tspan x="{tx:.4f}" dy="{dy}">{escape(ln)}</tspan>')
         lines.append(f"{indent}</text>")
     elif node.kind == "group":
+        if node.clip_d:
+            clip = "mask_" + escape(node.id)
+            lines.append(f'{indent}<clipPath id="{clip}"><path d="{escape(node.clip_d)}"/></clipPath>')
+            common += f' clip-path="url(#{clip})"'
         lines.append(f'{indent}<g id="{escape(node.id)}"{common}>')
         for ch in node.children:
             lines.extend(_render_node_svg(ch, base_dir, indent + "  "))
