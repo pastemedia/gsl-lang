@@ -38,3 +38,16 @@ The default run uses local composition and verification. With `--critic /absolut
 ```bash
 python -m benchmarks.designbench --count 1 --critic /absolute/path/to/program --out /tmp/gsl-visual
 ```
+
+## Recorded runs
+
+Both runs used Python 3.12.14, Pillow 13.0.0 and Pango 1.56.3. They used the local composer without an external visual critic. A rejection passes only if the expected error occurs without delivery.
+
+| Revision | Case ranges, inclusive | Authored briefs | Generated variations | Repairs | Expected rejections | Output pages |
+| --- | --- | --- | --- | --- | --- | --- |
+| [00f394f](https://github.com/pastemedia/gsl-lang/commit/00f394f) | 0–999 | 15/15 | 980/980 | 2/2 | 3/3 | 1,010 |
+| [ec15012](https://github.com/pastemedia/gsl-lang/commit/ec15012) | 0–26, 440–446, 580–586 | 15/15 | 21/21 | 2/2 | 3/3 | 51 |
+
+The second run sampled the display typography change with the same authored briefs and seven formats each for English, Arabic and Hindi headlines. All 41 input hashes matched the baseline. Seven selected proofs changed. The sale leaflet, two generated posters and three generated leaflets switched to display type. The Arabic poster switched to an illustrated layout. The remaining 959 cases were only run on the baseline.
+
+To repeat the comparison, run each revision in a separate checkout with fresh output paths. Use `--start 0 --count 27`, `--start 440 --count 7` and `--start 580 --count 7` on both revisions. Pass each first-run report to the corresponding second run with `--compare`.
