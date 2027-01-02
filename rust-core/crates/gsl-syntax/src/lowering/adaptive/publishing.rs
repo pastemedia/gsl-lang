@@ -3,6 +3,7 @@
 mod contents;
 pub(super) mod navigation;
 mod notes;
+mod tables;
 use super::{get, length, pair, set, DocumentAst, NodeAst};
 use cosmic_text::{
     Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
@@ -398,7 +399,41 @@ impl Composer {
             let mut extra = Vec::new();
             let mut found = false;
             for layer in &mut page.layers {
+                let continuation = |node: NodeAst, suffix: &str| {
+                    let next_layer = crate::LayerAst {
+                        implicit: layer.implicit,
+                        id: if layer.implicit {
+                            layer.id.clone()
+                        } else {
+                            format!("{}{suffix}", layer.id)
+                        },
+                        props: layer.props.clone(),
+                        is_plate: false,
+                        nodes: vec![node],
+                    };
+                    crate::PageAst {
+                        id: format!("{}{suffix}", page.id),
+                        props: page.props.clone(),
+                        layers: vec![next_layer],
+                    }
+                };
                 for n in &mut layer.nodes {
+                    if let Some(raw) = get(&n.props, "rows-per-page") {
+                        if found
+                            || layer.is_plate
+                            || n.kind != "table"
+                            || get(&n.props, "paginate").is_some()
+                        {
+                            return Err("Use one paginated table or story per page".into());
+                        }
+                        found = true;
+                        let mut parts = tables::split(n, raw)?.into_iter();
+                        *n = parts.next().ok_or("Empty table")?;
+                        for (i, part) in parts.enumerate() {
+                            extra.push(continuation(part, &format!("__p{}", i + 2)));
+                        }
+                        continue;
+                    }
                     if get(&n.props, "paginate") != Some("true") {
                         continue;
                     }
@@ -441,22 +476,7 @@ impl Composer {
                             let mut node = n.clone();
                             node.id.push_str(&suffix);
                             set(&mut node.props, "content", value);
-                            let continuation = crate::LayerAst {
-                                implicit: layer.implicit,
-                                id: if layer.implicit {
-                                    layer.id.clone()
-                                } else {
-                                    format!("{}{suffix}", layer.id)
-                                },
-                                props: layer.props.clone(),
-                                is_plate: false,
-                                nodes: vec![node],
-                            };
-                            extra.push(crate::PageAst {
-                                id: format!("{}{suffix}", page.id),
-                                props: page.props.clone(),
-                                layers: vec![continuation],
-                            });
+                            extra.push(continuation(node, &suffix));
                         }
                         if end == text.len() {
                             break;
@@ -489,8 +509,9 @@ impl Composer {
             .flat_map(|l| &mut l.nodes)
             .collect();
         while let Some(n) = pending.pop() {
-            if get(&n.props, "paginate") == Some("true") {
-                return Err("Pagination requires a top-level text frame".into());
+            if get(&n.props, "paginate") == Some("true") || get(&n.props, "rows-per-page").is_some()
+            {
+                return Err("Pagination requires a top-level text frame or table".into());
             }
             if let Some(target) = get(&n.props, "next-frame") {
                 if n.kind != "text" || target.is_empty() || !incoming.insert(target.to_owned()) {

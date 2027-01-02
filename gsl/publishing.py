@@ -320,6 +320,25 @@ def resolve_navigation(pages, compiler):
         compiler.remeasure(node, final=True)
 
 
+def table_parts(frame, limit, columns):
+    """Keep the header and column widths fixed, including on a partial last page."""
+    stride = 2 * columns
+    row_height = frame.h_mm / (limit + 1)
+    header = frame.children[:stride]
+    data = frame.children[stride:]
+    for start in range(0, len(data), stride * limit):
+        number = start // (stride * limit) + 1
+        group_id = frame.id if number == 1 else f"{frame.id}__p{number}"
+        cells = header + data[start:start + stride * limit]
+        children = []
+        for i, cell in enumerate(cells):
+            row, position = divmod(i, stride)
+            suffix = "txt" if position % 2 else "bg"
+            y = cell.y_mm - (start // stride * row_height if row else 0)
+            children.append(replace(cell, id=f"{group_id}_r{row}_c{position//2}_{suffix}", y_mm=y))
+        yield replace(frame, id=group_id, children=children, h_mm=len(cells) // stride * row_height)
+
+
 def paginate(pages, compiler):
     result = []
     used = {page.id for page in pages}
@@ -329,6 +348,23 @@ def paginate(pages, compiler):
         for layer in page.layers:
             for frame in layer.nodes:
                 fields = compiler.layout_fields.get(id(frame), {})
+                if "rows-per-page" in fields:
+                    if found or "paginate" in fields or id(frame) not in compiler.table_breaks:
+                        reject(frame, "Use one paginated table or story per page")
+                    found = True
+                    parts = table_parts(frame, *compiler.table_breaks[id(frame)])
+                    first = next(parts)
+                    frame.children, frame.h_mm = first.children, first.h_mm
+                    for number, node in enumerate(parts, 2):
+                        suffix = f"__p{number}"
+                        if page.id + suffix in used:
+                            reject(frame, "Duplicate generated page ID")
+                        used.add(page.id + suffix)
+                        name = layer.id if layer.id == "default" else layer.id + suffix
+                        layers = [replace(layer, id=name, nodes=[node])]
+                        repeat_numbers(page, layers, suffix, compiler)
+                        result.append(replace(page, id=page.id + suffix, layers=layers, master=None))
+                    continue
                 if keyword(fields, "paginate", "false", ("true", "false")) != "true":
                     continue
                 if found:
@@ -419,6 +455,8 @@ def thread_frames(pages, compiler, numbered=False):
         frame = pending.pop()
         pending.extend(frame.children)
         fields = compiler.layout_fields.get(id(frame), {})
+        if "rows-per-page" in fields and id(frame) not in top_level:
+            reject(frame, "Table pagination requires a top-level frame")
         decl = fields.get("next-frame")
         if keyword(fields, "paginate", "false", ("true", "false")) == "true":
             if id(frame) not in top_level:

@@ -34,6 +34,20 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_paginated_table(self):
+        src = ROOT / "examples/adaptive/table.gsl"
+        pages = json.loads(native("gir", src))["document"]["pages"]
+        py = GSLProject.open(src).compile(True).pages
+        self.assertEqual(len(pages), 3)
+        for i, (page, other) in enumerate(zip(pages, py, strict=True)):
+            table, number = page["layers"][0]["nodes"]
+            self.assertEqual(number["text"]["content"], f"{i + 1} / 3")
+            self.assertEqual(table["geometry"]["h_mm"], [60, 60, 30][i])
+            cells = [n["text"]["content"] for n in table["children"] if n["kind"] == "text"]
+            self.assertEqual(cells[:3], ["Location", "Species", "Count"])
+            self.assertEqual(cells, [n.content for n in other.layers[0].nodes[0].children if n.kind == "text"])
+        self.assertEqual(cells[3:], ["Estuary", "Egret", "2"])
+
     def test_numbered_headings_bibliography_and_index(self):
         src = ROOT / "examples/adaptive/reference.gsl"
         pages = json.loads(native("gir", src))["document"]["pages"]

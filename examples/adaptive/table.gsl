@@ -1,0 +1,21 @@
+@version 0.8;
+document observations {
+  size: 120mm 95mm;
+  page log {
+    table counts {
+      at: 10mm 12mm;
+      size: 100mm 60mm;
+      rows-per-page: 3;
+      header-fill: #125c54;
+      rows: "Location | Species | Count
+Creek | Curlew | 2
+Pool | Redshank | 1
+Mud bank | Curlew | 1
+Marsh | Heron | 3
+Cliffs | Puffin | 15
+Harbour | Tern | 6
+Estuary | Egret | 2";
+    }
+    text number { at: 10mm 80mm; size: 100mm 8mm; page-number: both; text-align: right; }
+  }
+}

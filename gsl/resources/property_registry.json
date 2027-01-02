@@ -279,6 +279,7 @@
       "type": "boolean",
       "applies_to": [
         "layer",
+        "table",
         "group",
         "rect",
         "circle",
@@ -296,7 +297,7 @@
     "locked": {
       "type": "boolean",
       "applies_to": [
-        "layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image"
+        "layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image", "table"
       ],
       "inherited": false,
       "default": false,
@@ -787,6 +788,15 @@
       "inherited": false,
       "default": "",
       "description": "Payload string encoded into a qrcode or Code 128B barcode node."
+    },
+    "rows-per-page": {
+      "type": "number",
+      "min": 1,
+      "max": 10000,
+      "applies_to": ["table"],
+      "inherited": false,
+      "default": null,
+      "description": "Body rows per page beneath the repeated header."
     },
     "rows": {
       "type": "string",

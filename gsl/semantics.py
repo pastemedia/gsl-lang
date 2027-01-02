@@ -79,6 +79,7 @@ class SemanticCompiler:
         self.variables: Dict[str, str] = dict(variables or {})
         self.rules: List[Rule] = []
         self.layout_fields = {}
+        self.table_breaks = {}
         self.gsl_version: str = "0.2"
 
     def _error(self, code: str, message: str, span: Optional[SourceSpan] = None, node_id: Optional[str] = None) -> None:
@@ -574,11 +575,25 @@ class SemanticCompiler:
                 for line in rows_raw.replace("\\n", "\n").splitlines()
                 if line.strip()
             ]
+            if "rows-per-page" in decls and not parsed_rows:
+                reject(gn, "Empty table")
             if parsed_rows:
                 n_rows = len(parsed_rows)
                 n_cols = max(len(r) for r in parsed_rows)
                 col_w = gn.w_mm / max(1, n_cols)
-                row_h = gn.h_mm / max(1, n_rows)
+                capacity = n_rows
+                if "rows-per-page" in decls:
+                    values = decls["rows-per-page"].values
+                    if (len(values) != 1 or not isinstance(values[0], NumberValue)
+                            or not re.fullmatch(r"[0-9]+", values[0].raw) or not 1 <= values[0].value <= 10000):
+                        reject(gn, "Expected rows-per-page from 1 to 10000")
+                    limit = int(values[0].value)
+                    if (n_rows < 2 or any(len(row) != n_cols for row in parsed_rows)
+                            or (n_rows - 1 + math.ceil((n_rows-1)/limit))*n_cols > 50000):
+                        reject(gn, "Use a header and rectangular data rows within the table cell limit")
+                    capacity = 1 + limit
+                    self.table_breaks[id(gn)] = (limit, n_cols)
+                row_h = gn.h_mm / capacity
                 hdr_fill = self.eval_color(decls["header-fill"].values[0], ast_node.name) if "header-fill" in decls else GSLColor.from_hex("#1e3a8a")
                 hdr_color = self.eval_color(decls["header-color"].values[0], ast_node.name) if "header-color" in decls else GSLColor.from_named("white")
                 stripe_fill = self.eval_color(decls["stripe-fill"].values[0], ast_node.name) if "stripe-fill" in decls else GSLColor.from_hex("#f1f5f9")
@@ -589,6 +604,8 @@ class SemanticCompiler:
                 ff = decls["font-family"].values[0].value if ("font-family" in decls and isinstance(decls["font-family"].values[0], StringValue)) else "Noto Sans"
                 fs_pt = self.eval_length_pt(decls["font-size"].values[0], ast_node.name) if "font-size" in decls else 9.0
 
+                if id(gn) in self.table_breaks and (pad_mm < 0 or col_w <= 2 * pad_mm or row_h < fs_pt * 25.4 / 72 * 1.15 + pad_mm):
+                    reject(gn, "Table cells are too small")
                 gn.kind = "group"
                 gn.fill = None
                 gn.stroke = None
@@ -606,7 +623,7 @@ class SemanticCompiler:
                                 kind="rect",
                                 x_mm=cx, y_mm=cy, w_mm=col_w, h_mm=row_h,
                                 fill=bg, stroke=border_col, stroke_width_mm=border_w,
-                                opacity=gn.opacity, source_span=ast_node.span,
+                                opacity=1.0 if id(gn) in self.table_breaks else gn.opacity, source_span=ast_node.span,
                             )
                         )
                         tn = GIRNode(
@@ -619,7 +636,7 @@ class SemanticCompiler:
                             fill=fg, content=cell_txt,
                             font_family=ff, font_size_pt=fs_pt, font_weight=fw,
                             line_height=1.15, overflow="clip",
-                            opacity=gn.opacity, source_span=ast_node.span,
+                            opacity=1.0 if id(gn) in self.table_breaks else gn.opacity, source_span=ast_node.span,
                         )
                         self._layout_text_node(tn)
                         gn.children.append(tn)

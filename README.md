@@ -100,6 +100,8 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 ### Reference books and EPUB
 
+The [Table example](examples/adaptive/table.gsl) uses `rows-per-page` to repeat column headings across three pages. Create and edit [paginated tables](spec/gsl-0.8.md#tables-with-repeated-headers) in Rust Studio.
+
 The [Reference example](examples/adaptive/reference.gsl) generates numbered headings, a subject index and a bibliography. Export a [fixed-layout EPUB](spec/gsl-0.8.md#fixed-layout-epub) with the Python CLI. Repeat `--chapter` for additional sources.
 
 ```sh

@@ -181,6 +181,14 @@ Ordinary native PDF export creates nested bookmarks from heading levels and clic
 
 Python uses `gsl export --format pdf --interactive` or `GSLProject.export_pdf(path, interactive=True)` for these links. This mode omits PDF/X metadata and cannot be combined with PDF/X validation. Print PDFs retain the printed references. PDF/X and imposed sheets omit clickable annotations.
 
+## Tables with repeated headers
+
+Open [Table](../examples/adaptive/table.gsl) in Rust Studio or choose **+ Artwork → table**. Use **More options** to edit the rows and the number of body rows per page.
+
+A named top-level `table` with `rows-per-page: 3;` reserves four equal-height rows in its frame. The first row of `rows` is a header. Each continuation repeats it and adds up to three body rows. A partial final page retains the same row height. Alternating row colors continue across page breaks. Page numbers and running headers follow the expanded page count.
+
+Use one line per row and separate cells with `|`. Supply at least one body row and the same number of cells in every row. Columns have equal width. Allow room for padding and text. Long text clips within the cell. Rows cannot split or merge. Only one object per source page may generate continuations. The body limit is 1–10,000 per page and the expanded table may contain up to 50,000 cells including repeated headers.
+
 ## Numbered chapters, indexes and bibliography
 
 The [Reference example](../examples/adaptive/reference.gsl) shows a numbered field guide. Open **Reference** in Rust Studio or export it from the CLI.

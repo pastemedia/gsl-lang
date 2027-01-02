@@ -107,6 +107,14 @@ def exercise(page):
     page.mouse.move(box["x"] + 100, box["y"] + 100, steps=6)
     page.mouse.up()
     assert page.locator("#previewWrap").evaluate("el=>el.scrollLeft") > 0
+    page.click("#pan")
+    page.select_option("#addShape", "table")
+    save()
+    assert "rows-per-page: 3;" in editor.input_value()
+    page.click("#properties")
+    page.fill('[name="limit"]', "2")
+    save()
+    assert "rows-per-page: 2;" in editor.input_value()
 
 
 def main():

@@ -7,7 +7,7 @@ const advanced = (() => {
   objectPanel.prepend(bar);
   bar.innerHTML = `
     <select id="addShape" aria-label="Insert artwork"><option value="">+ Artwork</option>
-      <option>circle</option><option>ellipse</option><option>line</option><option>path</option><option>image</option></select>
+      <option>circle</option><option>ellipse</option><option>line</option><option>path</option><option>image</option><option>table</option></select>
     <select id="editAction" aria-label="Edit selection"><option value="">Edit</option>
       <option>Duplicate</option><option>Copy</option><option>Paste</option><option>Delete</option>
       <option>Group</option><option>Ungroup</option><option>Forward</option><option>Backward</option>
@@ -361,6 +361,10 @@ const advanced = (() => {
     body.querySelector("textarea,input,select")?.focus();
   }
   const pathField = ["d", "SVG path", "textarea", "M 0 20 Q 12 0 24 20 L 0 20 Z"];
+  const tableFields = (data, count) => [
+    ["rows", "Rows (separate cells with |)", "textarea", data],
+    ["limit", "Body rows per page", "number", count, 1, 10000],
+  ];
   const assetField = ["src", "Project image path", "text", ""];
   function asset(path) {
     requireThat(
@@ -382,6 +386,10 @@ const advanced = (() => {
         [id],
       );
     const size = "size: " + mm(w * 0.4, h * 0.2) + "; ";
+    if (kind === "table")
+      return options("New table", tableFields("Name | Count\nSample | 1", 3), (v) =>
+        add("size: " + mm(w * 0.6, h * 0.5) + "; rows-per-page: " + v.limit + "; rows: " + quote(v.rows) + ";"),
+      );
     if (kind === "image")
       return options("Place image", [assetField], (v) =>
         add(size + "src: " + asset(v.src) + "; fit: cover;"),
@@ -398,6 +406,12 @@ const advanced = (() => {
   let allText = [];
   function properties(b) {
     requireThat(b && !locked(b), "Select an unlocked object.");
+    if (b.kind === "table") {
+      const rows = raw(b, "rows").slice(1, -1);
+      return options("Table settings", tableFields(rows, raw(b, "rows-per-page") || 3), (v) =>
+        commit([prop(b, "rows", quote(v.rows)), prop(b, "rows-per-page", v.limit)]),
+      );
+    }
     if (b.kind === "text") {
       const mode = raw(b, "paginate") === "true" ? "Automatic" : b.props["next-frame"] ? "Linked" : "Single";
       const target = raw(b, "next-frame");

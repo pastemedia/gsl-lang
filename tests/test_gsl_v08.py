@@ -125,6 +125,11 @@ class Publishing(unittest.TestCase):
         self.assertEqual([n.content for n in nodes], ["E [1]", "F [2]", "[1] Third", "[1] One"])
         self.assertEqual(doc.pages[2].layers[0].nodes[0].content, "[2] Two")
 
+    def test_invalid_paginated_table(self):
+        for count, rows in [(0, "A|B\n1|2"), (2, "A|B\n1"), (1, "A"), (500, "A|B\n1|2")]:
+            with self.subTest(count=count, rows=rows), self.assertRaises(GSLError):
+                compile_nodes(f'table t {{size:80mm 40mm;rows-per-page:{count};rows:"{rows}";}}')
+
     def test_references_invalid_fields(self):
         for setting in ('cite: "missing";', 'index-term: "";', 'index-list: true; content: "manual";',
                         'bibliography: false;', 'cite: "entry"; endnote: "note";'):

@@ -106,6 +106,7 @@ pub(super) fn index(source: &str) -> Result<SourceIndex, String> {
                             | "rect"
                             | "circle"
                             | "ellipse"
+                            | "table"
                             | "line"
                             | "path"
                             | "image"
@@ -145,7 +146,7 @@ pub(super) fn index(source: &str) -> Result<SourceIndex, String> {
                     id,
                     sizable: matches!(
                         kind,
-                        "rect" | "image" | "text" | "group" | "ellipse" | "barcode"
+                        "rect" | "image" | "text" | "group" | "ellipse" | "barcode" | "table"
                     ),
                     ..Block::default()
                 });
