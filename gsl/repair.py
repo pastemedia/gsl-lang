@@ -113,6 +113,11 @@ def _edits(project, report):
     if not moved:
         planned = set()
         for diagnostic in report["diagnostics"]:
+            clip = diagnostic.get("clip")
+            if clip and clip["page"] not in planned and clip["move_mm"] is not None:
+                if relocate((clip["page"], diagnostic["node_id"]), clip["move_mm"], clip["group_path"]):
+                    planned.add(clip["page"])
+                    changes[-1]["reason"] = "clipping"
             overlap = diagnostic.get("overlap")
             if not overlap or overlap["page"] in planned:
                 continue
@@ -173,6 +178,15 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
     for _ in range(12 if auto_layout else 4):
         if report["passed"]:
             break
+        if auto_layout and any(d.keys() & {"layout", "clip", "spacing"} for d in report["diagnostics"]):
+            from .reflow import try_reflow
+            targets, _ = _targets(current)
+            reflow = try_reflow(current, targets, report, brief, profile, seen)
+            if reflow:
+                current, report, change = reflow
+                changes.append(change)
+                seen.add(current.revision)
+                continue
         source, edits = _edits(current, report)
         if not edits:
             break

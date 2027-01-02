@@ -112,7 +112,29 @@ allow-overlap: front sun water;
 
 This optional rule takes a page and two distinct sibling IDs in either order. It applies only to automatic collision checks. Other brief requirements, including contrast and visible area, remain active. Both members of a recognized motif or explicitly allowed pair stay fixed during automatic collision repair so that a third object moves instead. Check inferred intent in the preview, especially where a label or background might be misplaced.
 
-Inner groups are checked first. For example, `"group_path": ["card", "badge"]` means `move_mm` uses the local axes of `badge`. A root move has an empty path. The search checks each enclosing frame and the page safe margin after rotation. Repair changes only the selected object's local `at` values. Locked layers, children controlled by grid or flex placement and children inside clipping masks may require editing the controlling layout. A collision that cannot be resolved prevents output.
+Inner groups are checked first. For example, `"group_path": ["card", "badge"]` means `move_mm` uses the local axes of `badge`. A root move has an empty path. The search checks each enclosing frame and the page safe margin after rotation. For independent objects, repair changes only the selected object's local `at` values. Locked layers stay unchanged. Grid, flex and mask repairs have additional checks described below. A collision that cannot be resolved prevents output.
+
+### Reflow grids and flex containers and repair masked labels
+
+Try the [Open Studio draft](../examples/briefs/reflow.gsl) with the Python CLI. This deliberately broken example combines a grid collision, a flex row wider than its container and a clipped label. Use fresh output names.
+
+```bash
+gsl review examples/briefs/reflow.gsl --auto-layout --previews before
+gsl repair examples/briefs/reflow.gsl --auto-layout --out examples/briefs/corrected.gsl
+gsl review examples/briefs/corrected.gsl --auto-layout --previews after
+```
+
+The first review should exit with status 5. Compare the page proofs and the repair report's `attempted_changes`. The same workflow is available through `project.repair(auto_layout=True)` and an MCP server started with `--auto-layout`.
+
+**Container reflow.** `GSL-AUTO-002` identifies grid or flex children outside the padded container, overflowing text and painted collisions. The agent can inspect `layout.outside`, `layout.overflow` and `layout.collisions`. Use the original GSL source because exported GIR stores the resulting positions without the layout controls.
+
+- For a grid, repair tries intrinsic and equal tracks, fewer columns on unnamed grids, and alternative gutters. Named area maps stay intact.
+- For flex, repair tries wrapping, justification, alignment and gutter changes. A spacing requirement between managed siblings can supply a target gap.
+- Repair edits a container declaration in the source and checks the recompiled document. Each accepted reflow must reduce the errors, clear the targeted container failure and retain previously sized frames. Look for `reason` equal to `reflow` with the container ID, changed property and new value.
+
+**Clipping masks.** `GSL-AUTO-003` reports text pixels lost when the renderer applies ancestor masks. The comparison uses the same trimmed proof with and without those clips. For a lone label, repair first tries to center the painted letters within the aperture. Other candidates include nearby positions along either axis. It checks the translated frame against the vector outlines, including holes and concave edges, and reruns review. The mask shape and intentionally cropped backgrounds stay intact during label repair. Overlapping objects inside a mask can also be separated when their frames fit.
+
+**Limits.** Start with a draft that compiles. An invalid track definition that prevents compilation still requires a source edit. The search tries a bounded set of one-property changes. Text outside the page cannot be sampled, and a full frame may be too large for a mask even when some letters fit. Complex expressions, shared definitions and locked layers can prevent automatic edits. Recheck reading order and image crops after any reflow.
 
 ## Automatically repair a reviewed draft
 

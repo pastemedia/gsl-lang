@@ -189,6 +189,7 @@ def arrange(group, fields, compiler):
     if "flow" in fields:
         fail(fields["flow"], "Choose either layout or legacy flow")
     pad, gap = (compiler.eval_length_mm(fields[k].values[0]) if k in fields else 0. for k in ("padding", "gap"))
+    group.layout_mode, group.layout_padding_mm, group.layout_gap_mm = layout, pad, gap
     width, height = group.w_mm - 2 * pad, group.h_mm - 2 * pad
     if min(pad, gap, width, height) < 0:
         fail(fields["layout"], "Invalid container dimensions, padding or gap")

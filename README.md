@@ -13,6 +13,8 @@ gsl repair draft.gsl --auto-layout --out corrected.gsl
 gsl review corrected.gsl --auto-layout --previews proof
 ```
 
+[Try grid, flex and mask repair](spec/ai-design.md#reflow-grids-and-flex-containers-and-repair-masked-labels) on the [Open Studio draft](examples/briefs/reflow.gsl). Auto-layout can change container tracks, wrapping and spacing, and reposition clipped text inside a vector mask.
+
 After installation, try the Python CLI with a [gallery invitation](examples/briefs/invitation.gsl) and its [brief](examples/briefs/exhibition.gslbrief).
 
 ```bash

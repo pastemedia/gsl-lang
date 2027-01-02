@@ -143,7 +143,7 @@ class VisibleArea:
     span: SourceSpan
 
 
-def _isolated_page(page, target):
+def _isolated_page(page, target, *, omit_clips=False):
     """Keep the complete target subtree and all ancestor transforms and clips."""
     def isolate(nodes):
         for node in nodes:
@@ -152,7 +152,7 @@ def _isolated_page(page, target):
             elif node.children:
                 children = list(isolate(node.children))
                 if children:
-                    yield replace(node, children=children)
+                    yield replace(node, children=children, clip_d="" if omit_clips else node.clip_d)
 
     return replace(page, layers=[replace(layer, nodes=list(isolate(layer.nodes))) for layer in page.layers])
 

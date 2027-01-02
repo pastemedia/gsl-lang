@@ -1,0 +1,21 @@
+// Deliberate layout errors for gsl repair --auto-layout.
+@version 0.8;
+document open {
+ size:148mm 105mm;
+ page front {
+  rect stock {at:0mm 0mm; size:148mm 105mm; fill:#fff2d9;}
+  group band {at:10mm 10mm; size:128mm 15mm; layout:grid; columns:2; gap:4mm;
+   rect bar {size:79mm 15mm; fill:#152e41;}
+   rect tab {size:45mm 15mm; fill:#ea5529;}
+  }
+  group listing {at:10mm 36mm; size:73mm 54mm; layout:flex; gap:3mm;
+   text title {size:70mm 22mm; shrink:0; content:"OPEN"; font-family:"DejaVu Sans"; font-size:45pt; font-weight:700; fill:#152e41;}
+   text subtitle {size:65mm 12mm; shrink:0; content:"STUDIO  /  09 MAY"; font-family:"DejaVu Sans"; font-size:14pt; fill:#152e41;}
+  }
+  mask stamp {at:85mm 35mm; size:54mm 54mm;
+   circle rim {at:27mm 27mm; radius:26mm;}
+   rect ink {at:0mm 0mm;size:54mm 54mm;fill:#152e41;}
+   text ticket {at:37mm 21mm;size:26mm 12mm;content:"FREE";font-family:"DejaVu Sans";font-size:18pt;font-weight:700;fill:#fff2d9;}
+  }
+ }
+}

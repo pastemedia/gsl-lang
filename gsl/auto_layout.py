@@ -4,6 +4,7 @@ from itertools import combinations
 
 import numpy as np
 
+from .clip_layout import contains_frame, inspect_label, nearby_moves
 from .display import node_frames
 from .exporters.raster_exporter import page_image
 from .spacing import Frame
@@ -43,7 +44,7 @@ def _scopes(siblings, parents=()):
             points = frame.corners()
             x, y = [p.real for p in points], [p.imag for p in points]
             objects.append((node, Box(min(x), min(y), max(x), max(y)), locked))
-    if len(objects) > 1:
+    if objects and (parents or len(objects) > 1):
         yield parents, objects
 
 
@@ -51,7 +52,7 @@ def _fits(box, parents, safe):
     """Test local corners against every enclosing frame, then the page margin."""
     points = [complex(x, y) for x in (box.left, box.right) for y in (box.top, box.bottom)]
     for group in reversed(parents):
-        if group.clip_d:
+        if group.clip_d and not contains_frame(group.clip_d, points):
             return False
         if any((group.w_mm > 0 and not -.001 <= p.real <= group.w_mm + .001) or
                (group.h_mm > 0 and not -.001 <= p.imag <= group.h_mm + .001) for p in points):
@@ -195,18 +196,57 @@ def _scope_check(page, base_dir, inset, parents, objects, allowed, preserved):
         else:
             collisions.append((i, j, pixels))
 
+    managed = parents[-1] if parents and parents[-1].layout_mode else None
+    if managed:
+        pad = managed.layout_padding_mm
+        bounds = Box(pad - .001, pad - .001, managed.w_mm - pad + .001, managed.h_mm - pad + .001)
+        outside = [n.id for n, box, _ in objects if not bounds.contains(box)]
+        overflow = [n.id for n, _, _ in objects if n.kind == "text" and n.overflowed]
+        if outside or overflow or collisions:
+            yield {"code": "GSL-AUTO-002", "severity": "error", "node_id": managed.id,
+                   "message": f"Reflow {managed.layout_mode} container {managed.id} on {page.id}",
+                   "layout": {"page": page.id, "group_path": path, "mode": managed.layout_mode,
+                              "outside": outside, "overflow": overflow, "collisions": len(collisions)}}
+    clipped = any(group.clip_d for group in parents)
+
+    def mask_move(index, center=None):
+        for move in nearby_moves(boxes[index], parents, center):
+            candidate = boxes[index].shift(*move)
+            if (all(boxes[k].contains(candidate) for k in panels[index])
+                    and not any(candidate.intersects(b) for k, b in enumerate(boxes)
+                                if k != index and k not in panels[index])
+                    and _fits(candidate, parents, safe)):
+                return [round(v, 6) for v in move]
+        return None
+
+    if clipped:
+        for index, (node, box, locked) in enumerate(objects):
+            if node.kind != "text" or not node.content.strip():
+                continue
+            lost, center = inspect_label(page, node, base_dir, ppi, parents)
+            if not lost:
+                continue
+            move = None
+            if not managed and not locked and index not in fixed:
+                alone = len(objects) == 1 + len(panels[index])
+                move = mask_move(index, center if alone else None)
+            yield {"code": "GSL-AUTO-003", "severity": "error", "node_id": node.id,
+                   "message": f"Mask clips text {node.id} on {page.id}",
+                   "clip": {"page": page.id, "group_path": path, "lost_pixels": lost, "move_mm": move}}
+
     proposals = {}
     for i, j, pixels in collisions:
         first, second = objects[i][0], objects[j][0]
         options = []
         for k in (j, i):
             node, _, locked = objects[k]
-            if locked or k in fixed or node.kind in {"barcode", "qrcode"}:
+            if managed or locked or k in fixed or node.kind in {"barcode", "qrcode"}:
                 continue
             if k not in proposals:
-                proposals[k] = next(
-                    (move for move in _placements(k, boxes, panels, limits, gap)
-                     if _fits(boxes[k].shift(*move), parents, safe)), None)
+                moves = _placements(k, boxes, panels, limits, gap)
+                proposals[k] = next((move for move in moves if _fits(boxes[k].shift(*move), parents, safe)), None)
+                if clipped and proposals[k] is None:
+                    proposals[k] = mask_move(k)
             if proposals[k] is not None:
                 dx, dy = proposals[k]
                 options.append({"node_id": node.id, "move_mm": [round(dx, 6), round(dy, 6)]})
