@@ -1,0 +1,8 @@
+@version 0.9;
+@catalogue "Open Press   /   Proofing services" {
+    language: "en";
+    size: 148mm 210mm;
+    bleed: 3mm;
+    theme: forest;
+    products: "services.csv";
+}

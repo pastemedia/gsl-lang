@@ -1,11 +1,13 @@
 """GSL 0.8 design briefs and repeatable checks on compiled artwork."""
 from dataclasses import dataclass
+from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .diagnostics import Diagnostic, GSLError
 from .display import node_frames
+from .exporters.image_render import image_path
 from .content_checks import date_issues, verify_discount
 from .spacing import Composition, Frame, Inside, Spacing, composition_issues, inside_issues, spacing_issues
 from .visual import Contrast, VisibleArea, check_contrast, check_visible_area
@@ -36,6 +38,7 @@ class Brief:
     proofread: str = "off"
     discounts: tuple[tuple[str, str, str], ...] = ()
     preserved_text: tuple[tuple[str, str], ...] = ()
+    preserved_images: tuple[tuple[str, str], ...] = ()
 
 
 def read_brief(path: Path) -> Brief:
@@ -66,17 +69,20 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     subjects = []
     contrast_all = None
     proofread, discounts, preserved_text = None, [], {}
+    preserved_images = {}
     for decl in block.body or []:
         if isinstance(decl, Declaration) and decl.name == "panel-bounds":
             v = decl.values
-            if (len(v) != 5 or not isinstance(v[0], NumberValue) or v[0].unit
+            if (len(v) not in (5, 7) or not isinstance(v[0], NumberValue) or v[0].unit
                     or not v[0].value.is_integer() or v[0].value < 1
                     or not all(isinstance(x, IdentValue) for x in v[1:3])
                     or not all(isinstance(x, NumberValue) and x.unit == "mm" and isfinite(x.value) for x in v[3:])
-                    or not 0 <= v[3].value < v[4].value):
+                    or not 0 <= v[3].value < v[4].value
+                    or (len(v) == 7 and not 0 <= v[5].value < v[6].value)):
                 reject("Expected page number, page ID, frame ID and increasing panel limits in mm", decl)
             inside.append(Inside(v[1].name, v[2].name, 0., decl.span,
-                                 (int(v[0].value), v[3].value, v[4].value)))
+                                 (int(v[0].value), v[3].value, v[4].value),
+                                 (v[5].value, v[6].value) if len(v) == 7 else None))
             continue
         if isinstance(decl, Declaration) and decl.name == "proofread":
             values = decl.values
@@ -91,6 +97,14 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                     or len({v.name for v in values}) != 3):
                 reject("Expected distinct original price, sale price and offer IDs", decl)
             discounts.append(tuple(v.name for v in values))
+            continue
+        if isinstance(decl, Declaration) and decl.name == "preserve-image":
+            v = decl.values
+            if (len(v) != 2 or not isinstance(v[0], IdentValue) or not isinstance(v[1], StringValue)
+                    or v[0].name in preserved_images or len(v[1].value) != 64
+                    or any(c not in "0123456789abcdef" for c in v[1].value)):
+                reject("Expected a unique image ID and quoted lowercase SHA-256", decl)
+            preserved_images[v[0].name] = v[1].value
             continue
         if isinstance(decl, Declaration) and decl.name == "preserve-text":
             values = decl.values
@@ -220,13 +234,15 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
             side, left, right = rule.panel
             if side > pages or left < inset-.001 or right > w-inset+.001:
                 reject("Panel bounds exceed the safe area or page count", block)
-            inside[i] = Inside(rule.page, rule.target, inset, rule.span, rule.panel)
+            if rule.vertical and (rule.vertical[0] < inset-.001 or rule.vertical[1] > h-inset+.001):
+                reject("Vertical bounds exceed the safe area", block)
+            inside[i] = Inside(rule.page, rule.target, inset, rule.span, rule.panel, rule.vertical)
     copy = props.get("copy", [])
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
                  tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility), frozenset(allowed), tuple(subjects),
-                 proofread or "off", tuple(discounts), tuple(preserved_text.items()))
+                 proofread or "off", tuple(discounts), tuple(preserved_text.items()), tuple(preserved_images.items()))
 
 
 def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, palette=None):
@@ -237,6 +253,7 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
     by_id = {}
     targets = {name for rule in brief.spacing for name in (rule.first, rule.second)}
     targets.update(rule.target for rule in brief.inside)
+    images = {key: [] for key, _ in brief.preserved_images}
     targets.update(name for rule in brief.compositions for name in rule.ids)
     pages = []
 
@@ -256,6 +273,8 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
         pages.append((page.id, frames))
         visible = [n for layer in page.layers if layer.visible and layer.opacity > 0 for n in layer.nodes]
         for node, corner, axis in node_frames(visible):
+            if node.kind == "image" and node.id in images:
+                images[node.id].append(node)
             if node.id not in targets and node.kind != "text":
                 continue
             frame = Frame.measure(node, corner, axis)
@@ -293,6 +312,24 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
             issues.extend(exc.diagnostics)
         except OSError as exc:
             issues.append(Diagnostic("GSL-REVIEW-001", "error", str(exc)))
+    hashes = {}
+    for target, approved in brief.preserved_images:
+        matches = images[target]
+        if len(matches) == 1 and matches[0].src:
+            try:
+                path = image_path(gir.base_dir, matches[0])
+                if path not in hashes:
+                    digest = sha256()
+                    with path.open("rb") as stream:
+                        for chunk in iter(lambda: stream.read(65536), b""):
+                            digest.update(chunk)
+                    hashes[path] = digest.hexdigest()
+                if hashes[path] == approved:
+                    continue
+            except (GSLError, OSError):
+                pass
+        issues.append(Diagnostic("GSL-COPY-004", "error", f"Restore the approved image in {target}",
+                                 matches[0].source_span if matches else None, target))
     for target, approved in brief.preserved_text:
         frames = by_id.get(target, [])
         if len(frames) != 1 or frames[0].content != approved:

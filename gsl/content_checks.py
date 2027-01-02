@@ -43,7 +43,7 @@ def date_issues(node, mode):
                          "Confirm the intended date and wording with the content owner")
 
 
-def _price(text):
+def parse_price(text):
     match = _PRICE.fullmatch(text.strip())
     if not match or len(match["value"]) > 22:
         raise ValueError("Expected a price with up to two decimal places")
@@ -57,8 +57,8 @@ def verify_discount(rule, visible):
     try:
         if any(len(visible.get(key, [])) != 1 for key in rule):
             raise ValueError("Discount checks need three uniquely identified visible text frames")
-        before, currency = _price(visible[original][0].content)
-        after, other = _price(visible[sale][0].content)
+        before, currency = parse_price(visible[original][0].content)
+        after, other = parse_price(visible[sale][0].content)
         percent = _OFFER.fullmatch(visible[offer][0].content.strip())
         if currency != other or before <= 0 or after > before or not percent:
             raise ValueError("Check price order, currency and advertised percentage")

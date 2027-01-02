@@ -278,6 +278,39 @@ Both design and review briefs support the following checks.
 
 The checks never rewrite business facts. Resolve inconsistencies against approved material before regenerating artwork.
 
+## Product catalogues
+
+Use `@catalogue` to lay out a price list or illustrated product range in the order supplied. The title is printed on each page. Provide the language for the tagged PDF. Try the [Open Press service list](../examples/a4_poster/press-catalogue.gsldesign) with the bundled [CSV](../examples/a4_poster/services.csv) and example image.
+
+```bash
+gsl create examples/a4_poster/press-catalogue.gsldesign --out catalogue-proof
+gsl review catalogue-proof/design.gsl --brief catalogue-proof/checks.gslbrief --auto-layout
+```
+
+```gsl
+@version 0.9;
+@catalogue "Studio editions" {
+    language: "en";
+    size: 210mm 297mm;
+    bleed: 3mm;
+    min-font-size: 10pt;
+    product: "A-10" "Pocket journal" "$12.00" "64 ruled pages.";
+    product: "A-11" "Sketchbook" "$22.00" "Heavy drawing paper."
+             "photos/sketchbook.jpg" "Blue cloth sketchbook with a red spine";
+    products: "more-editions.csv";
+}
+```
+
+Each inline product takes four quoted strings in SKU, name, price and description order. Supply both the image path and alternative text or omit both. Use `products` to insert a project-local UTF-8 CSV at that point. Its exact header is `sku,name,price,description,image,alt`. Leave both final fields empty for text-only products. Image paths are relative to the semantic design file, including paths supplied by CSV. Quote CSV fields containing commas, double quotes or line breaks.
+
+Supply 1–256 products with unique case-insensitive SKUs. Keep currency consistent, using the supported USD, INR, EUR or GBP markers or leaving all prices unmarked. Prices accept up to two decimal places. GSL keeps the original strings. Check the source data for accuracy before composition.
+
+Defaults are A4 portrait, 12 mm safe inset, zero bleed, 10 pt minimum and the paper theme. Physical `size`, `bleed`, `safe-inset`, `theme`, `min-font-size`, `contrast-all` and `proofread` are supported. The solver compares up to four columns and five rows per page. It measures text, requires single-line prices and SKUs, scales pictures within the effective resolution limit and balances product counts across pages. Images use contain fitting. Every row uses the same image space if any product has a photo. For a fixed column count, add `columns: 2;` or another integer from 1 to 4. A brief that cannot fit at the required minimum fails without a partial delivery.
+
+The package contains editable GSL, a tagged PDF, page proofs, staged images, checks and a report mapping each SKU to its page, row, column and frame IDs. [Multi-page visual correction](#multi-page-visual-correction) can revise the proofs. The generated brief binds approved strings to frame IDs and records a SHA-256 digest for each product image. A changed amount or replaced picture blocks checked export. To publish a price or photo change, update the input and create a fresh package.
+
+Two reusable review rules protect the layout. `panel-bounds: 1 sheet_1 price_1 12mm 85mm 30mm 105mm;` specifies page number, page ID, frame ID, left, right, top and bottom limits. The final two limits are optional for full-height panels. Review and repair check both axes when present. `preserve-image` takes an image frame ID and a quoted lowercase SHA-256 of the file bytes. A missing, duplicated or changed image fails with `GSL-COPY-004`. These checks verify correspondence with the approved input. They cannot detect an incorrect price or photo already present in that input.
+
 ## Folded brochures
 
 An agent supplies approved copy by panel ID. GSL chooses the physical placement, fits the text and images, and creates two upright pages in outside–inside order. Run the [Open Press brochure](../examples/a4_poster/press-brochure.gsldesign) from the repository.
@@ -387,7 +420,7 @@ Install the optional MCP dependencies with `python -m pip install -e '.[mcp]'`. 
 python -m gsl.mcp_server examples/briefs/coast.gsldesign --create
 ```
 
-By default this workflow stages builds in a temporary directory for inspection. To enable one local delivery, the operator can add `--out new-directory` when starting the server. The parent directory must already exist. The same creation tools accept single designs, campaigns, publications and brochures. Use `--profile` to enforce a local brand profile.
+By default this workflow stages builds in a temporary directory for inspection. To enable one local delivery, the operator can add `--out new-directory` when starting the server. The parent directory must already exist. The same creation tools accept single designs, campaigns, catalogues, publications and brochures. Use `--profile` to enforce a local brand profile.
 
 1. Call `gsl_design` for the semantic source, brand profile, revision and delivery capability.
 2. Call `gsl_create` with `expected_revision`. A passing result includes a package token, proof IDs, the creation report and SHA-256 inventory. The token identifies one private build. A new composition invalidates the previous build.

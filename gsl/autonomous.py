@@ -18,6 +18,8 @@ from .diagnostics import Diagnostic, GSLError
 from .parser import parse_source
 from .photo_layout import plan_photo, valid_photo
 from .sdk import GSLProject
+from .gir import GIRNode
+from .text_layout import layout_text
 from .design_critic import proof_id, refine
 
 # Relative type size and share of the available main axis.
@@ -235,6 +237,17 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
     return "\n".join(lines + [" }", "}", ""])
 
 
+def measure_copy(copy, family, weight, pt, width):
+    """Height of a 1.25-spaced publishing frame, or None when too wide."""
+    node = GIRNode("probe", "text", content=copy, font_family=family, font_weight=weight,
+                   font_size_pt=pt, line_height=1.25, w_mm=round(width, 6))
+    layout_text(node, lambda code, message, span: fail(message))
+    if node.overflowed:
+        return None
+    step = max(pt*25.4/72, max(6, round(pt*96/72))*25.4/96)*node.line_height
+    return len(node.wrapped_lines)*step+.6
+
+
 def broken_words(node):
     """Count breaks inside space-delimited words in alphabetic scripts."""
     original = " ".join(node.content.split())
@@ -354,9 +367,12 @@ def create(path, out, profile=None, *, critic=None, regions=None):
             fail("Choose a new output directory")
         source = path.read_text(encoding="utf-8")
         module = parse_source(source, str(path))
-        if regions and any(isinstance(d, Directive) and d.name in ("brochure", "publication")
+        if regions and any(isinstance(d, Directive) and d.name in ("brochure", "publication", "catalogue")
                            for d in module.items):
             fail("Asset regions require a design or campaign")
+        if any(isinstance(d, Directive) and d.name == "catalogue" for d in module.items):
+            from .catalogue import catalogue
+            return catalogue(module, path, out, profile, critic)
         if any(isinstance(d, Directive) and d.name == "brochure" for d in module.items):
             from .brochure import brochure
             return brochure(module, path, out, profile, critic)

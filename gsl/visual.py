@@ -7,6 +7,7 @@ from .color import GSLColor
 from .diagnostics import Diagnostic, SourceSpan
 from .display import text_frames
 from .exporters.raster_exporter import page_image
+from .exporters.image_render import review_frames
 
 
 @dataclass(frozen=True)
@@ -126,12 +127,13 @@ def check_contrast(gir, rules, palette=None, default_ratio=None):
     for index, checks in by_page.items():
         page = gir.pages[index]
         ppi = 1200 * 25.4 / max(page.trim_box.w_mm, page.trim_box.h_mm)
-        image = page_image(page, gir.base_dir, ppi)
-        for target, rule in checks:
-            result, issue = _measure(page, gir.base_dir, ppi, image, target, rule, palette)
-            measurements.append(result)
-            if issue:
-                issues.append(issue)
+        with review_frames():
+            image = page_image(page, gir.base_dir, ppi)
+            for target, rule in checks:
+                result, issue = _measure(page, gir.base_dir, ppi, image, target, rule, palette)
+                measurements.append(result)
+                if issue:
+                    issues.append(issue)
     return measurements, issues
 
 

@@ -127,9 +127,13 @@ def _anchor_font(writer):
         CharProcs=dictionary(space=writer._add_object(glyph)), Resources=Dict()))
 
 
-def attach(writer, records, language, title, pdf_ua=False):
+def validate_language(language):
     if not re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", language) or language.lower().split("-")[0] == "und":
         fail("Tagged PDF needs an explicit language such as en or fr-CA")
+
+
+def attach(writer, records, language, title, pdf_ua=False):
+    validate_language(language)
     from xml.sax.saxutils import escape
     from pypdf.generic import DecodedStreamObject
     if not _readable(title) or any(ord(ch) < 32 for ch in title):

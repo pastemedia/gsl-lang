@@ -8,15 +8,13 @@ from tempfile import TemporaryDirectory
 
 from .art_direction import direction
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
-from .autonomous import THEMES, fail, parse_design, quote, stage_assets
+from .autonomous import THEMES, fail, measure_copy, parse_design, quote, stage_assets
 from .brand import read_profile
 from .page_review import refine_pages
 from .diagnostics import GSLError
 from .formatter import format_module
-from .gir import GIRNode
 from .image_resolution import DEFAULT_PRESS_PPI
 from .sdk import GSLProject
-from .text_layout import layout_text
 
 
 # Left to right looking at each side upright, turning about the vertical edge.
@@ -89,28 +87,18 @@ def fold_plan(fold, tuck, spec):
     return sides
 
 
-def _measure(copy, family, weight, pt, width):
-    node = GIRNode("probe", "text", content=copy, font_family=family, font_weight=weight,
-                   font_size_pt=pt, line_height=1.25, w_mm=round(width, 6))
-    layout_text(node, lambda code, message, span: fail(message))
-    if node.overflowed:
-        return None
-    step = max(pt*25.4/72, max(6, round(pt*96/72))*25.4/96)*node.line_height
-    return len(node.wrapped_lines)*step+.6
-
-
 def _fit(panel, copy, style, spec, width, height, picture, measure):
     gap = min(6., height*.04)
     minimum = spec.minimum
     body = max(minimum, min(16., round(measure*.18)))
     title = max(body, min(56., measure*(.59 if panel == "front" else .32)))
     while True:
-        body_h = _measure(copy[1], style["body"], 400, body, width)
+        body_h = measure_copy(copy[1], style["body"], 400, body, width)
         heading = title
         # Keep display copy at least as prominent as body copy during fitting.
         floor = min(title, body*(1.6 if panel == "front" else 1.25))
         while body_h is not None and body_h+gap < height:
-            title_h = _measure(copy[0], style["display"], 700, heading, width)
+            title_h = measure_copy(copy[0], style["display"], 700, heading, width)
             if title_h is not None:
                 used = title_h+gap+body_h
                 if not picture and used <= height:

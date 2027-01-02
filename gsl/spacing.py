@@ -189,6 +189,7 @@ class Inside:
     inset: float
     span: SourceSpan
     panel: tuple[int, float, float] | None = None
+    vertical: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -205,6 +206,8 @@ class InsideDiagnostic(Diagnostic):
         if self.rule.panel:
             side, left, right = self.rule.panel
             data["inside"].update(side=side, panel_mm=[left, right])
+            if self.rule.vertical:
+                data["inside"]["vertical_mm"] = list(self.rule.vertical)
         return data
 
 
@@ -227,8 +230,9 @@ def inside_issues(rules, pages, gir):
         x, y = [p.real for p in points], [p.imag for p in points]
         if not rule.panel:
             low, high = rule.inset, box.w_mm - rule.inset
-        left, top = low - min(x), rule.inset - min(y)
-        right, bottom = high - max(x), box.h_mm - rule.inset - max(y)
+        upper, lower = rule.vertical or (rule.inset, box.h_mm - rule.inset)
+        left, top = low - min(x), upper - min(y)
+        right, bottom = high - max(x), lower - max(y)
         if max(left, top, -right, -bottom) <= .001:
             continue
         delta = None
@@ -238,5 +242,7 @@ def inside_issues(rules, pages, gir):
             hint = f"Move {rule.target} by ({delta.real:+.6f}, {delta.imag:+.6f}) mm"
         message = (f"Keep {rule.target} within panel {low:g} to {high:g}mm and the trim inset on {rule.page}"
                    if rule.panel else f"Keep {rule.target} at least {rule.inset:g}mm inside trim on {rule.page}")
+        if rule.vertical:
+            message = f"Keep {rule.target} inside its assigned cell on {rule.page}"
         yield InsideDiagnostic("GSL-BRIEF-012" if rule.panel else "GSL-BRIEF-011", "error", message,
                                frame.node.source_span, rule.target, hint, rule=rule, delta=delta)

@@ -1,4 +1,6 @@
 """Shared image sampling and effects for Python exporters."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 import math
 from pathlib import Path
 
@@ -87,6 +89,19 @@ def _apply_image_adjustments(im: Image.Image, node: GIRNode, ppi: float) -> Imag
     return out
 
 
+_FRAMES = ContextVar("review_frames", default=None)
+
+
+@contextmanager
+def review_frames():
+    """Reuse up to 8 MP of fitted source pixels within one proof page."""
+    token = _FRAMES.set({})
+    try:
+        yield
+    finally:
+        _FRAMES.reset(token)
+
+
 def render_image(path: Path, node: GIRNode, ppi: float = EFFECT_PPI, *, press: bool = False) -> Image.Image:
     # A fractional pixel rounded down would undershoot the press minimum.
     pixels = math.ceil if press else round
@@ -98,7 +113,15 @@ def render_image(path: Path, node: GIRNode, ppi: float = EFFECT_PPI, *, press: b
                         node.source_span, node.id)],
             ExitCode.RESOURCE_ERROR,
         )
-    with Image.open(path) as source:
-        display = oriented_copy(source) or source
-        frame = _crop_and_resize(display.convert("RGBA"), width, height, node.fit, node.crop_anchor)
+    cache = _FRAMES.get()
+    key = (path, width, height, node.fit, node.crop_anchor)
+    if cache is not None and key in cache:
+        frame = cache[key].copy()
+    else:
+        with Image.open(path) as source:
+            display = oriented_copy(source) or source
+            frame = _crop_and_resize(display.convert("RGBA"), width, height, node.fit, node.crop_anchor)
+        if cache is not None and width*height + sum(im.width*im.height for im in cache.values()) <= 8_000_000:
+            # Opacity and filters can mutate the returned image.
+            cache[key] = frame.copy()
     return _apply_image_adjustments(frame, node, ppi) if has_image_filters(node) else frame

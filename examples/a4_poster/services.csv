@@ -1,0 +1,5 @@
+sku,name,price,description,image,alt
+OP-01,Colour check,$24.00,"A four-colour test sheet for checking ink density, registration and paper response.",assets/press.jpg,Four process colour bars on a dark sheet
+OP-02,Paper trial,$35.00,Compare one design on three uncoated stocks before choosing your finish.,assets/press.jpg,Process ink samples with corner targets
+OP-03,Studio proof,$60.00,Review colour and alignment at full size with a print technician.,assets/press.jpg,Four printed test bars
+OP-04,Press approval,$95.00,Join us for the first sheets of your run and approve the final adjustments.,assets/press.jpg,Press control strip
