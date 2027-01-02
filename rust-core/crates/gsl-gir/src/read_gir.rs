@@ -118,6 +118,17 @@ fn node(v: &Value) -> Result<NodeAst, String> {
             "crop-anchor",
             image["crop_anchor"].as_str().unwrap_or("center"),
         ));
+        let adj = &image["adjustments"];
+        for key in ["brightness", "contrast", "grayscale"] {
+            if let Some(value) = adj.get(key) {
+                props.push(field(key, value));
+            }
+        }
+        for (key, prop) in [("blur_mm", "blur"), ("clip_radius_mm", "clip-radius")] {
+            if let Some(value) = adj.get(key) {
+                props.push(field(prop, format!("{value}mm")));
+            }
+        }
     }
     props.push(geometry(g)?);
     props.push(field(

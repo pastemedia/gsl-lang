@@ -1,5 +1,7 @@
 """Run with python -m unittest discover -s tests -p native_interop.py and Cargo on PATH."""
+import base64
 import hashlib
+from io import BytesIO
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,6 +29,61 @@ def native(command, source):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_adjusted_svg_pixels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "art.gsl"
+            asset = path.with_name("logo.png")
+            image = Image.new("RGBA", (300, 150), "green")
+            image.paste((255, 0, 0, 128), (150, 0, 225, 150))
+            image.paste((0, 0, 255, 128), (225, 0, 300, 150))
+            image.save(asset)
+            path.write_text('''document d { size: 30mm 30mm; page p {
+                image logo { size: 25.4mm 25.4mm; src: asset("logo.png");
+                    fit: cover; crop-anchor: right; grayscale: true;
+                    brightness: 75%; contrast: 1.4; blur: 1mm; clip-radius: 5mm; }
+            } }''')
+            project = GSLProject.open(path)
+            gir = path.with_suffix(".gir")
+            gir.write_text(project.gir.to_json())
+            native_gir = path.with_suffix(".native.gir")
+            native_gir.write_text(native("gir", path))
+
+            def embedded(svg):
+                element = ET.fromstring(svg).find(".//{*}image")
+                self.assertEqual(element.get("preserveAspectRatio"), "none")
+                prefix, data = element.get("href").split(",")
+                self.assertEqual(prefix, "data:image/png;base64")
+                with Image.open(BytesIO(base64.b64decode(data))) as im:
+                    return im.convert("RGBA")
+
+            expected = embedded(project.export_svg(path.with_suffix(".svg")).read_text())
+            for source in (path, gir, native_gir):
+                with self.subTest(source=source.name):
+                    actual = embedded(native("svg", source))
+                    self.assertEqual(actual.size, (150, 150))
+                    self.assertEqual(actual.getpixel((0, 0))[3], 0)
+                    for x in (30, 72, 75, 78, 120):
+                        r, g, b, alpha = actual.getpixel((x, 75))
+                        self.assertEqual((g, b, alpha), (r, r, 128))
+                        self.assertAlmostEqual(r, expected.getpixel((x, 75))[0], delta=2)
+
+    def test_native_adjusted_jpeg_and_frame_limits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "art.gsl"
+            Image.new("RGB", (100, 50), "white").save(path.with_name("logo.jpg"))
+            source = '''document d { size: 30mm 30mm; page p {
+                image logo { size: 25.4mm 25.4mm; src: asset("logo.jpg");
+                    fit: contain; crop-anchor: bottom; brightness: 0.5; }
+            } }'''
+            path.write_text(source)
+            element = ET.fromstring(native("svg", path)).find(".//{*}image")
+            with Image.open(BytesIO(base64.b64decode(element.get("href").split(",")[1]))) as im:
+                self.assertEqual(im.getpixel((75, 25))[3], 0)
+                self.assertEqual(im.getpixel((75, 125)), (127, 127, 127, 255))
+            path.write_text(source.replace("25.4mm", "100000mm"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("svg", path)
+
     def test_image_adjustments_to_python(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "art.gsl"
@@ -173,7 +230,6 @@ class NativeInterop(unittest.TestCase):
             self.assertEqual(paths[0], paths[1])
 
     def test_native_image_embedding_and_schema(self):
-        import base64
         import json
         from gsl.diagnostics import GSLError
 

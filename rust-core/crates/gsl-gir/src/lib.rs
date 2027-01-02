@@ -178,8 +178,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
     let id = xml_escape(&n.id);
     match n.kind.as_str() {
         "image" => {
-            let href = images::embed(n, base)?;
-            let fit = images::aspect_ratio(n)?;
+            let (href, fit) = images::embed(n, base, w, h)?;
             out.push_str(&format!(r#"{indent}<image id="{id}" x="{x}" y="{y}" width="{w}" height="{h}" preserveAspectRatio="{fit}" href="{href}"{extra}/>
 "#));
         }
