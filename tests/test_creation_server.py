@@ -1,14 +1,60 @@
 import asyncio
 import base64
 import importlib.util
+import json
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from PIL import Image
+
 
 @unittest.skipUnless(importlib.util.find_spec("mcp"), "optional mcp extra")
 class CreationServerTests(unittest.TestCase):
+    def test_asset_annotations(self):
+        asyncio.run(self.annotate())
+
+    async def annotate(self):
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        with TemporaryDirectory() as folder:
+            design = Path(folder)/"event.gsldesign"
+            design.write_text('@design "Event" {size:300px 300px; hero: scene "scene.jpg"; headline: title "SHOW";}')
+            photo = Path(folder)/"scene.jpg"
+            orientation = Image.Exif()
+            orientation[274] = 6
+            Image.new("RGB", (600, 400), "black").save(photo, exif=orientation)
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "gsl.mcp_server", str(design), "--create"])
+            async with stdio_client(params) as streams, ClientSession(*streams) as client:
+                await client.initialize()
+                info = (await client.call_tool("gsl_design")).structuredContent
+                args = {"expected_revision": info["revision"]}
+                for image_id in ("../event.gsldesign", "scene.jpg", "title"):
+                    self.assertTrue((await client.call_tool("gsl_asset", dict(args, image_id=image_id))).isError)
+                result = await client.call_tool("gsl_asset", dict(args, image_id="scene"))
+                self.assertFalse(result.isError, str(result)[:200])
+                asset = json.loads(result.content[0].text)
+                self.assertEqual(asset["sha256"], sha256(photo.read_bytes()).hexdigest())
+                self.assertEqual(asset["pixels"], [400, 600])
+                with Image.open(BytesIO(base64.b64decode(result.content[1].data))) as png:
+                    self.assertEqual(png.size, (400, 600))
+                region = dict(image_id="scene", sha256=asset["sha256"], label="badge", points=[[30, 40], [60, 55]])
+                args["regions"] = [region]
+                result = (await client.call_tool("gsl_create", args)).structuredContent
+                self.assertTrue(result["passed"], result)
+                for concept in result["report"]["concepts"]:
+                    if concept["passed"]:
+                        self.assertEqual(concept["subjects"][0]["label"], "badge")
+                Image.new("RGB", (600, 400), "orange").save(photo)
+                stale = (await client.call_tool("gsl_create", args)).structuredContent
+                self.assertFalse(stale["passed"])
+                self.assertIn("stale", stale["diagnostics"][0]["message"])
+
     def test_creation_and_delivery(self):
         asyncio.run(self.workflow())
 

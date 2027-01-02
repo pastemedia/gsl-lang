@@ -1,11 +1,14 @@
 """MCP creation workflow scoped to one configured brief and optional destination."""
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
 from uuid import uuid4
 
-from .autonomous import create
+from PIL import Image as Raster, ImageOps
+
+from .autonomous import create, design_image
 from .diagnostics import GSLError
 
 
@@ -81,10 +84,31 @@ def make_creation_server(design, profile=None, destination=None):
         """Read the configured semantic source, optional brand profile and input revision."""
         return inputs()
 
+    @server.tool(structured_output=False)
+    def gsl_asset(expected_revision: str, image_id: str):
+        """Inspect an oriented, uncropped image by design or campaign role ID. Returns SHA-256 and PNG."""
+        with lock:
+            info = inputs()
+            if info["revision"] != expected_revision:
+                raise ValueError("Stale design revision")
+            data = design_image(design.resolve(), info["source"], image_id).read_bytes()
+            with Raster.open(BytesIO(data)) as raw:
+                photo = ImageOps.exif_transpose(raw)
+                metadata = {"image_id": image_id, "sha256": sha256(data).hexdigest(), "pixels": list(photo.size)}
+                photo.thumbnail((1200, 1200), Raster.Resampling.LANCZOS)
+                png = BytesIO()
+                preview = photo.convert("RGBA")
+                preview.info.clear()
+                preview.save(png, "PNG")
+            return [metadata, Image(data=png.getvalue(), format="png")]
+
     @server.tool()
-    def gsl_create(expected_revision: str, feedback: dict[str, dict] | None = None) -> dict[str, object]:
+    def gsl_create(expected_revision: str, feedback: dict[str, dict] | None = None,
+                   regions: list[dict] | None = None) -> dict[str, object]:
         """Create a private proof package. Optional feedback maps proof IDs to visual reviews.
 
+        For designs and campaigns, supply regions from gsl_asset with image_id, sha256, label
+        and points as [x,y] percent pairs. Use two corners or a simple polygon. Repeat on every call.
         Each review echoes proof_id and provides issues, edits and either score or ratings.
         Rate hierarchy, legibility, composition, typography and brand_fit from 0 to 100.
         Issues contain target, severity (minor, major or critical) and problem.
@@ -101,7 +125,7 @@ def make_creation_server(design, profile=None, destination=None):
             root = Path(workspace.name)/token
             critic = None if feedback is None else lambda request: feedback.get(request["proof_id"])
             try:
-                report = create(design, root, profile, critic=critic)
+                report = create(design, root, profile, critic=critic, regions=regions)
             except GSLError as exc:
                 return {"passed": False, "diagnostics": [d.to_dict() for d in exc.diagnostics]}
             if not report["passed"]:

@@ -4,6 +4,7 @@ from json import dumps
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import math
+import re
 import shutil
 
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
@@ -89,7 +90,7 @@ def parse_design(source, filename="<design>"):
                     or values[0].name not in allowed):
                 fail(f"Expected one {key} from {', '.join(allowed)}", field)
             options[key] = values[0].name
-        elif key in ("size", "bleed", "safe-inset", "min-font-size", "contrast-all", "protect-subject",
+        elif key in ("size", "bleed", "safe-inset", "min-font-size", "contrast-all", "protect-subject", "protect-region",
                       "proofread", "verify-discount"):
             if any(not isinstance(v, (StringValue, IdentValue, NumberValue)) for v in values):
                 fail("Expected simple constraint values", field)
@@ -310,7 +311,42 @@ def typeset(items, spec, style, layout, root, ppi):
     return project, corrections
 
 
-def create(path, out, profile=None, *, critic=None):
+def design_image(path, source, image_id):
+    """Resolve an image role from the configured semantic input, never a caller path."""
+    module = parse_source(source, str(path))
+    if any(isinstance(d, Directive) and d.name == "campaign" for d in module.items):
+        from .campaign import _outputs
+        _, source, _ = next(_outputs(module))
+    items, _, _, _ = parse_design(source, str(path))
+    for item in items:
+        if item.name == image_id and item.role in IMAGES:
+            return local_raster(path, item.value)
+    fail("Unknown image ID")
+
+
+def _annotate(brief, regions, items, assets):
+    if not isinstance(regions, list) or len(regions) > 32:
+        fail("Supply a list of up to 32 image regions")
+    images = {item.name: assets[item.value]["sha256"] for item in items if item.role in IMAGES}
+    lines = []
+    for region in regions:
+        if not isinstance(region, dict) or set(region) != {"image_id", "sha256", "label", "points"}:
+            fail("Expected image_id, sha256, label and points for each region")
+        target, label, points = region["image_id"], region["label"], region["points"]
+        if not isinstance(target, str) or target not in images or images[target] != region["sha256"]:
+            fail("Unknown or stale region image. Inspect the source asset again")
+        if not isinstance(label, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,63}", label):
+            fail("Expected a simple region ID starting with a letter")
+        if (not isinstance(points, list) or not 2 <= len(points) <= 32
+                or not all(isinstance(p, list) and len(p) == 2 and
+                           all(type(n) in (int, float) and 0 <= n <= 100 for n in p) for p in points)):
+            fail("Expected 2 to 32 [x, y] pairs in percent")
+        coords = " ".join(f"{n:.6f}".rstrip("0").rstrip(".")+"%" for p in points for n in p)
+        lines.append(f"  protect-region: front {target} {label} {coords};")
+    return brief.rstrip()[:-1] + "\n".join(lines) + "\n}\n"
+
+
+def create(path, out, profile=None, *, critic=None, regions=None):
     """Stage candidates privately and publish only a verified package."""
     path, out = Path(path).resolve(), Path(out).absolute()
     try:
@@ -318,6 +354,9 @@ def create(path, out, profile=None, *, critic=None):
             fail("Choose a new output directory")
         source = path.read_text(encoding="utf-8")
         module = parse_source(source, str(path))
+        if regions and any(isinstance(d, Directive) and d.name in ("brochure", "publication")
+                           for d in module.items):
+            fail("Asset regions require a design or campaign")
         if any(isinstance(d, Directive) and d.name == "brochure" for d in module.items):
             from .brochure import brochure
             return brochure(module, path, out, profile, critic)
@@ -326,26 +365,31 @@ def create(path, out, profile=None, *, critic=None):
             return publish(module, path, out, profile, critic)
         if any(isinstance(d, Directive) and d.name == "campaign" for d in module.items):
             from .campaign import campaign
-            return campaign(module, path, out, profile, critic)
-        return _create(source, path, out, profile, critic)
+            return campaign(module, path, out, profile, critic, regions)
+        return _create(source, path, out, profile, critic, regions)
     except (OSError, UnicodeError) as exc:
         fail(str(exc))
+
+
+def local_raster(path, ref):
+    asset = (path.parent / ref).resolve()
+    if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
+            or not asset.is_file() or asset.suffix.lower() not in RASTER):
+        fail(f"Expected project-local raster asset {ref}")
+    return asset
 
 
 def stage_assets(path, root, refs, pixels=None):
     for ref in refs:
         if pixels and Path(ref).as_posix().casefold() == "design.png":
             fail("Move design.png into an asset subdirectory to avoid replacing it")
-        asset = (path.parent / ref).resolve()
-        if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
-                or not asset.is_file() or asset.suffix.lower() not in RASTER):
-            fail(f"Expected project-local raster asset {ref}")
+        asset = local_raster(path, ref)
         (root / ref).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(asset, root / ref)
     return inspect_assets(root, refs)
 
 
-def _create(source, path, out, profile, critic):
+def _create(source, path, out, profile, critic, regions=None):
     items, options, brief, spec = parse_design(source, str(path))
     pixels = options.get("pixels")
     profile = Path(profile) if profile else None
@@ -359,9 +403,13 @@ def _create(source, path, out, profile, critic):
             profile.write_text(dumps({"name": "screen", "minimum_effective_ppi": 96}), encoding="utf-8")
             ppi = 96
         rules = root / "checks.gslbrief"
-        rules.write_text(brief, encoding="utf-8")
         refs = [e.value for e in items if e.role in IMAGES] + [s.reference for s in spec.subjects if s.reference]
         assets = stage_assets(path, root, refs, pixels)
+        if regions is not None:
+            brief = _annotate(brief, regions, items, assets)
+            spec = parse_brief(brief)
+            (root / "regions.json").write_text(dumps(regions, indent=2), encoding="utf-8")
+        rules.write_text(brief, encoding="utf-8")
         reference = next((e.value for e in items if e.name == options.get("palette-from")), None)
         style = direction(THEMES[options.get("theme", "paper")], brand, spec.contrast_all, assets, reference)
         style["type"] = options.get("type", "custom")

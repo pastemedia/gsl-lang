@@ -10,6 +10,7 @@ from .content_checks import date_issues, verify_discount
 from .spacing import Composition, Frame, Inside, Spacing, composition_issues, inside_issues, spacing_issues
 from .visual import Contrast, VisibleArea, check_contrast, check_visible_area
 from .subjects import Subject
+from .regions import valid_region
 from .parser import parse_source
 from .preflight import run_preflight
 
@@ -98,6 +99,22 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                 reject("Expected a unique text ID and quoted approved copy", decl)
             preserved_text[values[0].name] = values[1].value
             continue
+        if isinstance(decl, Declaration) and decl.name == "protect-region":
+            v = decl.values
+            coords = v[3:]
+            if (not 4 <= len(coords) <= 64 or len(coords) % 2
+                    or not all(isinstance(a, IdentValue) for a in v[:3])
+                    or not all(isinstance(a, NumberValue) and a.unit == "%" and 0 <= a.value <= 100
+                               for a in coords)):
+                reject("Expected page ID, image ID, region ID and 2 to 32 percentage pairs", decl)
+            page, target, label = (a.name for a in v[:3])
+            points = tuple((a.value/100, b.value/100) for a, b in zip(coords[::2], coords[1::2]))
+            if not valid_region(points):
+                reject("Expected increasing rectangle corners or a simple nonempty polygon", decl)
+            if any((s.page, s.target, s.label) == (page, target, label) for s in subjects):
+                reject("Duplicate region ID for this image", decl)
+            subjects.append(Subject(page, target, "region", label=label, points=points))
+            continue
         if isinstance(decl, Declaration) and decl.name == "protect-subject":
             values = decl.values
             if (len(values) not in (3, 4) or not all(isinstance(v, IdentValue) for v in values[:3])
@@ -173,7 +190,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                                  first.name, second.name, gap.value, decl.span))
             continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, panel-bounds, row, stack, inside, visible-area, protect-subject, allow-overlap, contrast, contrast-all, clearance, above or left-of", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, panel-bounds, row, stack, inside, visible-area, protect-subject, protect-region, allow-overlap, contrast, contrast-all, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values

@@ -5,6 +5,7 @@ from PIL import Image, ImageColor, ImageOps
 from .color import relative_luminance
 from .exporters.image_layout import anchor_interval, placement
 from .subjects import detect
+from .regions import retained
 
 
 def _regions(spec):
@@ -39,6 +40,19 @@ def _trim_boxes(subjects, spec, dx, dy, w, h):
     return boxes
 
 
+def _blocked(subjects, boxes, region, placement_mm, margin):
+    x, y, rw, rh = region
+    dx, dy, w, h = placement_mm
+    left, top, right, bottom = x-margin, y-margin, x+rw+margin, y+rh+margin
+    for subject, (l, t, r, b) in zip(subjects, boxes):
+        if left >= r or right <= l or top >= b or bottom <= t:
+            continue
+        if "polygon" not in subject or retained(subject["polygon"], (left-dx)/w, (top-dy)/h,
+                                                (right-dx)/w, (bottom-dy)/h) > 1e-10:
+            return True
+    return False
+
+
 def plan_photo(hero, root, spec, style, brand):
     path = root / hero.value
     rules = [r for r in spec.subjects if r.page == "front" and r.target == hero.name]
@@ -67,8 +81,7 @@ def plan_photo(hero, root, spec, style, brand):
         if boxes is None:
             continue
         for x, y, rw, rh in _regions(spec):
-            if any(x < r+margin and x+rw > l-margin and y < bottom+margin and y+rh > top-margin
-                   for l, top, r, bottom in boxes):
+            if _blocked(subjects, boxes, (x, y, rw, rh), (dx, dy, w, h), margin):
                 continue
             sx, sy = light.shape[1]/w, light.shape[0]/h
             patch = light[int((y-dy)*sy):int((y+rh-dy)*sy)+1,

@@ -5,6 +5,7 @@
     safe-inset: 6mm;
     prefer: overlay;
     hero: swatches "assets/press.jpg";
+    protect-region: front swatches color_bars 7% 12% 93% 58.5%;
     headline: title "OPEN PRESS";
     action: date "12 APRIL   /   11 AM";
 }

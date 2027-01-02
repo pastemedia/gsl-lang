@@ -50,7 +50,7 @@ def _outputs(module):
         yield name, source, options.get("pixels")
 
 
-def campaign(module, path, out, profile, critic):
+def campaign(module, path, out, profile, critic, regions=None):
     outputs = list(_outputs(module))
     reports = {}
     with TemporaryDirectory(dir=out.parent) as temp:
@@ -58,7 +58,7 @@ def campaign(module, path, out, profile, critic):
         root.mkdir()
         for name, source, pixels in outputs:
             target = root / name
-            report = _create(source, path, target, profile, critic)
+            report = _create(source, path, target, profile, critic, regions)
             if report["passed"]:
                 (target / "source.gsldesign").write_text(source, encoding="utf-8")
                 report["deliverable"] = f"{name}/design." + ("png" if pixels else "pdf")

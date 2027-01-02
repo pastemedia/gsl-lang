@@ -10,7 +10,7 @@ Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose u
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
-[Place copy over a photograph](spec/gsl-0.9.md#photo-overlays) with automatic crop selection, subject clearance and rendered contrast checks. Try the [Open Press postcard](examples/a4_poster/press-overlay.gsldesign).
+[Place copy over a photograph](spec/gsl-0.9.md#photo-overlays) with automatic crop selection, subject clearance and rendered contrast checks. An agent can [outline important details](spec/gsl-0.9.md#annotate-assets-through-mcp-or-python) using source coordinates, even without a detector. Try the [Open Press postcard](examples/a4_poster/press-overlay.gsldesign).
 
 [Compose books and magazines](spec/gsl-0.9.md#autonomous-book-and-magazine-publishing) from chapter text or a manuscript and export proof pages, a tagged PDF and a fixed-layout EPUB. Repeat `illustration` for [automatic chapter galleries](spec/gsl-0.9.md#automatic-chapter-galleries). The [Open Press example](examples/a4_poster/press-journal.gsldesign) includes cover art, a captioned illustration and two-column text.
 

@@ -190,6 +190,22 @@ gsl export corrected.gsl --brief brief.gslbrief --format pdf --out checked.pdf
 
 The review JSON lists `subjects` with normalized `box` coordinates [left, top, right, bottom] in the oriented source and the fraction of each box `retained` in the frame. For each proposed crop, `subject_fraction` lists coverage by anchor in that image's detection order. Missing required detections, unavailable detectors and invalid references produce `GSL-CROP-001`. A partially cropped required box produces `GSL-CROP-002`. Both block checked export.
 
+### Protect an annotated image region
+
+An agent can outline a detail in the source image without installing a detector. Use `protect-region` inside a review brief, a semantic design or a campaign. Each rule supplies the page ID, image ID, a region ID unique on that image and percentage pairs measured from the top left of the **uncropped, EXIF-oriented source**. X increases rightward and Y increases downward. Use `front` for the page in a semantic design or campaign.
+
+```gsl
+@brief "Protect the instrument and signature" {
+  size: 148mm 100mm;
+  protect-region: front photo signature 72% 82% 94% 95%;
+  protect-region: front photo instrument 10% 10% 40% 10% 40% 30% 22% 30% 22% 65% 10% 65%;
+}
+```
+
+Two pairs mark the upper left and lower right of a rectangle. Three to 32 pairs trace a simple polygon in either direction. GSL closes the outline. Omit the repeated starting point and avoid self-intersections. Use multiple rules for separate objects. Concave outlines let a heading occupy an empty corner inside the bounding box. Review reports the region ID as `label`, its normalized `box` and, when present, its normalized `polygon`.
+
+Annotations are required. GSL calculates the area inside the fitted frame by clipping the outline, then measures the retained interior against trim, masks and later artwork. The same visibility tolerance and repair rules below apply. Narrow features can fall between samples. An outline with no interior samples cannot pass. A region specifies geometry and does not verify the identity of the object inside it. Review annotations when replacing an image. On annotated images only explicitly requested detectors run. Add `protect-subject` alongside the annotations to require a face, product or logo match.
+
 ### Inspect subjects under masks and overlapping artwork
 
 The same `protect-subject` rules also check page visibility. A subject can fit its frame perfectly and still sit behind a headline or outside a mask. Review reports fractions of the original detected rectangle for each stage.

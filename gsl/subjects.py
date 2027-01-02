@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from .image_orientation import oriented_copy
+from .regions import region_subject
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,8 @@ class Subject:
     target: str
     kind: str
     reference: str | None = None
+    label: str | None = None
+    points: tuple[tuple[float, float], ...] = ()
 
 
 # PASCAL VOC object labels relevant to catalog photography.
@@ -118,17 +121,21 @@ def _reference(rgb, path):
 
 def detect(path, base_dir, rules):
     """Return normalized oriented coordinates and explicit detector failures."""
+    found = [region_subject(r) for r in rules if r.kind == "region"]
+    rules = [r for r in rules if r.kind != "region"]
+    if found and not rules:
+        return found, []
     try:
         import cv2
     except ImportError:
-        return [], ["Install the GSL vision extra for subject detection"] if rules else []
+        return found, ["Install the GSL vision extra for subject detection"] if rules else []
     directory = os.environ.get("GSL_MOBILENET_SSD")
     requests = [(r.kind, r.reference) for r in rules] or [("face", None)]
     if not rules and directory:
         requests.append(("product", None))
     rgb = None
     cache = _SESSION.get()
-    found, failures = [], []
+    failures = []
     for kind, reference in dict.fromkeys(requests):
         try:
             ref = _reference_path(base_dir, reference) if reference else None

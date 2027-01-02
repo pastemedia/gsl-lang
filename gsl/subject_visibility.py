@@ -9,6 +9,7 @@ from .color import GSLColor
 from .exporters.image_layout import placement
 from .exporters.raster_exporter import page_image
 from .visual import _isolated_page
+from .regions import interior
 
 
 def _later(page, target):
@@ -81,6 +82,12 @@ class Visibility:
             steps = (np.arange(96) + .5) / 96
             u = left + steps * (right-left)
             v = top + steps[:, None] * (bottom-top)
+            if "polygon" in subject:
+                rows, cols = np.nonzero(interior(subject["polygon"], (u-x)/w, (v-y)/h))
+                if not rows.size:
+                    result.append((0., 0.))
+                    continue
+                u, v = u[cols], v[rows, 0]
             points = (start + self.axis * (u + 1j*v)) * self.scale
             i, j = np.floor(points.real).astype(int), np.floor(points.imag).astype(int)
             valid = (i >= 0) & (j >= 0) & (i < width) & (j < height)

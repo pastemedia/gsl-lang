@@ -5,6 +5,7 @@ from PIL import Image
 from .diagnostics import Diagnostic, GSLError
 from .exporters.image_layout import anchor_interval, placement
 from .subjects import detect
+from .regions import retained
 from .subject_visibility import Visibility
 from .display import node_frames
 from .exporters.image_render import image_path
@@ -75,6 +76,10 @@ def _fractions(node, subjects, anchor):
     x, y, w, h = placement(node.source_px_size, node.w_mm, node.h_mm, node.fit, anchor)
     values = []
     for subject in subjects:
+        if "polygon" in subject:
+            fraction = retained(subject["polygon"], -x/w, -y/h, (node.w_mm-x)/w, (node.h_mm-y)/h)
+            values.append(round(fraction, 6))
+            continue
         left, top, right, bottom = subject["box"]
         dx = min(right, (node.w_mm - x) / w) - max(left, -x / w)
         dy = min(bottom, (node.h_mm - y) / h) - max(top, -y / h)
