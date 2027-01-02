@@ -601,6 +601,28 @@ def _breaks(node, story):
     return sorted(cuts)
 
 
+def _font_edges(runs, story, graphemes, edges):
+    """Split at font changes, retaining only the joining context across them."""
+    import regex
+    joins = set()
+    previous = None
+    logical_end = start = 0
+    for run in runs:
+        logical_end += len(run.content)
+        end = graphemes[bisect_left(graphemes, logical_end)]
+        if end == start:
+            continue
+        face = run.font_family, run.font_weight, run.font_size_pt
+        if previous != face and start not in edges:
+            edges.add(start)
+            # Transparent marks do not interrupt cursive joining. ZWNJ does.
+            if (regex.match(r"(?r)[\p{jt=D}\p{jt=L}\p{jt=C}]\p{jt=T}*", story, endpos=start)
+                    and regex.match(r"\p{jt=T}*[\p{jt=D}\p{jt=R}\p{jt=C}]", story, pos=start)):
+                joins.add(start)
+        previous, start = face, end
+    return joins
+
+
 def _context_width(run, whole, start, end, direction):
     from .typography import is_rtl
     base = "rtl" if is_rtl(direction, whole) else "ltr"
@@ -610,6 +632,8 @@ def _context_width(run, whole, start, end, direction):
     rect = p.ffi.new("PangoRectangle *")
 
     def edge(index):
+        if index == 0:
+            return total if base == "rtl" else 0.
         if index == len(whole):
             return 0. if base == "rtl" else total
         p.pango.pango_layout_index_to_pos(line.pointer, len(whole[:index].encode()), rect)
@@ -643,6 +667,7 @@ def inline(node, runs, compiler):
             if previous is not None and previous != rightward:
                 edges.add(i)
             previous = rightward
+    joins = _font_edges(runs, story, graphemes, edges)
     cuts = sorted(edges)
     offset = context_bytes = logical_end = 0
     node.inline_direction = "rtl" if rtl else "ltr"
@@ -664,20 +689,26 @@ def inline(node, runs, compiler):
             left, right = cuts[pos-1:pos+1]
             start, offset = offset, min(limit, right)
             word = story[start:offset]
-            if word == "\n":
+            if word in ("\n", "\r", "\r\n", "\x85", "\u2028", "\u2029"):
                 lines.append([])
                 used = space = 0.
                 pending += word
                 word_start = 0
                 continue
             context = None
-            if left < start or right > offset:
-                whole = story[left:right]
+            if left < start or right > offset or left in joins or right in joins:
+                prefix = "\u200d" if left in joins else ""
+                whole = prefix + story[left:right] + ("\u200d" if right in joins else "")
                 length = len(whole.encode())
                 context_bytes += length
                 if length > 8192 or context_bytes > 4_000_000:
                     reject(node, "Inline shaping context exceeds limit")
-                width, context = _context_width(run, whole, start-left, offset-left, direction)
+                origin = left - len(prefix)
+                # Include synthetic joiners at the outside edges. Shapers
+                # can assign them to the same cluster as a visible letter.
+                first = 0 if start == left else start - origin
+                last = len(whole) if offset == right else offset - origin
+                width, context = _context_width(run, whole, first, last, direction)
             else:
                 width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
             if word.isspace() and word[0] not in "\u00a0\u202f\u2007":

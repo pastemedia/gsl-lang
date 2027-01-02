@@ -9,6 +9,24 @@ fn is_space(c: char) -> bool {
     c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2007}')
 }
 
+// Use a zero-width joiner only when the actual neighbours would join.
+// A font boundary must not stitch two incompatible ligature outlines together.
+fn joining(story: &str, at: usize) -> bool {
+    use icu_properties::{props::JoiningType as J, CodePointMapData};
+    let types = CodePointMapData::<J>::new();
+    let visible = |c| {
+        let kind = types.get(c);
+        (kind != J::Transparent).then_some(kind)
+    };
+    matches!(
+        story[..at].chars().rev().find_map(visible),
+        Some(J::DualJoining | J::LeftJoining | J::JoinCausing)
+    ) && matches!(
+        story[at..].chars().find_map(visible),
+        Some(J::DualJoining | J::RightJoining | J::JoinCausing)
+    )
+}
+
 fn boundaries(story: &str) -> BTreeSet<usize> {
     let mut cuts: BTreeSet<_> = unicode_linebreak::linebreaks(story)
         .map(|(pos, _)| pos)
@@ -136,22 +154,40 @@ impl Composer {
                 cuts.insert(i);
             }
         }
+        let mut joins = BTreeSet::new();
+        let mut previous_face = None;
+        let mut start = 0;
+        for (_, _, run, size, _, limit) in &runs {
+            let end = *graphemes.range(*limit..).next().unwrap();
+            if start == end {
+                continue;
+            }
+            let weight = match get(&run.props, "font-weight") {
+                Some("bold") => 700,
+                Some(value) => value.parse::<u16>().unwrap_or(400),
+                None => 400,
+            };
+            let face = (
+                get(&run.props, "font-family")
+                    .unwrap_or("Noto Sans")
+                    .trim_matches('"'),
+                weight,
+                *size,
+            );
+            if previous_face.replace(face) != Some(face)
+                && cuts.insert(start)
+                && joining(&story, start)
+            {
+                joins.insert(start);
+            }
+            start = end;
+        }
         let mut offset = 0;
         let mut context_bytes = 0;
         for (span_id, direction, run, size, step, limit) in runs {
             let end = *graphemes.range(limit..).next().unwrap();
             let mut rest = &story[offset..end];
             while let Some(c) = rest.chars().next() {
-                if c == '\n' {
-                    lines.push(vec![]);
-                    used = 0.;
-                    space = 0.;
-                    word_start = 0;
-                    pending.push(c);
-                    rest = &rest[1..];
-                    offset += 1;
-                    continue;
-                }
                 let left = *cuts.range(..=offset).next_back().unwrap();
                 let right = *cuts.range((Excluded(offset), Unbounded)).next().unwrap();
                 let end = (right - offset).min(rest.len());
@@ -159,33 +195,64 @@ impl Composer {
                 offset += end;
                 let word = &rest[..end];
                 rest = &rest[end..];
+                if matches!(
+                    word,
+                    "\n" | "\r" | "\r\n" | "\u{85}" | "\u{2028}" | "\u{2029}"
+                ) {
+                    lines.push(vec![]);
+                    used = 0.;
+                    space = 0.;
+                    word_start = 0;
+                    pending.push_str(word);
+                    continue;
+                }
                 if is_space(c) {
                     space += self.layout(&run, word, 0.)?.width;
                     pending.push_str(word);
                     continue;
                 }
                 let mut context = None;
-                let width = if left < start || right > offset {
-                    let whole = &story[left..right];
+                let width = if left < start
+                    || right > offset
+                    || joins.contains(&left)
+                    || joins.contains(&right)
+                {
+                    let prefix = if joins.contains(&left) {
+                        "\u{200d}"
+                    } else {
+                        ""
+                    };
+                    let suffix = if joins.contains(&right) {
+                        "\u{200d}"
+                    } else {
+                        ""
+                    };
+                    let whole = format!("{prefix}{}{suffix}", &story[left..right]);
                     context_bytes += whole.len();
                     if whole.len() > 8192 || context_bytes > 4_000_000 {
                         return Err("Inline shaping context exceeds limit".into());
                     }
                     let mut edges = [0.; 2];
-                    let rtl = crate::is_rtl(&direction, whole);
+                    let rtl = crate::is_rtl(&direction, &whole);
                     let mut style = run.clone();
                     set(
                         &mut style.props,
                         "direction",
                         if rtl { "rtl" } else { "ltr" }.into(),
                     );
+                    // A joiner can share its neighbour's glyph cluster.
+                    let first = if start == left {
+                        0
+                    } else {
+                        start - left + prefix.len()
+                    };
+                    let last = if offset == right {
+                        whole.len()
+                    } else {
+                        offset - left + prefix.len()
+                    };
                     let full = self
-                        .measure_range(
-                            &style,
-                            whole,
-                            0.,
-                            Some((&(start - left..offset - left), &mut edges)),
-                        )?
+                        .measure_range(&style, &whole, 0., Some((&(first..last), &mut edges)))?
                         .width;
                     let x = if rtl { full - edges[1] } else { edges[0] };
                     context = Some((whole, x.max(0.), full, rtl));
@@ -219,8 +286,8 @@ impl Composer {
                 set(&mut part.props, "@composed-run", "true".into());
                 set(&mut part.props, "content", format!("\"{word}\""));
                 set(&mut part.props, "text-align", "left".into());
-                if let Some((whole, x, total, _)) = context {
-                    set(&mut part.props, "@shape-text", whole.into());
+                if let Some((whole, x, total, _)) = &context {
+                    set(&mut part.props, "@shape-text", whole.clone());
                     set(&mut part.props, "@shape-offset", x.to_string());
                     set(&mut part.props, "@shape-width", total.to_string());
                 }
@@ -307,6 +374,14 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joining_respects_marks_and_non_joiners() {
+        assert!(joining("مَرحبا", "مَ".len()));
+        assert!(!joining("اب", "ا".len()));
+        assert!(!joining("ب\u{200c}ت", "ب\u{200c}".len()));
+        assert!(!joining("office", 2));
+    }
 
     #[test]
     fn justified_rtl_keeps_logical_text() {

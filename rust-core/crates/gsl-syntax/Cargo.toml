@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+icu_properties = "2.4"
 unicode-segmentation = "1.14"
 unicode-linebreak = "0.1.5"
 unicode-bidi = "0.3.18"

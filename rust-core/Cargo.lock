@@ -572,6 +572,7 @@ version = "0.8.0"
 dependencies = [
  "cosmic-text",
  "i_overlay",
+ "icu_properties",
  "kurbo 0.12.0",
  "unicode-bidi",
  "unicode-linebreak",

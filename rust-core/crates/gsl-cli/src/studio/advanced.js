@@ -811,7 +811,7 @@ const advanced = (() => {
       else if (/[\u202c\u2069]/u.test(c)) {
         if (stack.at(-1)?.end === c) stack.pop();
         else chars[index] = "";
-      } else if (/[\r\n\u2029]/u.test(c)) flush();
+      } else if (/[\r\n\x85\u2029]/u.test(c)) flush();
     });
     flush();
     return chars;
@@ -841,6 +841,7 @@ const advanced = (() => {
       ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],
       ["direction", "Direction", ["", "auto", "ltr", "rtl"], raw(b, "direction")],
       ["font-features", "OpenType features", "text", raw(b, "font-features").slice(1, -1)],
+      ["font-weight", "Weight (blank inherits)", "text", raw(b, "font-weight")],
       ["font-family", "Font family", "text", raw(b, "font-family").slice(1, -1)],
     ];
     const snapshot = source;
@@ -850,7 +851,9 @@ const advanced = (() => {
       for (const [key, , , old] of fields) {
         const value = v[key].trim();
         if (value === old) continue;
-        const literal = key === "direction" ? value : key === "language" && value ? languageValue(value) : quote(value);
+        if (key === "font-weight" && value)
+          requireThat(/^(normal|bold|[1-9]\d{0,2}|1000)$/.test(value), "Use normal, bold or a weight from 1 to 1000.");
+        const literal = ["direction", "font-weight"].includes(key) ? value : key === "language" && value ? languageValue(value) : quote(value);
         edits.push(prop(b, key, value ? literal : null));
       }
       if (edits.length) return commit(edits, [parent(b).id]);
@@ -895,9 +898,10 @@ const advanced = (() => {
     });
     if (fix === "alt") return options("Describe " + b.id, [
       ["purpose", "Purpose", ["Informative", "Decorative"], "Informative"],
-      ["alt", "Alternative text", "textarea", ""],
+      ["alt", "Alternative text", "textarea", repairBidi(raw(b, "alt").slice(1, -1)).join("")],
     ], v => {
       const alt = v.alt.trim();
+      requireThat(!repairBidi(alt).includes(""), "Close unmatched bidi controls.");
       requireThat(v.purpose === "Decorative" || readableLabel(alt), "Describe the object or select Decorative.");
       requireThat(v.purpose !== "Decorative" || !alt, "Clear the description to mark decorative.");
       return save("alt", quote(alt));
@@ -935,8 +939,16 @@ const advanced = (() => {
           add(n, "Provide a label for each table header.", "table");
         const reading = n.inline_direction ? n.children.map(c => c.reading_text).join("") :
           n.reading_text ?? n.text?.content ?? n.alt ?? "";
-        if (repairBidi(reading).includes(""))
-          add(n, "Close unmatched bidi controls within the paragraph.", bidiEdits(index.get(n.id)).length ? "bidi" : null);
+        if (n.inline_direction && !readableLabel(reading)) {
+          const frame = index.get(n.id);
+          const span = frame && children(frame).find(c => c.kind === "span" && literalText(c) && !locked(c));
+          add(n, "Provide readable text in the inline paragraph.", span ? "label" : null, span || frame);
+        }
+        if (repairBidi(reading).includes("")) {
+          const block = index.get(n.id);
+          const fix = n.alt && !n.text ? "alt" : bidiEdits(block).length ? "bidi" : null;
+          add(n, "Close unmatched bidi controls within the paragraph.", fix);
+        }
         const run = n.text || n.children?.[0]?.text;
         if (!run) continue;
         if ((run.bookmark_level || run.href || run.link_page) && !readableLabel(run.content))

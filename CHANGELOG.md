@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added Unicode joining across font and weight changes, separate ligatures for different fonts and explicit Unicode line breaks in styled frames.
+- Added span weight editing, repairs for invisible paragraphs and direction controls in descriptions, plus stricter PDF/UA checks for inline paragraphs and document titles.
 - Preserved contextual shaping across styled spans in Python and Rust, kept grapheme clusters intact and added multilingual line breaks to inline frames.
 - Added Studio repairs for unmatched direction controls, heading gaps, invisible labels and missing glyphs. Strict PDF/UA export checks for invisible labels and mismatched inline replacement text.
 - Added bidirectional styled spans, mixed-direction justification, nonbreaking spaces and language-aware PDF span tags in Rust and Python.

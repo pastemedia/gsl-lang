@@ -206,6 +206,21 @@ def exercise(page):
     assert "\u2067" not in editor.input_value()
     assert "\u2066of" in editor.input_value() and "\u2069fice" in editor.input_value()
 
+    page.select_option("#templateSelect", "Faces")
+    page.select_option("#spanEdit", label="welcome / middle")
+    expect(page.locator('[name="font-weight"]')).to_have_value("700")
+    page.fill('[name="font-weight"]', "400")
+    save()
+    assert "font-weight: 400;" in editor.input_value()
+    editor.fill(editor.input_value().replace('content: "of"', 'content: "\u200b"')
+                .replace('content: "fice"', 'content: "\u200e"').replace("#163954", "#172945"))
+    page.locator('#canvasFrame #first__0[fill="#172945"]').wait_for()
+    page.click("#accessibility")
+    page.locator("#accessReview .accessFix", has_text="Fix lead label").click()
+    page.fill('[name="content"]', "Office")
+    save()
+    assert 'content: "Office";' in editor.input_value()
+
 
 def main():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

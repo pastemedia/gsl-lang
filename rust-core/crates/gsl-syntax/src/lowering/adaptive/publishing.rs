@@ -245,16 +245,22 @@ impl Composer {
             }
         } else {
             // No font database in the string-only WebAssembly API.
+            let estimate = |s: &str| {
+                s.chars()
+                    .filter(|c| !matches!(c, '\u{200c}' | '\u{200d}'))
+                    .count() as f64
+                    * (size * 0.55 + spacing)
+            };
             if let Some((slice, advances)) = range {
                 for (i, edge) in [slice.start, slice.end].into_iter().enumerate() {
-                    advances[i] = text[..edge].chars().count() as f64 * (size * 0.55 + spacing);
+                    advances[i] = estimate(&text[..edge]);
                 }
             }
             for line in text.split('\n') {
                 result.starts.push(offset);
                 let mut used = 0.;
                 for word in line.split_inclusive(char::is_whitespace) {
-                    let w = word.chars().count() as f64 * (size * 0.55 + spacing);
+                    let w = estimate(word);
                     if width > 0. && used > 0. && used + w > width {
                         result.starts.push(offset);
                         used = 0.

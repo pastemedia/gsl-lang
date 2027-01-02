@@ -35,6 +35,87 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_contextual_font_changes(self):
+        src = ROOT / "examples/adaptive/faces.gsl"
+        project = GSLProject.open(src)
+        for doc in (project.compile(True), GIRDocument.from_json(native("gir", src))):
+            arabic, latin = doc.pages[0].layers[0].nodes
+            self.assertEqual([c.font_weight for c in arabic.children], [400, 700, 400])
+            self.assertEqual([c.shape_context["text"] for c in arabic.children],
+                             ["م\u200d", "\u200dرحب\u200d", "\u200dا"])
+            for c in arabic.children:
+                self.assertAlmostEqual(c.w_mm, c.shape_context["width_mm"], places=4)
+                self.assertAlmostEqual(c.shape_context["offset_mm"], 0, places=4)
+            for frame, word in [(arabic, "مرحبا"), (latin, "office")]:
+                self.assertEqual("".join(c.reading_text for c in frame.children), word)
+                visual = sorted(frame.children, key=lambda c: c.x_mm)
+                for a, b in zip(visual, visual[1:]):
+                    self.assertAlmostEqual(a.x_mm + a.w_mm, b.x_mm, places=4)
+            # The two halves of an ffi ligature must never come from different faces.
+            self.assertTrue(all(c.shape_context is None for c in latin.children))
+            self.assertNotEqual(latin.children[0].font_family, latin.children[1].font_family)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "faces.pdf"
+            validator = os.environ.get("GSL_VERAPDF")
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "ar", "--out", str(out))
+                else:
+                    project.export_pdf(out, language="ar", tagged=True, pdf_ua=bool(validator),
+                                       ua_validator=validator)
+                doc = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]["/K"]
+                if isinstance(doc, list):
+                    doc = doc[0].get_object()
+                paragraphs = doc["/K"][0].get_object()["/K"]
+                texts = ["".join(s.get_object()["/ActualText"] for s in para.get_object()["/K"])
+                         for para in paragraphs]
+                self.assertEqual(texts, ["مرحبا", "office"])
+
+    def test_contextual_unicode_breaks_and_nonjoining_letters(self):
+        source = '''@version 0.8; document d { size:100mm 100mm; page p {
+            text label {size:80mm 90mm; font-family:"DejaVu Sans";
+                span a {content:"مَ";} span b {content:"را"; font-weight:700;}
+                span c {content:"ب\u2028First\u2029Second\u0085Third";}
+            }
+        }}'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "flow.gsl"
+            src.write_text(source)
+            for doc in (GSLProject.open(src).compile(True), GIRDocument.from_json(native("gir", src))):
+                a, b, c, first, second, third = doc.pages[0].layers[0].nodes[0].children
+                self.assertEqual(a.shape_context["text"], "مَ\u200d")
+                self.assertEqual(b.shape_context["text"], "\u200dرا")
+                self.assertIsNone(c.shape_context)
+                self.assertTrue(a.y_mm == b.y_mm == c.y_mm < first.y_mm < second.y_mm < third.y_mm)
+                self.assertEqual(first.reading_text + second.reading_text + third.reading_text,
+                                 "\u2028First\u2029Second\u0085Third")
+
+    def test_pdf_ua_inline_checks(self):
+        src = ROOT / "examples/adaptive/faces.gsl"
+        with tempfile.TemporaryDirectory() as tmp:
+            gir, out = Path(tmp) / "invalid.gir", Path(tmp) / "invalid.pdf"
+            for title, error in [("Broken\u2067", "Unbalanced bidi controls"),
+                                 ("Office", "Empty inline paragraph"), ("Test", "Undetermined text language")]:
+                doc = GSLProject.open(src).compile(True)
+                office = doc.pages[0].layers[0].nodes[1]
+                if title == "Office":
+                    for part in office.children:
+                        part.content = part.reading_text = "\u200b"
+                        part.wrapped_lines = [part.content]
+                if title == "Test":
+                    office.children[0].language = "und"
+                gir.write_text(doc.to_json())
+                with self.assertRaisesRegex(GSLError, error):
+                    export_pdf(doc, out, language="ar", title=title, pdf_ua=True, ua_validator="missing-checker")
+                result = subprocess.run(["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--",
+                    "pdf", str(gir), "--pdf-ua", "--title", title, "--language", "ar",
+                    "--ua-validator", "missing-checker", "--out", str(out)],
+                    cwd=ROOT / "rust-core", capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(out.exists())
+
     def test_contextual_spans(self):
         src = ROOT / "examples/adaptive/context.gsl"
         project = GSLProject.open(src)

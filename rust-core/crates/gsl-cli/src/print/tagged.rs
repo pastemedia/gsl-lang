@@ -268,6 +268,12 @@ impl Tags {
                     format!("Undetermined text language on page {page} in {}", e.source).into(),
                 );
             }
+            if e.language
+                .as_deref()
+                .is_some_and(|lang| !valid_language(lang))
+            {
+                return Err(format!("Invalid text language on page {page} in {}", e.source).into());
+            }
             if e.role == "P" && !e.children.is_empty() {
                 let text: String = e
                     .children
@@ -277,6 +283,11 @@ impl Tags {
                 if !balanced(&text) {
                     return Err(
                         format!("Unbalanced bidi controls on page {page} in {}", e.source).into(),
+                    );
+                }
+                if !readable(&text) {
+                    return Err(
+                        format!("Empty inline paragraph on page {page} in {}", e.source).into(),
                     );
                 }
             }
@@ -475,6 +486,16 @@ fn rtl_language(lang: &str) -> bool {
     }
 }
 
+fn valid_language(lang: &str) -> bool {
+    let mut parts = lang.split('-');
+    let primary = parts.next().unwrap_or_default();
+    (2..=8).contains(&primary.len())
+        && primary.bytes().all(|b| b.is_ascii_alphabetic())
+        && !primary.eq_ignore_ascii_case("und")
+        && parts
+            .all(|p| !p.is_empty() && p.len() <= 8 && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 fn readable(text: &str) -> bool {
     text.chars().any(|c|!c.is_whitespace()&&!c.is_control()&&!matches!(c,
         '\u{ad}'|'\u{61c}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'))
@@ -487,7 +508,7 @@ fn balanced(text: &str) -> bool {
             '\u{202a}' | '\u{202b}' | '\u{202d}' | '\u{202e}' => stack.push('\u{202c}'),
             '\u{2066}'..='\u{2068}' => stack.push('\u{2069}'),
             '\u{202c}' | '\u{2069}' if stack.pop() != Some(c) => return false,
-            '\r' | '\n' | '\u{2029}' if !stack.is_empty() => return false,
+            '\r' | '\n' | '\u{85}' | '\u{2029}' if !stack.is_empty() => return false,
             _ => (),
         }
     }
@@ -495,16 +516,10 @@ fn balanced(text: &str) -> bool {
 }
 
 pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec<u8>> {
-    let mut parts = lang.split('-');
-    let primary = parts.next().unwrap_or_default();
-    if !(2..=8).contains(&primary.len())
-        || !primary.bytes().all(|b| b.is_ascii_alphabetic())
-        || primary.eq_ignore_ascii_case("und")
-        || parts
-            .any(|p| p.is_empty() || p.len() > 8 || !p.bytes().all(|b| b.is_ascii_alphanumeric()))
-        || !readable(title)
-        || title.chars().any(char::is_control)
-    {
+    if ua && !balanced(title) {
+        return Err("Unbalanced bidi controls in document title".into());
+    }
+    if !valid_language(lang) || !readable(title) || title.chars().any(char::is_control) {
         return Err("Expected a language tag and nonempty title".into());
     }
     let mut pdf = Pdf::new();

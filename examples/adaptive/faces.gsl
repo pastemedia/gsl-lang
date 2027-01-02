@@ -1,0 +1,19 @@
+@version 0.8;
+document faces {
+  size: 140mm 90mm;
+  page specimen {
+    text welcome {
+      at: 10mm 10mm; size: 120mm 25mm;
+      language: "ar"; direction: rtl; font-family: "DejaVu Sans"; font-size: 32pt;
+      span first { content: "م"; fill: #163954; }
+      span middle { content: "رحب"; font-weight: 700; fill: #a33c18; }
+      span last { content: "ا"; font-family: "DejaVu Sans Mono"; fill: #163954; }
+    }
+    text office {
+      at: 10mm 38mm; size: 120mm 40mm;
+      language: "en"; font-family: "DejaVu Sans"; font-size: 24pt;
+      span lead { content: "of"; fill: #163954; }
+      span rest { content: "fice"; font-family: "DejaVu Serif"; fill: #a33c18; }
+    }
+  }
+}

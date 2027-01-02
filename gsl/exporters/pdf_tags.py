@@ -77,6 +77,15 @@ def _readable(text):
     return bool(re.sub(r"[\s\x00-\x1f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", text))
 
 
+def _check_language(node):
+    if node.language is None:
+        return
+    if node.language.lower().split("-")[0] == "und":
+        fail("Undetermined text language", node.id)
+    if not re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", node.language):
+        fail("Invalid text language", node.id)
+
+
 def _check_controls(text, node):
     stack = []
     for c in text:
@@ -87,7 +96,7 @@ def _check_controls(text, node):
         elif c in "\u202c\u2069":
             if not stack or stack.pop() != c:
                 fail("Unbalanced bidi controls", node)
-        elif c in "\r\n\u2029" and stack:
+        elif c in "\r\n\x85\u2029" and stack:
             fail("Unbalanced bidi controls", node)
     if stack:
         fail("Unbalanced bidi controls", node)
@@ -117,6 +126,8 @@ def attach(writer, records, language, title, pdf_ua=False):
     from pypdf.generic import DecodedStreamObject
     if not _readable(title) or any(ord(ch) < 32 for ch in title):
         fail("Expected a nonempty document title without control characters")
+    if pdf_ua:
+        _check_controls(title, "document title")
     writer.add_metadata({"/Title": title})
     declaration = "<pdfuaid:part>1</pdfuaid:part>" if pdf_ua else ""
     metadata = DecodedStreamObject()
@@ -173,8 +184,7 @@ def attach(writer, records, language, title, pdf_ua=False):
             if node.language:
                 attrs["Lang"] = Text(node.language)
             if pdf_ua:
-                if (node.language or "").lower().split("-")[0] == "und":
-                    fail("Undetermined text language", node.id)
+                _check_language(node)
                 if role == "Figure" and not _readable(node.alt):
                     fail("Empty figure description", node.id)
                 if role == "Span" and (node.reading_text or "").strip() != node.content.strip():
@@ -192,9 +202,11 @@ def attach(writer, records, language, title, pdf_ua=False):
                 if inline_parent is not parent:
                     inline_parent = parent
                     if pdf_ua:
-                        if (parent.language or "").lower().split("-")[0] == "und":
-                            fail("Undetermined text language", parent.id)
-                        _check_controls("".join(c.reading_text or c.content for c in parent.children), parent.id)
+                        _check_language(parent)
+                        reading = "".join(c.reading_text or c.content for c in parent.children)
+                        _check_controls(reading, parent.id)
+                        if not _readable(reading):
+                            fail("Empty inline paragraph", parent.id)
                     mode = "/RlTb" if parent.inline_direction == "rtl" else "/LrTb"
                     paragraph = child(section, "P", Pg=pg, A=dictionary(O=Name("/Layout"), WritingMode=Name(mode)))
                     if parent.language:
