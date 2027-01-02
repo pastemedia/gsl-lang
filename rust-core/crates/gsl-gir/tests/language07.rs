@@ -110,3 +110,18 @@ fn reject_lossy_symbol_data() {
         assert!(compile_to_svg(&src).is_err());
     }
 }
+
+#[test]
+fn legacy_templates_and_master_errors() {
+    for source in [
+        "@template t {use t {}} document demo {page p {use t {}}}",
+        "document demo {page p {master: unknown;}}",
+        "document demo {page p {use unknown {}}}",
+    ] {
+        assert!(compile_to_gir_json(source).is_err());
+    }
+    let source = include_str!("../../../../examples/multipage_booklet/booklet.gsl");
+    let svg = gsl_gir::compile_to_svg_page(source, Some("cover")).unwrap();
+    assert!(svg.contains("Trim Precision"));
+    assert!(svg.contains("use_spec_card_2__box"));
+}

@@ -10,6 +10,8 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "Pillow>=9.0",
+    "jsonschema>=4.18",
+    "svgelements>=1.9.6",
     "reportlab>=4.0",
     "pypdf>=3.0",
     "beautifulsoup4>=4.11",
@@ -29,4 +31,4 @@ gsl = "gsl.cli:main"
 include = ["gsl*"]
 
 [tool.setuptools.package-data]
-gsl = ["profiles/*.icc"]
+gsl = ["profiles/*.icc", "resources/*.json", "resources/*.html"]

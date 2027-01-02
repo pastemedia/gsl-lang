@@ -1,6 +1,12 @@
 # Changelog
 
 ## v0.7.0 (unreleased)
+- Bundled the property registry, GIR schema and Studio HTML in wheels. CI checks installation outside the repository.
+- Shared visible artwork and rotation pivots across Python renderers. Standalone PDF and imposition now share plate, blend and transparency resources.
+- Separated process and spot paints on the same shape. Separation and TAC analysis now require Ghostscript with tiffsep.
+- Resolved nested imports for project packaging and editor workflows. SDK compilation uses the source snapshot captured on open.
+- Added SVG viewport and group transform handling and shared Python/Rust GIR schema validation.
+- Added native PNG and JPEG embedding and legacy page masters, template expansion and flow layout.
 - Added token blocks, components with named arguments and sibling frame constraints in the Python compiler.
 - Added shared multilingual text outlines, font fallback chains and OpenType controls.
 - Enforced version, identity, ICC and production policies with optional external PDF/X validation.

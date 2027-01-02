@@ -8,12 +8,14 @@ See the [language and compatibility guide](spec/gsl-0.7.md) and [multilingual ex
 
 ```bash
 # Debian or Ubuntu
-sudo apt-get install libpangocairo-1.0-0 fonts-noto-core fonts-noto-cjk fonts-dejavu-core poppler-utils
+sudo apt-get install ghostscript libpangocairo-1.0-0 fonts-noto-core fonts-noto-cjk fonts-dejavu-core poppler-utils
 python3 -m pip install -e .
 python3 -m gsl export examples/multilingual/label.gsl --strict --format pdf --out label.pdf
 ```
 
-PDF/X-4 metadata alone does not demonstrate standards compliance. Use an independent validator before production.
+The wheel includes Studio, the property registry, the GIR schema and ICC profiles. For `gsl separate`, install Ghostscript with the `tiffsep` device. Separation renders the selected PDF page with bleed and without crop marks. It reports an error if the device is unavailable.
+
+PDF/X-4 metadata alone does not demonstrate standards compliance. Use an independent validator before production. Set `GSL_PDFX_VALIDATOR` to the path of an executable that checks PDF/X-4, accepts the candidate PDF as its only argument and returns zero on success. The integration suite runs the external check when configured. Use `gsl export --format pdf --pdfx-validator /path/to/checker` for individual jobs.
 
 ## Verify QR codes and barcodes
 

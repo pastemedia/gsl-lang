@@ -6,8 +6,9 @@ use gsl_syntax::{parse_document, DocumentAst, NodeAst};
 mod interchange;
 mod effects;
 mod codes;
+mod images;
 mod read_gir;
-pub use read_gir::gir_to_svg_page;
+pub use read_gir::{gir_to_svg_at, gir_to_svg_page};
 
 fn parse_mm_pair(doc: &DocumentAst, key: &str, default_val: (f64, f64)) -> (f64, f64) {
     let value = doc.props.iter().find(|p| p.key == key).map(|p| p.value.as_str());
@@ -50,7 +51,9 @@ pub fn compile_to_gir_at(src: &str, base_dir: &str) -> Result<String, String> {
             layer.nodes.iter().try_for_each(validate_node)?;
         }
     }
-    Ok(interchange::encode(&ast, &format!("{:x}", Sha256::digest(src.as_bytes())), base_dir))
+    let json = interchange::encode(&ast, &format!("{:x}", Sha256::digest(src.as_bytes())), base_dir);
+    read_gir::validate(&serde_json::from_str(&json).map_err(|e| e.to_string())?)?;
+    Ok(json)
 }
 
 fn xml_escape(s: &str) -> String {
@@ -107,9 +110,10 @@ fn resolve_svg_col(raw: &str) -> &str {
     }
 }
 
-fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<cosmic_text::FontSystem>) -> Result<(), String> {
+fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<cosmic_text::FontSystem>, base: Option<&std::path::Path>) -> Result<(), String> {
     let (x, y) = parse_two_mm(prop_val(n, "at"), (0.0, 0.0));
     let (w, h) = parse_two_mm(prop_val(n, "size"), (0.0, 0.0));
+    if prop_val(n, "visible") == Some("false") { return Ok(()); }
     let raw_fill = prop_val(n, "fill").unwrap_or(if n.kind=="group" {"none"}else{"black"});
     let mut extra = String::new();
     let fill_value = if prop_val(n,"@gradient").is_some() || raw_fill.starts_with("linear-gradient") || raw_fill.starts_with("radial-gradient") {
@@ -173,6 +177,17 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
     }
     let id = xml_escape(&n.id);
     match n.kind.as_str() {
+        "image" => {
+            let href = images::embed(n, base)?;
+            let fit = match prop_val(n, "fit").unwrap_or("contain") {
+                "contain" => "xMidYMid meet",
+                "cover" => "xMidYMid slice",
+                "stretch" | "fill" => "none",
+                _ => return Err(format!("Unsupported image fit on {id}")),
+            };
+            out.push_str(&format!(r#"{indent}<image id="{id}" x="{x}" y="{y}" width="{w}" height="{h}" preserveAspectRatio="{fit}" href="{href}"{extra}/>
+"#));
+        }
         "barcode" | "qrcode" => {
             let (d, sx, sy) = codes::path(n, w, h)?;
             let (tx, ty) = if n.kind == "qrcode" {
@@ -333,20 +348,25 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
                 indent, id, x, y + fs_mm * 0.85, xml_escape(&families), fs_mm, xml_escape(fill), extra, xml_escape(content)
             ));
         }
-        _ => {
+        "group" => {
             if !n.children.is_empty() {
                 out.push_str(&format!("{}<g id=\"{}\" transform=\"{}\"{}>\n", indent, id, group_transform, extra));
                 for ch in &n.children {
-                    node_to_svg(ch, out, &format!("{}  ", indent), fonts)?;
+                    node_to_svg(ch, out, &format!("{}  ", indent), fonts, base)?;
                 }
                 out.push_str(&format!("{}</g>\n", indent));
             }
         }
+        _ => return Err(format!("Unsupported SVG node {} on {id}", n.kind)),
     }
     Ok(())
 }
 
 pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> Result<String, String> {
+    document_to_svg_at(doc, page_selector, None)
+}
+
+pub fn document_to_svg_at(doc: &DocumentAst, page_selector: Option<&str>, base: Option<&std::path::Path>) -> Result<String, String> {
     let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
     let page = match page_selector {
         None => doc.pages.first(),
@@ -383,6 +403,9 @@ pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> R
         out.push_str("  </defs>\n");
     }
     for layer in &page.layers {
+        if layer.props.iter().any(|p| p.key == "visible" && p.value == "false") {
+            continue;
+        }
         let mut lattrs = String::new();
         if let Some(op_p) = layer.props.iter().find(|p| p.key == "opacity") {
             if let Ok(op) = op_p.value.trim().parse::<f64>() {
@@ -399,7 +422,7 @@ pub fn document_to_svg_page(doc: &DocumentAst, page_selector: Option<&str>) -> R
         }
         out.push_str(&format!("  <g id=\"layer-{}\"{}>\n", xml_escape(&layer.id), lattrs));
         for n in &layer.nodes {
-            node_to_svg(n, &mut out, "    ", &mut fonts)?;
+            node_to_svg(n, &mut out, "    ", &mut fonts, base)?;
         }
         out.push_str("  </g>\n");
     }

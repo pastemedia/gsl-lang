@@ -17,8 +17,16 @@ jobs:
       - name: Install system fonts & dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y fonts-noto-core fonts-dejavu-core fonts-noto-cjk poppler-utils libpangocairo-1.0-0
+          sudo apt-get install -y ghostscript fonts-noto-core fonts-dejavu-core fonts-noto-cjk poppler-utils libpangocairo-1.0-0
           pip install -e '.[scan]'
+      - name: Verify wheel outside checkout
+        run: |
+          python -m pip wheel --no-deps . -w "$RUNNER_TEMP/wheels"
+          python -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/pip" install "$RUNNER_TEMP"/wheels/*.whl
+          cd "$RUNNER_TEMP"
+          clean/bin/python -I "$GITHUB_WORKSPACE/tests/wheel_smoke.py"
+          clean/bin/gsl check "$GITHUB_WORKSPACE/examples/multilingual/label.gsl"
       - name: Run GSL Conformance Suite
         run: python3 -m unittest discover -s tests -v
       - uses: dtolnay/rust-toolchain@stable

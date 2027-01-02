@@ -30,7 +30,7 @@ fn scalar(x: f64) -> Value {
 fn frame(x: f64, y: f64, w: f64, h: f64) -> Value {
     json!({"x_mm":x,"y_mm":y,"w_mm":w,"h_mm":h})
 }
-fn asset(raw: Option<&str>) -> Option<&str> {
+pub(super) fn asset(raw: Option<&str>) -> Option<&str> {
     raw?.strip_prefix("asset")?
         .trim()
         .strip_prefix('(')?
@@ -42,7 +42,7 @@ fn asset(raw: Option<&str>) -> Option<&str> {
 pub(super) fn color(raw: &str) -> Option<Value> {
     let s = raw.trim();
     if s == "none" {
-        return Some(json!({"space":"none"}));
+        return Some(json!({"space":"none","channels":[]}));
     }
     if let Some((name, vals)) = s.split_once('(') {
         let name = name.trim();
@@ -196,7 +196,7 @@ pub(super) fn encode(doc: &DocumentAst, hash: &str, base_dir: &str) -> String {
         let b = parse_one_mm(prop(&page.props, "bleed"), bleed);
         let s = parse_one_mm(prop(&page.props, "safe-inset"), safe);
         let layers=page.layers.iter().map(|l|json!({"id":l.id,"is_plate":l.is_plate,
-          "opacity":number(prop(&l.props,"opacity"),1.),"visible":prop(&l.props,"visible")!=Some("false"),
+          "opacity":number(prop(&l.props,"opacity"),1.) / if prop(&l.props,"opacity").is_some_and(|v| v.ends_with('%')) {100.} else {1.},"visible":prop(&l.props,"visible")!=Some("false"),
           "blend":prop(&l.props,"blend").unwrap_or("normal"),"nodes":l.nodes.iter().map(|child|node(child,&plates)).collect::<Vec<_>>() })).collect::<Vec<_>>();
         pages.push(
             json!({"id":page.id,"layers":layers,"bleed_mm":b,"safe_inset_mm":s,

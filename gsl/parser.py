@@ -266,10 +266,12 @@ def parse_source(source: str, filename: str = "<memory>") -> Module:
     return Parser(tokens, filename=filename).parse_module()
 
 
-def parse_file(path: str | Path, _visited: Optional[Set[Path]] = None) -> Module:
+def parse_file(path: str | Path, _visited: Optional[Set[Path]] = None, *,
+               source: Optional[str] = None, dependencies: Optional[Set[Path]] = None,
+               project_root: Optional[Path] = None) -> Module:
     """Parse a .gsl file and resolve local @import directives with cycle detection."""
     resolved = Path(path).resolve()
-    if not resolved.exists():
+    if source is None and not resolved.exists():
         raise GSLError(
             [Diagnostic("GSL-IO-001", "error", f"Source file not found: {path}")],
             ExitCode.RESOURCE_ERROR,
@@ -282,7 +284,7 @@ def parse_file(path: str | Path, _visited: Optional[Set[Path]] = None) -> Module
         )
     visited.add(resolved)
 
-    text = resolved.read_text(encoding="utf-8")
+    text = source if source is not None else resolved.read_text(encoding="utf-8")
     mod = parse_source(text, filename=str(resolved))
 
     expanded_items: List[Union[Directive, Declaration, Node, Rule]] = []
@@ -300,12 +302,17 @@ def parse_file(path: str | Path, _visited: Optional[Set[Path]] = None) -> Module
                     ExitCode.IO_OR_SECURITY_ERROR,
                 )
             imp_path = (resolved.parent / rel).resolve()
-            if not imp_path.exists():
+            if project_root is not None and not imp_path.is_relative_to(project_root):
+                raise GSLError([Diagnostic("GSL-IMPORT-003", "error",
+                    f"Import outside project directory: {rel}", item.span)], ExitCode.IO_OR_SECURITY_ERROR)
+            if not imp_path.is_file():
                 raise GSLError(
                     [Diagnostic("GSL-IMPORT-004", "error", f"Imported file not found: '{rel}'", item.span)],
                     ExitCode.RESOURCE_ERROR,
                 )
-            imp_mod = parse_file(imp_path, _visited=visited)
+            if dependencies is not None:
+                dependencies.add(imp_path)
+            imp_mod = parse_file(imp_path, _visited=visited, dependencies=dependencies, project_root=project_root)
             for sub in imp_mod.items:
                 if isinstance(sub, Directive) and sub.name == "version":
                     continue

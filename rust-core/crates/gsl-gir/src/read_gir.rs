@@ -80,7 +80,16 @@ fn node(v: &Value) -> Result<NodeAst, String> {
     let kind = v["kind"].as_str().ok_or("Missing node kind")?;
     if !matches!(
         kind,
-        "group" | "text" | "rect" | "ellipse" | "circle" | "path" | "line" | "qrcode" | "barcode"
+        "group"
+            | "text"
+            | "rect"
+            | "ellipse"
+            | "circle"
+            | "path"
+            | "line"
+            | "qrcode"
+            | "barcode"
+            | "image"
     ) {
         return Err(format!("Unsupported GIR node or effect on {}", id(v)?));
     }
@@ -95,6 +104,16 @@ fn node(v: &Value) -> Result<NodeAst, String> {
             "@payload",
             v["code"]["value"].as_str().ok_or("Missing code data")?,
         ));
+    }
+    if kind == "image" {
+        let image = &v["image"];
+        props.push(field(
+            "@image",
+            image["src"]
+                .as_str()
+                .ok_or_else(|| format!("Missing image source on {}", v["id"]))?,
+        ));
+        props.push(field("fit", image["fit"].as_str().unwrap_or("contain")));
     }
     props.push(geometry(g)?);
     props.push(field(
@@ -195,10 +214,19 @@ fn node(v: &Value) -> Result<NodeAst, String> {
 }
 
 pub fn gir_to_svg_page(raw: &str, selector: Option<&str>) -> Result<String, String> {
+    gir_to_svg_at(raw, selector, None)
+}
+
+pub fn gir_to_svg_at(
+    raw: &str,
+    selector: Option<&str>,
+    base: Option<&std::path::Path>,
+) -> Result<String, String> {
     let root: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     if root["gir_version"] != "0.2" {
         return Err("Expected GIR version 0.2".into());
     }
+    validate(&root)?;
     let d = &root["document"];
     let mut pages = vec![];
     for p in d["pages"].as_array().ok_or("Missing pages")? {
@@ -232,5 +260,18 @@ pub fn gir_to_svg_page(raw: &str, selector: Option<&str>) -> Result<String, Stri
         plates: vec![],
         props: vec![],
     };
-    super::document_to_svg_page(&doc, selector)
+    super::document_to_svg_at(&doc, selector, base)
+}
+
+pub(super) fn validate(root: &Value) -> Result<(), String> {
+    static SCHEMA: std::sync::OnceLock<jsonschema::Validator> = std::sync::OnceLock::new();
+    let schema = SCHEMA.get_or_init(|| {
+        let value: Value =
+            serde_json::from_str(include_str!("../../../../gsl/resources/gir.schema.json"))
+                .expect("bundled GIR schema");
+        jsonschema::validator_for(&value).expect("valid GIR schema")
+    });
+    schema
+        .validate(root)
+        .map_err(|e| format!("Invalid GIR at {}: {e}", e.instance_path))
 }

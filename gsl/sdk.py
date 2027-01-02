@@ -12,7 +12,7 @@ from .exporters.svg_exporter import export_svg
 from .gir import GIRDocument
 from .gpack import pack_gpack
 from .imposition import ImpositionSummary, impose_saddle_stitch, impose_step_and_repeat
-from .parser import parse_file, parse_source
+from .parser import parse_file
 from .patch import apply_patches
 from .preflight import PreflightReport, run_preflight
 from .proofing import ProofReport, generate_soft_proof
@@ -36,7 +36,7 @@ class GSLProject:
         return cls(source=p.read_text(encoding="utf-8"), base_dir=p.parent, source_path=p, variables=variables)
 
     def compile(self, strict: bool = False) -> GIRDocument:
-        mod = parse_file(self.source_path) if self.source_path else parse_source(self.source)
+        mod = parse_file(self.source_path or self.base_dir / "<memory>", source=self.source)
         comp = SemanticCompiler(base_dir=self.base_dir, strict=strict, variables=self.variables)
         self._gir = comp.compile(mod, raw_source=self.source)
         return self._gir
@@ -88,4 +88,6 @@ class GSLProject:
     def pack(self, out_gpack: str | Path) -> Path:
         if self.source_path is None:
             raise ValueError("pack() requires a file-backed GSLProject created with GSLProject.open()")
+        if self.source_path.read_text(encoding="utf-8") != self.source:
+            raise ValueError("Source changed since opening. Reopen the project before packing.")
         return pack_gpack(self.source_path, self.gir, out_gpack)

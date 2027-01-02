@@ -446,6 +446,11 @@ class GIRDocument:
     pages: List[GIRPage] = field(default_factory=list)
     outputs: Dict[str, GIROutputProfile] = field(default_factory=dict)
 
+    def page_at(self, index: int) -> GIRPage:
+        if not isinstance(index, int) or not 0 <= index < len(self.pages):
+            raise GSLError([Diagnostic("GSL-RENDER-001", "error", f"Page index {index} is out of range")])
+        return self.pages[index]
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "gir_version": self.gir_version,
@@ -470,10 +475,15 @@ class GIRDocument:
         }
 
     def to_json(self, indent: int = 2) -> str:
-        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+        from .validation import validate_gir
+        data = self.to_dict()
+        validate_gir(data)
+        return json.dumps(data, indent=indent, ensure_ascii=False, allow_nan=False)
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "GIRDocument":
+        from .validation import validate_gir
+        validate_gir(d)
         doc = d["document"]
         result = cls(
             gir_version=d["gir_version"],
@@ -503,4 +513,7 @@ class GIRDocument:
 
     @classmethod
     def from_json(cls, raw: str) -> "GIRDocument":
-        return cls.from_dict(json.loads(raw))
+        try:
+            return cls.from_dict(json.loads(raw))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise GSLError([Diagnostic("GSL-GIR-001", "error", f"Invalid GIR. {exc}")]) from exc

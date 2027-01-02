@@ -228,6 +228,8 @@ class GSLColor:
         if self.ink_name is not None:
             d["ink_name"] = self.ink_name
             d["tint"] = self.tint
+            if self.fallback_rgb is not None:
+                d["fallback_rgb"] = list(self.fallback_rgb)
         return d
 
     @classmethod
@@ -241,5 +243,5 @@ class GSLColor:
             alpha=float(d.get("alpha", 1.0)),
             ink_name=d.get("ink_name"),
             tint=float(d.get("tint", 1.0)),
-            fallback_rgb=tuple(d["preview_rgb"]) if d.get("preview_rgb") else None,
+            fallback_rgb=tuple(d.get("fallback_rgb") or d.get("preview_rgb") or ()) or None,
         )

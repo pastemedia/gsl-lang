@@ -16,7 +16,8 @@ from ..ast_nodes import (
     NumberValue,
     StringValue,
 )
-from ..diagnostics import Diagnostic, SourceSpan
+from ..diagnostics import Diagnostic, SourceSpan, GSLError
+from .svg_geometry import normalize
 from ..gir import GIRDocument
 from ..semantics import SemanticCompiler
 
@@ -51,7 +52,10 @@ def import_svg_to_gir(
     """Parse an SVG document into GSL GIR while sanitizing scripts and remote links."""
     diagnostics: List[Diagnostic] = []
     span = SourceSpan(filename, 1, 1, 1, 1)
-    root = ET.fromstring(svg_source)
+    try:
+        root = normalize(ET.fromstring(svg_source), diagnostics, span)
+    except (ET.ParseError, ValueError, TypeError, ZeroDivisionError, IndexError) as exc:
+        raise GSLError([Diagnostic("GSL-SVG-005", "error", f"Invalid SVG geometry. {exc}", span)]) from exc
 
     w_val, w_unit = _parse_svg_len(root.attrib.get("width"), "px")
     h_val, h_unit = _parse_svg_len(root.attrib.get("height"), "px")
@@ -65,25 +69,6 @@ def import_svg_to_gir(
         nonlocal idx
         for child in el:
             tag = _strip_ns(child.tag).lower()
-
-            # Sanitize scripts and foreignObject
-            if tag in ("script", "foreignobject"):
-                diagnostics.append(
-                    Diagnostic("GSL-SVG-001", "warning", f"Sanitized disallowed SVG element '<{tag}>'", span=span)
-                )
-                continue
-
-            # Sanitize remote hrefs
-            has_remote_href = False
-            for attr_k, attr_v in child.attrib.items():
-                if attr_k.lower().endswith("href") and attr_v.strip().startswith(("http://", "https://")):
-                    diagnostics.append(
-                        Diagnostic("GSL-SVG-002", "warning", f"Blocked remote SVG reference '{attr_v}'", span=span)
-                    )
-                    has_remote_href = True
-                    break
-            if has_remote_href:
-                continue
 
             idx += 1
             nid = child.attrib.get("id") or f"svg_{tag}_{idx}"

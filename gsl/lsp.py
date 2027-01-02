@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from .diagnostics import GSLError
 from .formatter import format_source
-from .parser import NODE_KINDS, parse_source
+from .parser import NODE_KINDS, parse_file
 from .registry import load_property_registry
 from .semantics import SemanticCompiler
 
@@ -42,15 +42,16 @@ class GSLServer:
 
     def analyze(self, uri: str, text: str) -> List[Dict[str, Any]]:
         diagnostics: List[Dict[str, Any]] = []
-        base_dir = Path.cwd()
+        source_path = Path.cwd() / "editor.gsl"
         if uri.startswith("file://"):
             try:
-                base_dir = Path(uri[7:]).parent
+                from urllib.parse import unquote
+                source_path = Path(unquote(uri[7:]))
             except Exception:
                 pass
         try:
-            mod = parse_source(text, filename=uri)
-            compiler = SemanticCompiler(base_dir=base_dir)
+            mod = parse_file(source_path, source=text)
+            compiler = SemanticCompiler(base_dir=source_path.parent)
             compiler.compile(mod, raw_source=text)
             for w in [d for d in compiler.diagnostics if d.severity == "warning"]:
                 diagnostics.append(self._diag_to_lsp(w))

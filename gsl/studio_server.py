@@ -16,17 +16,17 @@ from typing import Any, Dict, Tuple
 from .diagnostics import GSLError
 from .exporters.svg_exporter import export_svg_string
 from .formatter import format_source
-from .parser import parse_source
+from .parser import parse_file, parse_source
 from .preflight import run_preflight
 from .semantics import SemanticCompiler
 
-STUDIO_HTML = Path(__file__).resolve().parent.parent / "studio" / "index.html"
+STUDIO_HTML = Path(__file__).resolve().parent / "resources" / "index.html"
 
 
 def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | None = None) -> Tuple[int, Dict[str, Any]]:
     """Pure request handler for /api/compile, /api/format, /api/preflight (unit-testable)."""
     source = str(payload.get("source", ""))
-    work_dir = base_dir or Path.cwd()
+    work_dir = (base_dir or Path.cwd()).resolve()
 
     if path == "/api/format":
         try:
@@ -63,8 +63,8 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
             ops = payload.get("patches")
             if not isinstance(ops, list):
                 return 400, {"ok": False, "error": "'patches' must be a list of patch operations"}
-            patched_source = apply_patches(source, ops, filename="studio.gsl", base_dir=work_dir, expected_revision=payload.get("expected_revision"))
-            mod = parse_source(patched_source, filename="studio.gsl")
+            patched_source = apply_patches(source, ops, filename="studio.gsl", base_dir=work_dir, project_root=work_dir, expected_revision=payload.get("expected_revision"))
+            mod = parse_file(work_dir / "studio.gsl", source=patched_source, project_root=work_dir)
             compiler = SemanticCompiler(base_dir=work_dir)
             gir = compiler.compile(mod, raw_source=patched_source)
             svg = export_svg_string(gir, page_index=0)
@@ -86,7 +86,7 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
     if path == "/api/critique":
         from .ai_design import critique_gir
         try:
-            mod = parse_source(source, filename="studio.gsl")
+            mod = parse_file(work_dir / "studio.gsl", source=source, project_root=work_dir)
             compiler = SemanticCompiler(base_dir=work_dir)
             gir = compiler.compile(mod, raw_source=source)
             report = critique_gir(gir)
@@ -98,7 +98,7 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
 
     if path in ("/api/compile", "/api/preflight"):
         try:
-            mod = parse_source(source, filename="studio.gsl")
+            mod = parse_file(work_dir / "studio.gsl", source=source, project_root=work_dir)
             compiler = SemanticCompiler(base_dir=work_dir)
             gir = compiler.compile(mod, raw_source=source)
             if path == "/api/preflight":
@@ -123,7 +123,7 @@ def process_api_request(path: str, payload: Dict[str, Any], base_dir: Path | Non
 
 
 def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path | None = None) -> None:
-    work_dir = base_dir or Path.cwd()
+    work_dir = (base_dir or Path.cwd()).resolve()
 
     class StudioHandler(BaseHTTPRequestHandler):
         def _send_json(self, code: int, obj: Dict[str, Any]) -> None:

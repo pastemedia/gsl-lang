@@ -397,8 +397,13 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
     let mut version = None;
     let mut plates = Vec::new();
     let mut defs = lowering::Definitions::default();
+    let mut legacy = lowering::legacy::Legacy::default();
     let mut p = Parser { tokens, pos: 0 };
     while p.peek().kind != TokenKind::Eof {
+        if matches!(p.peek().lexeme.as_str(), "@master" | "@template" | "@var") {
+            legacy.parse(&mut p)?;
+            continue;
+        }
         if p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@plate" {
             let plate = p.parse_node()?;
             if plate.id.is_empty() || plates.iter().any(|other: &NodeAst| other.id == plate.id) {
@@ -458,6 +463,7 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
                 gsl_version: version.unwrap_or_else(|| "0.2".into()),
                 id, props, pages, outputs, plates,
             };
+            legacy.apply(&mut doc)?;
             defs.apply(&mut doc)?;
             validate_ids(&doc)?;
             return Ok(doc);

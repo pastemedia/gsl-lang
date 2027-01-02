@@ -158,3 +158,45 @@ class NativeInterop(unittest.TestCase):
                 self.assertTrue(any(p.get("aria-label", "").startswith("Linear and radial")
                                     for p in root.findall(".//{*}path")))
             self.assertEqual(paths[0], paths[1])
+
+    def test_native_image_embedding_and_schema(self):
+        import base64
+        import json
+        from gsl.diagnostics import GSLError
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "art.gsl"
+            path.write_text('document d { size: 50mm 40mm; page p { image logo { '
+                            'src: asset("logo.png"); size: 20mm 20mm; fit: cover; } } }')
+            image = path.with_name("logo.png")
+            Image.new("RGB", (16, 20), "red").save(image)
+            gir = path.with_suffix(".gir")
+            gir.write_text(GSLProject.open(path).gir.to_json())
+            for file in (path, gir):
+                element = ET.fromstring(native("svg", file)).find(".//{*}image")
+                self.assertEqual(element.get("preserveAspectRatio"), "xMidYMid slice")
+                self.assertEqual(base64.b64decode(element.get("href").split(",")[1]), image.read_bytes())
+            data = json.loads(gir.read_text())
+            data["document"]["pages"][0]["layers"][0]["nodes"][0]["opacity"] = 2
+            gir.write_text(json.dumps(data))
+            with self.assertRaises(GSLError):
+                GIRDocument.from_dict(data)
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("svg", gir)
+            image.rename(path.with_name("missing.png"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("svg", path)
+
+    def test_booklet_master_templates_and_flow(self):
+        source = ROOT / "examples/multipage_booklet/booklet.gsl"
+        reference = GSLProject.open(source).gir
+        compiled = GIRDocument.from_json(native("gir", source))
+        self.assertEqual(len(compiled.pages), 2)
+        with tempfile.TemporaryDirectory() as folder:
+            for index in range(2):
+                a, b = Path(folder) / "ref.png", Path(folder) / "native.png"
+                render_raster(reference, a, ppi=72, page_index=index)
+                render_raster(compiled, b, ppi=72, page_index=index)
+                with Image.open(a) as first, Image.open(b) as second:
+                    self.assertEqual(first.size, second.size)
+                    self.assertTrue(first.tobytes() == second.tobytes())

@@ -67,8 +67,13 @@ fn main() {
                     i += 1;
                 }
             }
-            let render = if args[2].ends_with(".gir") { gsl_gir::gir_to_svg_page } else { gsl_gir::compile_to_svg_page };
-            match render(&src, page_sel) {
+            let base = std::path::Path::new(&args[2]).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+            let render = if args[2].ends_with(".gir") {
+                gsl_gir::gir_to_svg_at(&src, page_sel, Some(base))
+            } else {
+                gsl_syntax::parse_document(&src).and_then(|doc|gsl_gir::document_to_svg_at(&doc,page_sel,Some(base)))
+            };
+            match render {
                 Ok(svg) => print!("{}", svg),
                 Err(e) => {
                     eprintln!("SVG render error: {}", e);

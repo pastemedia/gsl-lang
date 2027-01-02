@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Union
 from .ast_nodes import Declaration, Directive, IdentValue, Module, Node, Rule
 from .diagnostics import Diagnostic, ExitCode, GSLError
 from .formatter import format_module
-from .parser import parse_source
+from .parser import parse_file, parse_source
 
 
 def _parse_single_declaration(prop: str, value_str: str) -> Declaration:
@@ -67,7 +67,7 @@ def _remove_node(items: List[Any], node_id: str) -> bool:
     return False
 
 
-def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memory>", *, expected_revision=None, base_dir=None, strict=False) -> str:
+def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memory>", *, expected_revision=None, base_dir=None, strict=False, project_root=None) -> str:
     """Apply a list of structured JSON patch operations to a GSL source string."""
     if expected_revision is not None and expected_revision != sha256(source.encode()).hexdigest():
         reject("Stale source revision")
@@ -183,7 +183,7 @@ def apply_patches(source: str, ops: List[Dict[str, Any]], filename: str = "<memo
     from .preflight import enforce_output
     result = format_module(mod)
     compiler = SemanticCompiler(base_dir=base_dir or Path(filename).parent, strict=strict)
-    gir = compiler.compile(parse_source(result, filename=filename), raw_source=result)
+    gir = compiler.compile(parse_file(Path(compiler.base_dir) / Path(filename).name, source=result, project_root=project_root), raw_source=result)
     if strict:
         enforce_output(gir, strict=True)
     return result

@@ -11,6 +11,7 @@ import mimetypes
 from pathlib import Path
 from typing import List
 
+from ..display import display_list, rotation_center
 from ..barcodes import symbol_rects
 from ..gir import GIRDocument, GIRNode, GIRPage
 from ..units import Length
@@ -93,15 +94,14 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         if node.stroke_linejoin != "miter":
             stroke_attr += f' stroke-linejoin="{escape(node.stroke_linejoin)}"'
 
-    rot_attr = ""
+    transforms = []
+    local = node.kind in ("group", "path")
+    if local and (node.x_mm or node.y_mm):
+        transforms.append(f"translate({node.x_mm:.4f},{node.y_mm:.4f})")
     if abs(node.rotate_deg) > 1e-4:
-        if node.kind in ("circle", "path", "line", "group"):
-            rcx, rcy = node.x_mm, node.y_mm
-        else:
-            rcx = node.x_mm + node.w_mm / 2.0
-            rcy = node.y_mm + node.h_mm / 2.0
-        rot_attr = f' transform="rotate({node.rotate_deg:.3f} {rcx:.4f} {rcy:.4f})"'
-
+        rcx, rcy = (0., 0.) if local else rotation_center(node)
+        transforms.append(f"rotate({node.rotate_deg:.3f} {rcx:.4f} {rcy:.4f})")
+    rot_attr = f' transform="{" ".join(transforms)}"' if transforms else ""
     common = f"{op_attr}{blend_attr}{filter_attr}{rot_attr}"
 
     if node.kind == "rect":
@@ -128,9 +128,8 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
             f'x2="{node.to_x_mm:.4f}" y2="{node.to_y_mm:.4f}"{stroke_attr}{common} />'
         )
     elif node.kind == "path":
-        tx = f' transform="translate({node.x_mm:.4f},{node.y_mm:.4f})"' if (node.x_mm or node.y_mm) else ""
         lines.append(
-            f'{indent}<path id="{escape(node.id)}" d="{escape(node.path_d)}"{tx}{fill_attr}{stroke_attr}{common} />'
+            f'{indent}<path id="{escape(node.id)}" d="{escape(node.path_d)}"{fill_attr}{stroke_attr}{common} />'
         )
     elif node.kind in ("qrcode", "barcode"):
         fg = node.fill.to_svg_color() if node.fill else "#000000"
@@ -179,8 +178,7 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
             lines.append(f'{indent}  <tspan x="{tx:.4f}" dy="{dy}">{escape(ln)}</tspan>')
         lines.append(f"{indent}</text>")
     elif node.kind == "group":
-        tx = f' transform="translate({node.x_mm:.4f},{node.y_mm:.4f})"' if (node.x_mm or node.y_mm) else ""
-        lines.append(f'{indent}<g id="{escape(node.id)}"{tx}{common}>')
+        lines.append(f'{indent}<g id="{escape(node.id)}"{common}>')
         for ch in node.children:
             lines.extend(_render_node_svg(ch, base_dir, indent + "  "))
         lines.append(f"{indent}</g>")
@@ -189,14 +187,14 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
 
 
 def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, include_bleed: bool = False) -> Path:
-    page: GIRPage = gir.pages[page_index]
+    page: GIRPage = gir.page_at(page_index)
     box = page.bleed_box if include_bleed else page.trim_box
 
+    layers = display_list(page)
     defs: List[str] = []
-    for layer in page.layers:
-        if layer.visible:
-            for node in layer.nodes:
-                _collect_defs(node, defs)
+    for layer in layers:
+        for node in layer.nodes:
+            _collect_defs(node, defs)
 
     lines: List[str] = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -210,9 +208,7 @@ def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, incl
         lines.extend(defs)
         lines.append("  </defs>")
 
-    for layer in page.layers:
-        if not layer.visible:
-            continue
+    for layer in layers:
         op = f' opacity="{layer.opacity:.4f}"' if layer.opacity < 1.0 else ""
         lines.append(f'  <g id="layer-{escape(layer.id)}"{op}>')
         for node in layer.nodes:

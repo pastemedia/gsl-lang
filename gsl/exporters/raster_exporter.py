@@ -25,6 +25,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 _HAS_RAQM = bool(pil_features.check("raqm"))
 
+from ..display import display_list, rotation_center
 from ..barcodes import symbol_rects
 from ..diagnostics import Diagnostic, ExitCode, GSLError
 from ..preflight import check_page_codes, validate_resolution
@@ -473,11 +474,8 @@ def _draw_node(
         _patterned_stroke(overlay, node, patterned, ppi, offset_x_mm, offset_y_mm)
 
     if abs(node.rotate_deg) > 1e-4:
-        if node.kind in ("circle", "path", "line", "group"):
-            rcx, rcy = tx(node.x_mm), ty(node.y_mm)
-        else:
-            rcx = tx(node.x_mm + node.w_mm / 2.0)
-            rcy = ty(node.y_mm + node.h_mm / 2.0)
+        cx, cy = rotation_center(node)
+        rcx, rcy = tx(cx), ty(cy)
         overlay = overlay.rotate(-node.rotate_deg, resample=Image.Resampling.BICUBIC, center=(rcx, rcy))
 
     # Render drop shadow beneath node overlay if specified
@@ -516,9 +514,7 @@ def render_raster(
     verify_codes: bool = False,
     diagnostics: Optional[List[Diagnostic]] = None,
 ) -> Tuple[Path, Tuple[int, int]]:
-    if not 0 <= page_index < len(gir.pages):
-        raise GSLError([Diagnostic("GSL-RENDER-001", "error", f"Page index {page_index} is out of range")])
-    page: GIRPage = gir.pages[page_index]
+    page: GIRPage = gir.page_at(page_index)
     use_ppi = float(ppi) if ppi is not None else gir.preview_ppi
     validate_resolution(use_ppi)
     _, errors, notices = check_page_codes(page, use_ppi, strict=strict_codes)
@@ -531,9 +527,7 @@ def render_raster(
     px_w, px_h = page_pixel_dimensions(box.w_mm, box.h_mm, use_ppi)
     canvas = Image.new("RGBA", (px_w, px_h), (255, 255, 255, 255))
 
-    for layer in page.layers:
-        if not layer.visible:
-            continue
+    for layer in display_list(page):
         layer_img = Image.new("RGBA", (px_w, px_h), (0, 0, 0, 0))
         for node in layer.nodes:
             _draw_node(layer_img, node, gir.base_dir, box.x_mm, box.y_mm, use_ppi, layer.opacity)

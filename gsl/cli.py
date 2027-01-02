@@ -110,9 +110,10 @@ def _load_gir(
             raise GSLError([Diagnostic("GSL-VERSION-002", "error", "Unsupported GSL or GIR version")])
         return gir, []
 
-    mod = parse_file(p)
+    source = p.read_text(encoding="utf-8") if p.is_file() else None
+    mod = parse_file(p, source=source)
     comp = SemanticCompiler(base_dir=p.parent, strict=strict, variables=variables)
-    gir = comp.compile(mod, raw_source=p.read_text(encoding="utf-8"))
+    gir = comp.compile(mod, raw_source=source)
     return gir, comp.diagnostics
 
 
@@ -428,6 +429,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.as_json:
                 print(json.dumps(rep.to_dict(), indent=2))
             else:
+                for warning in rep.warnings:
+                    print(warning, file=sys.stderr)
                 print(f"Separations for {rep.document_id}: {len(rep.plates)} plates, max TAC {rep.max_tac_percent:.1f}% -> {args.out_dir}")
             return int(ExitCode.SUCCESS)
 

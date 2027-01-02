@@ -59,7 +59,13 @@ def pack_gpack(entry_gsl_path: str | Path, gir: GIRDocument, out_gpack_path: str
     asset_entries: List[Dict[str, object]] = []
     files_to_pack: List[tuple[Path, str]] = [(entry, entry.name)]
 
-    for rel in sorted(_collect_assets(gir)):
+    from .parser import parse_file
+    imports = set()
+    parse_file(entry, dependencies=imports, project_root=base_dir)
+    assets = _collect_assets(gir)
+    for dependency in imports:
+        assets.add(dependency.relative_to(base_dir).as_posix())
+    for rel in sorted(assets):
         p = (base_dir / rel).resolve()
         if not p.is_relative_to(base_dir):
             raise GSLError(

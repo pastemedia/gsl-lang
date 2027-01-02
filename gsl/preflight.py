@@ -159,6 +159,11 @@ def run_preflight(
             (errors if reject else warnings).append(Diagnostic(
                 "GSL-PRE-EFFECT", "error" if reject else "warning",
                 "PDF cannot reproduce this shadow exactly", node.source_span, node.id))
+        if node.fill_gradient and any(col.space == "spot" for _, col in node.fill_gradient.stops):
+            reject = press_prof and press_prof.unsupported_effect == "error"
+            (errors if reject else warnings).append(Diagnostic(
+                "GSL-PRE-EFFECT", "error" if reject else "warning",
+                "PDF gradient spot stops use process CMYK equivalents", node.source_span, node.id))
         # 1. Image asset existence & effective PPI
         if node.kind == "image":
             checks += 1

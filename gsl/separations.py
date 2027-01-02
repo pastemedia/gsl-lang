@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import subprocess
+import tempfile
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
-from .gir import GIRDocument, GIRNode
-from .units import mm_to_px_float, page_pixel_dimensions
+from .gir import GIRDocument
+from .display import display_list
+from .diagnostics import Diagnostic, GSLError, ExitCode
+from .exporters.pdf_exporter import export_pdf
+from .preflight import run_preflight, validate_resolution
 
 
 @dataclass
@@ -22,6 +27,7 @@ class SeparationReport:
     max_tac_percent: float = 0.0
     tac_exceeded_pixels: int = 0
     tac_limit_percent: float = 300.0
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, object]:
         return {
@@ -32,24 +38,35 @@ class SeparationReport:
             "tac_limit_percent": self.tac_limit_percent,
             "tac_exceeded_pixels": self.tac_exceeded_pixels,
             "plates": self.plates,
+            "warnings": self.warnings,
         }
 
 
-def _color_to_cmyk_01(col) -> Tuple[float, float, float, float]:
-    if col is None or col.is_none:
-        return (0.0, 0.0, 0.0, 0.0)
-    if col.space == "cmyk":
-        return tuple(v / 100.0 for v in col.channels)  # type: ignore[return-value]
-    if col.space == "spot":
-        return (0.0, 0.0, 0.0, 0.0)
-    r, g, b = (v / 255.0 for v in col.to_rgb_tuple())
-    k = 1.0 - max(r, g, b)
-    if k >= 1.0 - 1e-6:
-        return (0.0, 0.0, 0.0, 1.0)
-    c = (1.0 - r - k) / (1.0 - k)
-    m = (1.0 - g - k) / (1.0 - k)
-    y = (1.0 - b - k) / (1.0 - k)
-    return (c, m, y, k)
+def _plates(gir, page, ppi):
+    """Separate the same print PDF consumed by a RIP, including technical inks."""
+    process = {"Cyan": "C", "Magenta": "M", "Yellow": "Y", "Black": "K"}
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        export_pdf(replace(gir, pages=[page]), root / "art.pdf", crop_marks=False)
+        try:
+            subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=tiffsep",
+                            f"-r{ppi:g}", "-sOutputFile=plate.tif", "art.pdf"],
+                           cwd=root, capture_output=True, check=True, timeout=180)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise GSLError([Diagnostic("GSL-SEP-001", "error",
+                "Separation failed. Check Ghostscript with tiffsep support and the print PDF.")],
+                ExitCode.RESOURCE_ERROR) from exc
+        planes = {}
+        for path in sorted(root.glob("plate(*).tif")):
+            name = path.name[6:-5]
+            key = process.get(name, name)
+            if key in planes:
+                raise GSLError([Diagnostic("GSL-SEP-002", "error", f"Ambiguous plate name {key}")])
+            with Image.open(path) as image:
+                planes[key] = 1 - np.asarray(image.convert("L"), dtype=np.float32) / 255
+        if not set(process.values()).issubset(planes):
+            raise GSLError([Diagnostic("GSL-SEP-003", "error", "Missing process plates")])
+        return planes
 
 
 def generate_separations(
@@ -60,93 +77,32 @@ def generate_separations(
     tac_limit: float = 300.0,
 ) -> SeparationReport:
     """Render per-plate C, M, Y, K and named Spot/Technical separation PNGs plus a TAC ink-limit heatmap."""
-    page = gir.pages[page_index]
-    box = page.bleed_box
-    pw, ph = page_pixel_dimensions(box.w_mm, box.h_mm, ppi)
+    page = gir.page_at(page_index)
+    validate_resolution(ppi)
+    preflight = run_preflight(replace(gir, pages=[page]))
+    missing = [item for item in preflight.errors if item.code in ("GSL-PRE-010", "GSL-PRE-012")]
+    if missing:
+        raise GSLError(missing, ExitCode.RESOURCE_ERROR)
+    pending = [node for layer in display_list(page) for node in layer.nodes]
+    while pending:
+        node = pending.pop()
+        if node.kind not in {"rect", "line", "ellipse", "circle", "group", "path", "image",
+                             "text", "barcode", "qrcode"}:
+            raise GSLError([Diagnostic("GSL-SEP-004", "error", f"Unsupported separation geometry {node.kind}",
+                                       node.source_span, node.id)], ExitCode.UNSUPPORTED_OUTPUT)
+        pending.extend(node.children)
+    planes = _plates(gir, page, ppi)
+    ph, pw = planes["K"].shape
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-
-    # Channel planes stored as float32 ink density [0.0, 1.0]
-    planes: Dict[str, np.ndarray] = {
-        "C": np.zeros((ph, pw), dtype=np.float32),
-        "M": np.zeros((ph, pw), dtype=np.float32),
-        "Y": np.zeros((ph, pw), dtype=np.float32),
-        "K": np.zeros((ph, pw), dtype=np.float32),
-    }
-
-    def ensure_spot(name: str) -> None:
-        if name not in planes:
-            planes[name] = np.zeros((ph, pw), dtype=np.float32)
-
-    def tx(mm_val: float) -> float:
-        return mm_to_px_float(mm_val - box.x_mm, ppi)
-
-    def ty(mm_val: float) -> float:
-        return mm_to_px_float(mm_val - box.y_mm, ppi)
-
-    def paint_mask(mask_img: Image.Image, col, overprint: bool, plate_override: str | None) -> None:
-        if col is None or col.is_none:
-            return
-        m_arr = np.asarray(mask_img, dtype=np.float32) / 255.0
-        cov = m_arr > 0.01
-        if not np.any(cov):
-            return
-
-        if plate_override and plate_override in gir.plates:
-            ink_name = gir.plates[plate_override].ink_name
-            ensure_spot(ink_name)
-            planes[ink_name] = np.maximum(planes[ink_name], m_arr)
-            return
-
-        if col.space == "spot" and col.ink_name:
-            ensure_spot(col.ink_name)
-            planes[col.ink_name] = np.maximum(planes[col.ink_name], m_arr * col.tint)
-            return
-
-        c, m, y, k = _color_to_cmyk_01(col)
-        for ch_name, val in (("C", c), ("M", m), ("Y", y), ("K", k)):
-            if overprint:
-                planes[ch_name] = np.clip(planes[ch_name] + m_arr * val, 0.0, 1.0)
-            else:
-                planes[ch_name] = planes[ch_name] * (1.0 - m_arr) + m_arr * val
-
-    def rasterize_node(node: GIRNode) -> None:
-        if not node.visible:
-            return
-        if node.kind == "rect":
-            if node.fill and not node.fill.is_none:
-                msk = Image.new("L", (pw, ph), 0)
-                ImageDraw.Draw(msk).rectangle([tx(node.x_mm), ty(node.y_mm), tx(node.x_mm + node.w_mm), ty(node.y_mm + node.h_mm)], fill=255)
-                paint_mask(msk, node.fill, node.overprint, node.plate)
-            if node.stroke and not node.stroke.is_none:
-                msk = Image.new("L", (pw, ph), 0)
-                sw = max(1, int(round(mm_to_px_float(node.stroke_width_mm, ppi))))
-                ImageDraw.Draw(msk).rectangle([tx(node.x_mm), ty(node.y_mm), tx(node.x_mm + node.w_mm), ty(node.y_mm + node.h_mm)], outline=255, width=sw)
-                paint_mask(msk, node.stroke, node.overprint, node.plate)
-        elif node.kind == "circle":
-            cx, cy = tx(node.x_mm), ty(node.y_mm)
-            r = mm_to_px_float(node.radius_mm, ppi)
-            if node.fill and not node.fill.is_none:
-                msk = Image.new("L", (pw, ph), 0)
-                ImageDraw.Draw(msk).ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
-                paint_mask(msk, node.fill, node.overprint, node.plate)
-        elif node.kind == "group":
-            for ch in node.children:
-                rasterize_node(ch)
-
-    for layer in page.layers:
-        if not layer.visible:
-            continue
-        for node in layer.nodes:
-            rasterize_node(node)
-
     report = SeparationReport(document_id=gir.id, page_id=page.id, ppi=ppi, tac_limit_percent=tac_limit)
 
+    report.warnings = [item.format_human() for item in preflight.warnings]
     for plate_name, arr in planes.items():
         safe_name = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in plate_name)
         plate_path = out / f"plate_{safe_name}.png"
         # Film positive style: 0% ink = white (255), 100% ink = black (0)
-        img_u8 = np.clip((1.0 - arr) * 255.0, 0, 255).astype(np.uint8)
+        img_u8 = np.rint((1.0 - arr) * 255.0).astype(np.uint8)
         Image.fromarray(img_u8, mode="L").save(plate_path)
         report.plates[plate_name] = {
             "file": str(plate_path),

@@ -114,6 +114,7 @@ impl Definitions {
             if node.kind != "instance" {
                 self.substitute(&mut node.props, args)?;
                 self.expand(&mut node.children, args, stack, budget)?;
+                legacy::flow(node)?;
                 continue;
             }
             if node.id.is_empty() || !node.children.is_empty() {
@@ -211,3 +212,4 @@ fn prefix(nodes: &mut [NodeAst], id: &str) {
     }
 }
 mod frames;
+pub(super) mod legacy;

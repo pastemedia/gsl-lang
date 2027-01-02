@@ -1,0 +1,822 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gsl-lang.org/schemas/gir-0.2.schema.json",
+  "title": "GSL Graphic Intermediate Representation (GIR v0.2)",
+  "type": "object",
+  "required": [
+    "gir_version",
+    "gsl_version",
+    "source_hash",
+    "document"
+  ],
+  "properties": {
+    "gir_version": {
+      "enum": [
+        "0.1",
+        "0.2"
+      ]
+    },
+    "gsl_version": {
+      "type": "string"
+    },
+    "source_hash": {
+      "type": "string"
+    },
+    "base_dir": {
+      "type": "string"
+    },
+    "palettes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "plates": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/plate"
+      }
+    },
+    "document": {
+      "type": "object",
+      "required": [
+        "id",
+        "size_mm",
+        "bleed_mm",
+        "safe_inset_mm",
+        "preview_ppi",
+        "pages",
+        "outputs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "size_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "bleed_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "safe_inset_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "preview_ppi": {
+          "type": "number",
+          "minimum": 1
+        },
+        "working_profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/page"
+          }
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/output"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "frame": {
+      "type": "object",
+      "properties": {
+        "x_mm": {
+          "type": "number"
+        },
+        "y_mm": {
+          "type": "number"
+        },
+        "w_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x_mm",
+        "y_mm",
+        "w_mm",
+        "h_mm"
+      ]
+    },
+    "color": {
+      "type": "object",
+      "properties": {
+        "space": {
+          "enum": [
+            "rgb",
+            "cmyk",
+            "spot",
+            "lab",
+            "none"
+          ]
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "ink_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tint": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "preview_rgb": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "fallback_rgb": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "space"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "space": {
+                "const": "rgb"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "channels"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "space": {
+                "const": "cmyk"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            },
+            "required": [
+              "channels"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "space": {
+                "const": "lab"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "channels"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "space": {
+                "const": "spot"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ink_name"
+            ]
+          }
+        }
+      ]
+    },
+    "gradient": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "linear",
+            "radial"
+          ]
+        },
+        "angle_deg": {
+          "type": "number"
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "offset": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "color": {
+                "$ref": "#/$defs/color"
+              }
+            },
+            "required": [
+              "offset",
+              "color"
+            ]
+          },
+          "minItems": 2
+        }
+      },
+      "required": [
+        "kind",
+        "stops"
+      ]
+    },
+    "shadow": {
+      "type": "object",
+      "properties": {
+        "dx_mm": {
+          "type": "number"
+        },
+        "dy_mm": {
+          "type": "number"
+        },
+        "blur_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        }
+      },
+      "required": [
+        "dx_mm",
+        "dy_mm",
+        "blur_mm"
+      ]
+    },
+    "text": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "font_family": {
+          "type": "string"
+        },
+        "font_size_pt": {
+          "type": "number",
+          "minimum": 0
+        },
+        "font_weight": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "line_height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "direction": {
+          "type": "string"
+        },
+        "font_features": {
+          "type": "string"
+        },
+        "text_align": {
+          "type": "string"
+        },
+        "overflow": {
+          "type": "string"
+        },
+        "letter_spacing_pt": {
+          "type": "number"
+        },
+        "wrapped_lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column_gap_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "content"
+      ]
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fit": {
+          "type": "string"
+        },
+        "crop_anchor": {
+          "type": "string"
+        },
+        "effective_ppi": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "adjustments": {
+          "type": "object",
+          "properties": {
+            "brightness": {
+              "type": "number"
+            },
+            "contrast": {
+              "type": "number"
+            },
+            "blur_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "clip_radius_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "grayscale": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "required": [
+        "src"
+      ]
+    },
+    "node": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "rect",
+            "circle",
+            "ellipse",
+            "path",
+            "line",
+            "text",
+            "image",
+            "group",
+            "mask",
+            "qrcode",
+            "barcode",
+            "table",
+            "polygon",
+            "star"
+          ]
+        },
+        "geometry": {
+          "$ref": "#/$defs/frame"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "rotate_deg": {
+          "type": "number"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 1
+        },
+        "overprint": {
+          "type": "boolean"
+        },
+        "blend": {
+          "type": "string"
+        },
+        "radius_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "to_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "d": {
+          "type": "string"
+        },
+        "fill": {
+          "$ref": "#/$defs/color"
+        },
+        "stroke": {
+          "$ref": "#/$defs/color"
+        },
+        "stroke_width_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "stroke_dasharray": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "shadow": {
+          "$ref": "#/$defs/shadow"
+        },
+        "fill_gradient": {
+          "$ref": "#/$defs/gradient"
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "image": {
+          "$ref": "#/$defs/image"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "geometry"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "text"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "image"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "image"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "line"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "to_mm"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "path"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "d"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "qrcode"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "qr"
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "barcode"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "code128"
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          }
+        }
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "blend": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "nodes"
+      ]
+    },
+    "page": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trim_box": {
+          "$ref": "#/$defs/frame"
+        },
+        "safe_box": {
+          "$ref": "#/$defs/frame"
+        },
+        "bleed_box": {
+          "$ref": "#/$defs/frame"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/layer"
+          }
+        },
+        "bleed_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "safe_inset_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "trim_box",
+        "safe_box",
+        "bleed_box",
+        "layers"
+      ]
+    },
+    "plate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plate_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ink_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "overprint": {
+          "type": "boolean"
+        },
+        "choke_mm": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "plate_type",
+        "ink_name"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "type": "string"
+        },
+        "conformance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output_intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minimum_effective_ppi": {
+          "type": "number",
+          "minimum": 0
+        },
+        "crop_marks": {
+          "type": "boolean"
+        },
+        "font_policy": {
+          "type": "string"
+        },
+        "unsupported_effect": {
+          "type": "string"
+        },
+        "missing_profile": {
+          "type": "string"
+        },
+        "max_total_ink_coverage": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+}

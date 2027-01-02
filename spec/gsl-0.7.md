@@ -1,6 +1,6 @@
 # GSL 0.7 language and compatibility guide
 
-The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. Declare one numeric version with `@version 0.7;`. Unversioned files retain the legacy 0.2 default. An unknown version produces a warning and fails strict checking. Version selection controls compatibility checks. Earlier versions can still use extension syntax. GIR remains 0.2 with optional text and output fields. Compile again from source to upgrade old GIR files. The native Rust 0.7 CLI and FFI support a subset including token blocks, named component instances and explicit sibling frames in page artwork. Place definitions before the document.
+The Python reference compiler 0.7.0 accepts language versions 0.1 through 0.7. Declare one numeric version with `@version 0.7;`. Unversioned files retain the legacy 0.2 default. An unknown version produces a warning and fails strict checking. Version selection controls compatibility checks. Earlier versions can still use extension syntax. GIR remains 0.2 with optional text and output fields. Compile again from source to upgrade old GIR files. The native Rust 0.7 CLI and FFI support a subset including master layers, legacy templates, horizontal, vertical and grid flow, token blocks, named component instances and explicit sibling frames in page artwork. Place definitions before the document.
 
 ## Native interchange
 
@@ -12,7 +12,20 @@ The native compiler uses Cosmic Text, Rustybuzz and ttf-parser to shape multilin
 Code nodes require nonempty string data. QR codes accept up to 2953 UTF-8 bytes (version 40, level L). Code 128B accepts up to 6500 printable ASCII characters. Invalid data fails compilation. Python reports `GSL-CODE-001`. QR symbols are square and centered within their frame with a four-module quiet zone. Code 128B reserves ten modules on each side. These limits describe encoding capacity. Choose physical dimensions and output resolution that keep individual modules distinguishable.
 - The adapters cover common artwork. They do not preserve every style, effect, technical plate, or print configuration. Keep the source for editing. For production preflight, compile the original GSL with the Python reference compiler.
 
+## Rendering and interchange
+
+Python and Rust validate GIR against the bundled [JSON schema](../schemas/gir.schema.json). The CLI supports embedded PNG and JPEG assets in native SVG. Use relative paths within the directory containing the input GSL or GIR. When moving a GIR, copy its assets with it. String-only native APIs lack an asset root and report an error for linked images. Native SVG does not implement Python image adjustments.
+
+The Python display list filters invisible layers and nodes, retains ordered group coordinate systems, and resolves inherited plate and overprint settings. SVG, raster and PDF share rotation pivots. Standalone and imposed PDF pages use a common drawing routine and allocate spot inks, blend modes and soft masks per physical page. A technical plate overrides both paints on its geometry. For a process fill with a cutting outline, set a spot stroke directly or use a separate plate node with `fill: none`.
+
+`gsl separate` requires Ghostscript with `tiffsep`. The renderer separates the selected print PDF at the requested PPI. CMYK coverage sums four 8-bit process planes. Rounding can change the result by about 0.8 percentage points. Named inks have separate films and are excluded from that sum. Spot gradient stops use CMYK equivalents and generate a warning. Use an independent RIP and physical proof to qualify a production job.
+
+SVG import resolves viewport scaling, physical lengths and nested transforms. Complex shapes can become paths. Transformed text retains its anchor with a diagnostic for unsupported glyph rotation. Referenced resources and unsupported elements are skipped with diagnostics.
+
 ## Source, layout and identity
+
+File-backed SDK projects compile the entry text captured on open. Reopen before packaging if the entry file changed. Local imports resolve relative to their containing files. The SDK, Studio, patch validation and language server resolve imported dependencies from disk. GPack includes nested imports within the project directory. Patch operations modify only the entry source.
+
 
 See [the complete example](../examples/multilingual/label.gsl). Declarations are resolved on a copy of the parsed source. The formatter retains tokens, instances and constraints. Like earlier versions, formatting normalizes whitespace and removes comments.
 
