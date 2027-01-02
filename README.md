@@ -10,6 +10,8 @@ Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose u
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
+[Protect prices and contact details](spec/gsl-0.9.md#approved-contacts-and-prices) with exact values supplied by the customer. The [workshop leaflet](examples/briefs/reservations.gsldesign) produces a print PDF and an interactive copy with a checked booking link.
+
 [Plan the photography](spec/gsl-0.9.md#image-requests) for a design or campaign with `gsl plan-images examples/briefs/woodland.gsldesign`. An optional image provider can supply missing illustrations and photos during composition. [Review, reframe and restore images through MCP](spec/gsl-0.9.md#generate-and-correct-images-through-mcp) before delivering the artwork.
 
 [Reuse an approved style](spec/gsl-0.9.md#reusable-design-styles) across designs and publications. Try the [North Gallery campaign](examples/briefs/north.gsldesign) with its [style file](examples/briefs/north.gslstyle). Save the choices you want an AI agent to use again.

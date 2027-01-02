@@ -42,6 +42,8 @@ def plan(items, style, spec):
     if min(width, space) <= 0:
         fail("Insufficient space for display type")
 
+    single = {name for name, _, _ in spec.approved}
+
     @lru_cache(maxsize=256)
     def measure(item, pt):
         settings = style["typography"][item.name]
@@ -51,7 +53,7 @@ def plan(items, style, spec):
                        language=settings["language"], direction=settings["direction"],
                        w_mm=round(width, 6), line_height=1.12 if item == lead else 1.25)
         layout_text(node, lambda code, message, span: fail(message), precise=True)
-        if node.overflowed or broken_words(node):
+        if node.overflowed or broken_words(node) or (item.name in single and len(node.wrapped_lines) != 1):
             return None
         if item != lead and _short_tail(node):
             return None

@@ -1,10 +1,11 @@
 """Bounded source corrections for design briefs. Never edit a shared definition."""
 from copy import copy
+from json import dumps
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import os
 
-from .ast_nodes import ColorHexValue, Declaration, Directive, IdentValue, Node, NumberValue, ReferenceValue
+from .ast_nodes import ColorHexValue, Declaration, Directive, IdentValue, Node, NumberValue, ReferenceValue, StringValue
 from .diagnostics import Diagnostic, GSLError, ExitCode
 from .display import display_list
 from .lowering import nodes
@@ -53,6 +54,54 @@ def _targets(project):
                 if source and source.name == node.id:
                     targets[page.id, node.id] = source, None if source.span in managed else parents, node
     return targets, colors
+
+
+def _restore_approved(project, brief, report):
+    """Restore only unambiguous authored literals bound to typed approvals."""
+    from .brief import read_brief
+    problems = {d["node_id"]: d["span"] for d in report["diagnostics"]
+                if d["code"] == "GSL-COPY-005" and "span" in d}
+    if not problems:
+        return project.source, []
+    targets, _ = _targets(project)
+    source = project.source
+    starts = [0] + [i + 1 for i, c in enumerate(source) if c == "\n"]
+    edits, changes = [], []
+    for name, kind, value in read_brief(Path(brief)).approved:
+        matches = [(page, node, paint) for (page, key), (node, _, paint) in targets.items()
+                   if key == name and node.kind == "text" and node.span.to_dict() == problems.get(name)]
+        if len(matches) != 1:
+            continue
+        page, node, paint = matches[0]
+        fields = {d.name: d.values for d in node.body if isinstance(d, Declaration)}
+        content = fields.get("content", [])
+        if (len(content) != 1 or not isinstance(content[0], StringValue)
+                or content[0].value != paint.content or paint.link_page or paint.line_links
+                or any(isinstance(child, Node) for child in node.body)
+                or "next-frame" in fields or "link-description" in fields):
+            continue
+        replacements = []
+        if paint.content != value:
+            replacements.append(content[0].span)
+        literal = dumps(value, ensure_ascii=False)
+        added = False
+        if kind == "web" and paint.href != value:
+            href = fields.get("href")
+            if href is None and not paint.href:
+                end = starts[node.span.end_line-1]+node.span.end_col-2
+                edits.append((end, end, f" href:{literal}; "))
+                added = True
+            elif href and len(href) == 1 and isinstance(href[0], StringValue) and href[0].value == paint.href:
+                replacements.append(href[0].span)
+            else:
+                continue
+        for span in replacements:
+            edits.append((starts[span.line-1]+span.col-1, starts[span.end_line-1]+span.end_col-1, literal))
+        if added or replacements:
+            changes.append({"page": page, "node_id": name, "reason": "restore-approved", "kind": kind})
+    for start, end, value in sorted(edits, reverse=True):
+        source = source[:start]+value+source[end:]
+    return source, changes
 
 
 def _edits(project, report):
@@ -248,6 +297,15 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
     changes = []
     report = current._review_draft(brief=brief, profile=profile, auto_layout=auto_layout)
     seen = RepairHistory(current, report)
+    if brief:
+        source, restored = _restore_approved(current, brief, report)
+        if restored:
+            from .reflow import _review
+            checked = _review(current, source, brief, profile, seen, auto_layout=auto_layout)
+            if checked:
+                current, report = checked
+                changes.extend(restored)
+                seen.record(current, report, changes)
     stop = "pass-limit"
     for _ in range(12 if auto_layout else 4):
         if report["passed"] and not report["crop_suggestions"]:
@@ -262,7 +320,8 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
                 seen.record(current, report, changes)
                 continue
         if (any(c.get("required") for c in report["crop_suggestions"])
-                or auto_layout and (report["passed"] or any(d["code"] == "GSL-PRE-020" for d in report["diagnostics"]))):
+                or auto_layout and (report["passed"] or any(d["code"] in ("GSL-PRE-020", "GSL-COPY-005")
+                                                          for d in report["diagnostics"]))):
             from .reflow import try_content
             targets, _ = _targets(current)
             content = try_content(current, targets, report, brief, profile, seen, auto_layout=auto_layout)

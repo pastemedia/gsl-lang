@@ -1,0 +1,12 @@
+@version 0.9;
+@design "North Gallery print workshop" {
+    type: leaflet;
+    theme: forest;
+    proofread: strict;
+    headline: title "PRINT WORKSHOP";
+    body: date "Saturday, 14 September 2030";
+    approved-price: ticket "₹1,250";
+    approved-contact: booking web "https://example.org/print";
+    approved-contact: desk email "desk@example.org";
+    approved-contact: call phone "+44 20 7946 0123";
+}

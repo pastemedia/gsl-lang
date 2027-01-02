@@ -481,7 +481,34 @@ Both design and review briefs support the following checks.
 - `proofread: warn;` reports invalid calendar dates and mismatched weekdays with `GSL-COPY-001`. Semantic designs default to warnings. Existing standalone review briefs default to `off`. Use `strict` to block checked export. Recognised dates use ISO year-month-day or English month names with a four-digit year. An English weekday can precede the date. Yearless dates and ambiguous slash dates are skipped.
 - `verify-discount` takes three unique text IDs in the order original price, selling price and percentage offer. This rule always blocks export on failure with `GSL-COPY-002`. Use matching currencies on both prices or leave both unmarked. Supported currency markers include INR, USD, EUR, GBP and their symbols. Use a decimal point and up to two decimal places. Indian and Western comma grouping are accepted. The calculation rounds the expected selling price to two places using decimal half-up rounding. Taxes, fees and combined promotions require separate validation.
 
-The checks never rewrite business facts. Resolve inconsistencies against approved material before regenerating artwork.
+Date and discount checks never rewrite business facts. Resolve inconsistencies against approved material before regenerating artwork.
+
+### Approved contacts and prices
+
+Use these declarations when the customer has supplied the exact value to print. An agent should never invent or approve a value on the customer's behalf. Run `gsl create examples/briefs/reservations.gsldesign --out reservations-proof` for a [workshop leaflet](../examples/briefs/reservations.gsldesign) with illustrative contact details.
+
+```gsl
+@design "Workshop reservations" {
+    type: leaflet;
+    min-font-size: 10pt;
+    headline: title "PRINT WORKSHOP";
+    approved-price: ticket "₹1,250";
+    approved-contact: booking web "https://example.org/print";
+    approved-contact: desk email "desk@example.org";
+    approved-contact: call phone "+44 20 7946 0123";
+}
+```
+
+In `@design` or `@campaign` each declaration creates a text frame with the specified ID. Use each ID once. The composer keeps these fields on one line and respects the minimum type size. If no candidate fits, increase the available space or obtain shorter approved copy. The generated checks require exactly one visible text frame per ID, the exact approved text, no overflow and the matching link for a web address. Only approved web fields in this set may have a link. These requirements remain active with `proofread: off`.
+
+- `approved-price` accepts a single price in the discount syntax above and requires a currency. Its ID can participate in `verify-discount`.
+- `email` accepts a simple ASCII mailbox and a dotted domain, including plus addressing. Quoted mailboxes and Unicode local parts are outside this format.
+- `phone` accepts an international number beginning with `+` and a nonzero digit, with 7 to 15 digits total. Optional single spaces or hyphens separate groups.
+- `web` accepts an ASCII HTTP or HTTPS address with a dotted domain and no embedded credentials. Use an encoded URL for non-ASCII paths. GSL sets the frame's `href` to the same address. Physical designs with an approved web address include a separate `interactive.pdf` without bleed or crop marks. The print `design.pdf` omits interactive annotations. Screen PNGs display the address as text.
+
+**Correct existing artwork.** Place the same declarations in an `@brief` to identify editable frames by ID. A mismatch blocks checked export with `GSL-COPY-005`. Run `gsl repair draft.gsl --brief checks.gslbrief --auto-layout --out corrected.gsl` with a new sibling destination. Repair can restore literal text and add or correct the approved web link. It records `restore-approved` in `attempted_changes` and rechecks the result. Automatic layout can try single-line fitting for eligible frames within the existing type size limits. Locked layers, ambiguous IDs, shared definitions and complex text may require source changes. A conflicting `preserve-text` rule is rejected. On its own, `preserve-text` only checks copy.
+
+**Check ordinary copy.** With `proofread: warn` or `strict`, GSL also checks standalone ASCII text that resembles an email or web address and flags a displayed web address that differs from its external link. `GSL-COPY-006` warns or blocks export according to the selected mode. GSL never guesses a correction. It skips running prose and does not try to infer phone numbers from arbitrary digits. These local format checks cannot establish ownership, reachability, the validity of a numbering plan or the accuracy of the supplied price.
 
 ## Product catalogues
 

@@ -171,13 +171,13 @@ def try_reflow(project, targets, report, brief, profile, seen):
     return None
 
 
-def _text_options(project, key, parents, node, fields, minimum):
+def _text_options(project, key, parents, node, fields, minimum, single=False):
     """Prefer growing a plain, independently placed frame to reducing type."""
     if ("content" not in fields or "fit-text" in fields or node.reading_text is not None
-            or node.children or node.kind != "text" or not node.overflowed):
+            or node.children or node.kind != "text" or not (node.overflowed or single)):
         return
     size = fields.get("size")
-    if (parents == () and size and len(size.values) == 2 and not node.rotate_deg
+    if (not single and parents == () and size and len(size.values) == 2 and not node.rotate_deg
             and all(isinstance(v, NumberValue) and v.unit == "mm" for v in size.values)):
         page = next(p for p in project.gir.pages if p.id == key[0])
         height = ceil(len(node.wrapped_lines) * node.line_height * node.font_size_pt * 25.4 / 72 * 10) / 10
@@ -186,7 +186,7 @@ def _text_options(project, key, parents, node, fields, minimum):
     if project.gir.gsl_version == "0.8":
         floor = max(9., minimum, ceil(node.font_size_pt * .75 * 10) / 10)
         if floor < node.font_size_pt:
-            yield "fit-text", f"{floor:g}pt", "fit-text"
+            yield "fit-text", f"{floor:g}pt" + (" 1" if single else ""), "fit-text"
 
 
 def try_content(project, targets, report, brief, profile, seen, *, auto_layout=True):
@@ -195,7 +195,9 @@ def try_content(project, targets, report, brief, profile, seen, *, auto_layout=T
 
     starts = [0] + [i + 1 for i, c in enumerate(project.source) if c == "\n"]
     errors = _errors(report)
-    minimum = read_brief(Path(brief)).minimum if brief else 0.
+    spec = read_brief(Path(brief)) if brief else None
+    minimum = spec.minimum if spec else 0.
+    approved = {name for name, _, _ in spec.approved} if spec else set()
     crops = {(s["page"], s["node_id"]): s for s in report["crop_suggestions"]}
     for key, (owner, parents, node) in targets.items():
         fields = {d.name: d for d in owner.body if isinstance(d, Declaration)}
@@ -214,8 +216,8 @@ def try_content(project, targets, report, brief, profile, seen, *, auto_layout=T
                 options = [("fit", crop["fit"], "smart-crop")]
             else:
                 options = [("crop-anchor", crop["anchor"], "smart-crop")]
-        elif auto_layout and node.overflowed:
-            options = _text_options(project, key, parents, node, fields, minimum)
+        elif auto_layout and (node.overflowed or (key[1] in approved and len(node.wrapped_lines) > 1)):
+            options = _text_options(project, key, parents, node, fields, minimum, key[1] in approved)
         else:
             continue
         for index, (prop, value, reason) in enumerate(options):

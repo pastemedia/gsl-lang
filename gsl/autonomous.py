@@ -11,6 +11,7 @@ import regex
 
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .brief import parse_brief
+from .content_checks import approved_field
 from .design_formats import PHYSICAL, constraints, defaults, design_policy, format_field
 from .units import Length
 from .art_direction import RASTER, direction, inspect_assets
@@ -80,7 +81,15 @@ def parse_design(source, filename="<design>", *, multipage=False):
         key, values = field.name, field.values
         if format_field(field, options, fail):
             continue
-        if key in TEXT or key in IMAGES:
+        if key in ("approved-price", "approved-contact"):
+            name, kind, value = approved_field(field, fail)
+            if name in names:
+                fail(f"Duplicate or reserved ID {name}", field)
+            names.add(name)
+            elements.append(Element("price" if kind == "price" else "contact", name, value))
+            marker = "" if kind == "price" else kind+" "
+            rules.append(f"{key}: {name} {marker}{quote(value)};")
+        elif key in TEXT or key in IMAGES:
             if (len(values) != 2 or not isinstance(values[0], IdentValue)
                     or not isinstance(values[1], StringValue) or not values[1].value.strip()):
                 fail('Expected role: unique-id "copy or asset path"', field)
@@ -237,6 +246,7 @@ def frames(items, layout, spec, photo=None):
 
 
 def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
+    approved = {name: kind for name, kind, _ in spec.approved}
     bg, ink, accent = style["paper"], style["ink"], style["accent"]
     photo = style.get("photo")
     art = style.get("illustration")
@@ -307,9 +317,12 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
                 box += " line-height:1.12;" if layout == "display" and e.role == "headline" else " line-height:1.25;"
             if formal or style.get("type") in ("flex-banner", "billboard") or (art and art["centered"]):
                 box += " text-align:center;"
+            limit = " 1" if e.name in approved else ""
+            if approved.get(e.name) == "web":
+                box += f" href:{quote(e.value)};"
             color = accent if e.role in ("action", "offer", "price") else ink
             lines.append(f'  text {e.name} {{ {box} content:{quote(e.value)}; font-family:{quote(family)}; '
-                         f'font-size:{pt:.4f}pt; fit-text:{spec.minimum:g}pt; font-weight:{weight}; '
+                         f'font-size:{pt:.4f}pt; fit-text:{spec.minimum:g}pt{limit}; font-weight:{weight}; '
                          f'fill:{color}; overflow:error; }}')
     return "\n".join(lines + [" }", "}", ""])
 
@@ -673,6 +686,10 @@ def _compose_design(source, path, out, profile, critic, regions, generated, retr
                 summary["pixels"] = list(pixels)
             else:
                 winner.export_pdf(root / "design.pdf", brief=rules, profile=profile)
+                if any(kind == "web" for _, kind, _ in spec.approved):
+                    winner.export_pdf(root / "interactive.pdf", brief=rules, profile=profile,
+                                      include_bleed=False, crop_marks=False, interactive=True)
+                    summary["interactive"] = "interactive.pdf"
             (root / "design.gsl").write_text(winner.source, encoding="utf-8")
             (root / "report.json").write_text(dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             root.rename(out)

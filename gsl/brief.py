@@ -8,7 +8,7 @@ from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringVa
 from .diagnostics import Diagnostic, GSLError
 from .display import node_frames
 from .exporters.image_render import image_path
-from .content_checks import date_issues, verify_discount
+from .content_checks import approved_field, contact_issues, date_issues, verify_approved, verify_discount
 from .spacing import Composition, Frame, Inside, Spacing, composition_issues, inside_issues, spacing_issues
 from .visual import Contrast, VisibleArea, check_contrast, check_visible_area
 from .subjects import Subject
@@ -39,6 +39,7 @@ class Brief:
     discounts: tuple[tuple[str, str, str], ...] = ()
     preserved_text: tuple[tuple[str, str], ...] = ()
     preserved_images: tuple[tuple[str, str], ...] = ()
+    approved: tuple[tuple[str, str, str], ...] = ()
 
 
 def read_brief(path: Path) -> Brief:
@@ -70,6 +71,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     contrast_all = None
     proofread, discounts, preserved_text = None, [], {}
     preserved_images = {}
+    approved = {}
     for decl in block.body or []:
         if isinstance(decl, Declaration) and decl.name == "panel-bounds":
             v = decl.values
@@ -90,6 +92,12 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                     or values[0].name not in ("off", "warn", "strict")):
                 reject("Expected one proofread mode of off, warn or strict", decl)
             proofread = values[0].name
+            continue
+        if isinstance(decl, Declaration) and decl.name in ("approved-contact", "approved-price"):
+            rule = approved_field(decl, reject)
+            if rule[0] in approved:
+                reject("Duplicate approved frame ID", decl)
+            approved[rule[0]] = rule
             continue
         if isinstance(decl, Declaration) and decl.name == "verify-discount":
             values = decl.values
@@ -240,9 +248,12 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     copy = props.get("copy", [])
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
+    if any(name in preserved_text and preserved_text[name] != value for name, _, value in approved.values()):
+        reject("Approved and preserved copy must agree", block)
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
                  tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility), frozenset(allowed), tuple(subjects),
-                 proofread or "off", tuple(discounts), tuple(preserved_text.items()), tuple(preserved_images.items()))
+                 proofread or "off", tuple(discounts), tuple(preserved_text.items()), tuple(preserved_images.items()),
+                 tuple(approved.values()))
 
 
 def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, palette=None):
@@ -253,6 +264,7 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
     by_id = {}
     targets = {name for rule in brief.spacing for name in (rule.first, rule.second)}
     targets.update(rule.target for rule in brief.inside)
+    approved_ids = {name for name, _, _ in brief.approved}
     images = {key: [] for key, _ in brief.preserved_images}
     targets.update(name for rule in brief.compositions for name in rule.ids)
     pages = []
@@ -286,6 +298,8 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
                 copy.append(node.content)
                 by_id.setdefault(node.id, []).append(node)
                 issues.extend(date_issues(node, brief.proofread))
+                if node.id not in approved_ids:
+                    issues.extend(contact_issues(node, brief.proofread))
             if node.font_size_pt < brief.minimum:
                 error("003", f"Increase font size from {node.font_size_pt:g} to at least {brief.minimum:g}pt", node)
             margin = min(min(p.real, p.imag, box.w_mm - p.real, box.h_mm - p.imag)
@@ -335,6 +349,8 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
         if len(frames) != 1 or frames[0].content != approved:
             issues.append(Diagnostic("GSL-COPY-003", "error", f"Restore approved text in {target}",
                                      frames[0].source_span if frames else None, target))
+    for rule in brief.approved:
+        issues.extend(verify_approved(rule, by_id))
     for discount in brief.discounts:
         issues.extend(verify_discount(discount, by_id))
     for required in brief.copy:
