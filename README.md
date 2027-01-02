@@ -10,6 +10,8 @@ Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose t
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
+[Compose books and magazines](spec/gsl-0.9.md#autonomous-book-and-magazine-publishing) from chapter text or a manuscript and export proof pages, a tagged PDF and a fixed-layout EPUB.
+
 [Set physical formats and viewing distance](spec/gsl-0.9.md#physical-design-formats-and-viewing-distance) for flex banners, posters, invitations, leaflets and more.
 
 [Compose an entire campaign](spec/gsl-0.9.md#adaptive-print-and-screen-campaigns) from one brief with independently verified print PDFs and screen PNGs.

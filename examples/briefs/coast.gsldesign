@@ -1,0 +1,10 @@
+@version 0.9;
+@publication "A Walk Along the Coast" {
+    type: book;
+    language: "en";
+    author: "North Quay Press";
+    size: 105mm 148mm;
+    safe-inset: 11mm;
+    theme: forest;
+    manuscript: "coast.md";
+}

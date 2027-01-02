@@ -206,3 +206,29 @@ Both design and review briefs support the following checks.
 - `verify-discount` takes three unique text IDs in the order original price, selling price and percentage offer. This rule always blocks export on failure with `GSL-COPY-002`. Use matching currencies on both prices or leave both unmarked. Supported currency markers include INR, USD, EUR, GBP and their symbols. Use a decimal point and up to two decimal places. Indian and Western comma grouping are accepted. The calculation rounds the expected selling price to two places using decimal half-up rounding. Taxes, fees and combined promotions require separate validation.
 
 The checks never rewrite business facts. Resolve inconsistencies against approved material before regenerating artwork.
+
+## Autonomous book and magazine publishing
+
+Use `gsl create examples/briefs/coast.gsldesign --out coast` to create the [book](../examples/briefs/coast.gsldesign). The [magazine](../examples/briefs/magazine.gsldesign) uses the same manuscript with two-column pages. Both jobs generate editable GSL, a checked tagged PDF, a fixed-layout EPUB, one proof PNG per page, a reusable review brief and a JSON report.
+
+```gsl
+@version 0.9;
+@publication "A Walk Along the Coast" {
+    type: book;
+    author: "North Quay Press";
+    language: "en";
+    size: 105mm 148mm;
+    safe-inset: 11mm;
+    theme: forest;
+    chapter: morning "The morning boats" "On the quay, a small crowd waits.";
+    chapter: harbour "Above the harbour" "A steep lane takes us past the bakery.";
+}
+```
+
+- Supply named chapters in reading order or use `manuscript: "coast.md";` in place of all chapter declarations. A manuscript is a project-local UTF-8 text or Markdown file. Each single `#` heading opens a chapter. Other body markup remains literal. The first nonblank line must be a heading.
+- Book trim defaults to 148 × 210 mm and magazine trim to 210 × 297 mm. Both default to a 14 mm inset. The title becomes the cover title and document title. Set `contents-title` for a translated contents heading. Language defaults to `und`.
+- The composer paginates one story per chapter and applies a two-line minimum at paragraph breaks. Magazine stories are measured at column width, paired and balanced on their last page. A short continuation below a quarter of available height triggers a search for a better fit at smaller type sizes down to the brief minimum. The report records the sizes tried and final chapter pages.
+- Contents, links, heading bookmarks, running headings and folios resolve after pagination. The composer verifies the ordered story slices against the manuscript, allowing separator whitespace to be dropped at breaks. It binds the resulting copy and page count to `checks.gslbrief`. Regenerate after editing the manuscript so checks and navigation stay in sync.
+- Use `--profile` for brand validation. Interior pages assume white stock. Use `--feedback` or `--critic` for page-level scores and issues. Critical issues prevent publication. Page reviewers can target a rendered text ID or `front` for the whole proof. This mode does not accept visual edit operations. Revise the manuscript or publication brief and recompose instead.
+
+The PDF includes structural tags and interactive navigation. Independent PDF/UA or PDF/X certification requires additional validation. The EPUB uses fixed pages with the original typography.
