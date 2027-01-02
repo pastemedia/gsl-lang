@@ -11,6 +11,7 @@ from PIL import Image
 
 from .diagnostics import Diagnostic, GSLError
 from .sdk import GSLProject
+from .photo_layout import valid_photo
 
 
 def reject(message):
@@ -157,7 +158,11 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
                 break
             # Brief safe-inset checks cover text. Keep every image inside it too.
             nodes = candidate.gir.pages[0].layers[0].nodes
-            if any(n.kind == "image" and min(n.x_mm, n.y_mm, spec.width-n.x_mm-n.w_mm,
+            if layout == "overlay":
+                if not valid_photo(candidate, checked, spec):
+                    record["rejected"] = [{"message": "Overlay must retain full bleed and visible subjects"}]
+                    break
+            elif any(n.kind == "image" and min(n.x_mm, n.y_mm, spec.width-n.x_mm-n.w_mm,
                                              spec.height-n.y_mm-n.h_mm) < spec.inset-.001 for n in nodes):
                 record["rejected"] = [{"message": "Image outside safe inset"}]
                 break

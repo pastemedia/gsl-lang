@@ -1,0 +1,10 @@
+@version 0.9;
+@design "Open Press exhibition postcard" {
+    size: 148mm 100mm;
+    bleed: 3mm;
+    safe-inset: 6mm;
+    prefer: overlay;
+    hero: swatches "assets/press.jpg";
+    headline: title "OPEN PRESS";
+    action: date "12 APRIL   /   11 AM";
+}

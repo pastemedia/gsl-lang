@@ -3,7 +3,7 @@ import numpy as np
 from PIL import Image
 
 from .diagnostics import Diagnostic, GSLError
-from .exporters.image_layout import placement
+from .exporters.image_layout import anchor_interval, placement
 from .subjects import detect
 from .subject_visibility import Visibility
 from .display import node_frames
@@ -93,12 +93,7 @@ def _positions(node, subjects, horizontal):
     size, frame, axis = (w, node.w_mm, 0) if horizontal else (h, node.h_mm, 1)
     if abs(size-frame) < 1e-9:
         return
-    low, high = 0., 1.
-    if size > frame:
-        start = min(s["box"][axis] for s in subjects)
-        end = max(s["box"][axis+2] for s in subjects)
-        low = max(low, (end*size-frame)/(size-frame))
-        high = min(high, start*size/(size-frame))
+    low, high = anchor_interval(size, frame, subjects, axis)
     if low > high:
         return
     # Start with equal breathing room. Search both sides for clear space

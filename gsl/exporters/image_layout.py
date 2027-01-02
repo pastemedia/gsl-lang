@@ -23,6 +23,16 @@ def placement(source: tuple[int, int], width: float, height: float, fit: str, an
     return (width - w) * ax, (height - h) * ay, w, h
 
 
+def anchor_interval(size, frame, subjects, axis, inset=0.):
+    """Cover alignment range that keeps every subject inside the inset frame."""
+    if size <= frame or not subjects:
+        return 0., 1.
+    start = min(s["box"][axis] for s in subjects)
+    end = max(s["box"][axis+2] for s in subjects)
+    travel = size-frame
+    return max(0., (end*size-frame+inset)/travel), min(1., (start*size-inset)/travel)
+
+
 def svg_aspect_ratio(fit: str, anchor: str) -> str:
     if fit == "fill":
         return "none"

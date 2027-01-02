@@ -15,6 +15,7 @@ from .brand import read_profile
 from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
 from .diagnostics import Diagnostic, GSLError
 from .parser import parse_source
+from .photo_layout import plan_photo, valid_photo
 from .sdk import GSLProject
 from .design_critic import proof_id, refine
 
@@ -83,7 +84,7 @@ def parse_design(source, filename="<design>"):
                 fail("Expected one image ID for palette-from", field)
             options[key] = values[0].name
         elif key in ("theme", "prefer"):
-            allowed = THEMES if key == "theme" else ("stack", "split", "feature")
+            allowed = THEMES if key == "theme" else ("stack", "split", "feature", "overlay")
             if (key in options or len(values) != 1 or not isinstance(values[0], IdentValue)
                     or values[0].name not in allowed):
                 fail(f"Expected one {key} from {', '.join(allowed)}", field)
@@ -116,6 +117,8 @@ def parse_design(source, filename="<design>"):
         fail("Supply between one and 32 design elements", block)
     if options.get("type") in ("invitation", "certificate") and names.intersection({"frame_0", "frame_1"}):
         fail("Formal artwork reserves frame_0 and frame_1", block)
+    if options.get("prefer") == "overlay" and not overlay_eligible(elements, options):
+        fail("Overlay needs one hero and text only, outside formal designs", block)
     defaults(options, rules, fail)
     if not any(rule.startswith("proofread:") for rule in rules):
         rules.append("proofread: warn;")
@@ -134,13 +137,26 @@ def parse_design(source, filename="<design>"):
     return elements, options, brief, spec
 
 
-def frames(items, layout, spec):
+def overlay_eligible(items, options):
+    return (options.get("type") not in ("invitation", "certificate") and len(items) > 1
+            and [e.role for e in items if e.role in IMAGES] == ["hero"])
+
+
+def frames(items, layout, spec, photo=None):
     """Solve weighted tracks jointly, preserving role order within each track."""
     inset = spec.inset
     width, height = spec.width - 2*inset, spec.height - 2*inset
     gap = min(width, height) * .028
     feature = max(items, key=lambda e: e.weight)
-    if len(items) == 1 or layout == "stack":
+    boxes = {}
+    if photo:
+        hero, *copy = items
+        b = spec.bleed
+        boxes[hero.name] = (-b, -b, spec.width+2*b, spec.height+2*b)
+        if "frames_mm" in photo:
+            return {**boxes, **photo["frames_mm"]}
+        tracks = [(copy, *photo["region_mm"])]
+    elif len(items) == 1 or layout == "stack":
         tracks = [(items, inset, inset, width, height)]
     else:
         rest = [e for e in items if e != feature]
@@ -152,7 +168,6 @@ def frames(items, layout, spec):
             h = (height-gap) * .42
             tracks = [([feature], inset, inset, width, h),
                       (rest, inset, inset+h+gap, width, height-h-gap)]
-    boxes = {}
     for group, x, y, w, h in tracks:
         space = min(gap, h/(4*len(group)))
         unit = (h - space*(len(group)-1)) / sum(e.weight for e in group)
@@ -164,7 +179,8 @@ def frames(items, layout, spec):
 
 def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
     bg, ink, accent = style["paper"], style["ink"], style["accent"]
-    boxes = frames(items, layout, spec)
+    photo = style.get("photo")
+    boxes = frames(items, layout, spec, photo)
     bleed = spec.bleed
     size = f"{spec.width:.9f}mm {spec.height:.9f}mm"
     lines = ["@version 0.8;", f"document art {{ size:{size}; bleed:{bleed:g}mm;", " page front {",
@@ -188,7 +204,16 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
         lines.append(f"  // {e.role}")
         if e.role in IMAGES:
             fit = "cover" if e.role in ("hero", "supporting") else "contain"
+            if photo:
+                box += f' crop-anchor:{photo["anchor"]};'
             lines.append(f"  image {e.name} {{ {box} src:asset({quote(e.value)}); fit:{fit}; }}")
+            if photo and "panel_mm" in photo:
+                x, y, w, h = photo["panel_mm"]
+                panel = "photo_panel"
+                while any(i.name == panel for i in items):
+                    panel += "_"
+                lines.append(f"  rect {panel} {{ at:{x:.6f}mm {y:.6f}mm; size:{w:.6f}mm {h:.6f}mm; "
+                             f"fill:{bg}; opacity:0.9; }}")
         else:
             ratio = TEXT[e.role][0]
             pt = max(spec.minimum, min(spec.width, spec.height) * .108 * ratio)
@@ -234,7 +259,7 @@ def typeset(items, spec, style, layout, root, ppi):
             break
         changes, resized = {}, {}
         for node in gir.pages[0].layers[0].nodes:
-            if node.kind == "image" and node.source_px_size and node.id not in scales:
+            if layout != "overlay" and node.kind == "image" and node.source_px_size and node.id not in scales:
                 density = effective_ppi(node, node.source_px_size)
                 if density and .75 * ppi <= density < ppi:
                     resized[node.id] = density / (ppi + .01)
@@ -248,7 +273,29 @@ def typeset(items, spec, style, layout, root, ppi):
         if changes:
             corrections.append({"reason": "avoid-word-break", "sizes_pt": changes})
             sizes.update(changes)
-    if style.get("type") in ("flex-banner", "billboard", "invitation", "certificate", "business-card"):
+    if layout == "overlay":
+        # Pack the measured lines together so sparse copy stays grouped even
+        # when the available quiet area spans most of the photograph.
+        plan = style["photo"]
+        x, y, w, h = plan["region_mm"]
+        text = [n for n in gir.pages[0].layers[0].nodes if n.kind == "text"]
+        heights = [len(n.wrapped_lines)*n.font_size_pt*n.line_height*25.4/72+.01 for n in text]
+        gap = min(spec.width, spec.height)*.022
+        slack = h - sum(heights) - gap*(len(text)-1)
+        if slack > 0:
+            y += slack/2
+            plan["frames_mm"] = {}
+            for node, height in zip(text, heights):
+                plan["frames_mm"][node.id] = [x, y, w, height]
+                sizes[node.id] = max(spec.minimum, math.floor(node.font_size_pt*10000)/10000)
+                y += height+gap
+            if "panel_mm" in plan:
+                panel = plan["panel_mm"]
+                panel[1] += slack/2
+                panel[3] -= slack
+            project = GSLProject(compose(items, spec, style, layout, sizes), root)
+            corrections.append({"reason": "group-photo-copy", "gap_mm": gap})
+    elif style.get("type") in ("flex-banner", "billboard", "invitation", "certificate", "business-card"):
         offsets = {}
         for node in gir.pages[0].layers[0].nodes:
             if node.kind == "text":
@@ -322,11 +369,22 @@ def _create(source, path, out, profile, critic):
             style["display"] = "DejaVu Serif"
         roles = {e.name: e.role for e in items}
         reports, best = [], None
-        for layout in ("stack", "split", "feature"):
+        layouts = ["stack", "split", "feature"]
+        if overlay_eligible(items, options):
+            layouts.append("overlay")
+        for layout in layouts:
             entry = {"layout": layout, "passed": False}
             reports.append(entry)
             try:
-                project, changes = typeset(items, spec, style, layout, root, ppi)
+                ordered, palette = items, style
+                if layout == "overlay":
+                    ordered = sorted(items, key=lambda e: e.role != "hero")
+                    plan = plan_photo(ordered[0], root, spec, style, brand)
+                    if not plan:
+                        fail("No clear photo region meets subject and contrast requirements")
+                    entry["photo"] = plan
+                    palette = dict(style, photo=plan, ink=plan["ink"], accent=plan["ink"])
+                project, changes = typeset(ordered, spec, palette, layout, root, ppi)
                 fixed, result = project.repair(brief=rules, profile=profile, auto_layout=True)
                 entry.update(diagnostics=result["diagnostics"], history=result["history"],
                              changes=changes + result["attempted_changes"])
@@ -336,6 +394,8 @@ def _create(source, path, out, profile, critic):
                 if not report["passed"]:
                     entry.update(diagnostics=report["diagnostics"])
                     continue
+                if layout == "overlay" and not valid_photo(fixed, report, spec):
+                    fail("Overlay must retain full bleed and visible subjects")
                 if critic is not None:
                     fixed, report = refine(fixed, report, entry, critic, roles, rules, profile, spec)
                 nodes = {n.id: n for n in fixed.gir.pages[0].layers[0].nodes}
@@ -347,7 +407,7 @@ def _create(source, path, out, profile, critic):
                 breaks = sum(broken_words(nodes[name]) for name in fonts)
                 score = round(max(0, 70*fidelity + 25*visibility + 5*(layout == options.get("prefer"))
                                   - 10*breaks), 3)
-                entry.update(word_breaks=breaks, type_fidelity=round(fidelity, 4),
+                entry.update(contrast=report["contrast"], word_breaks=breaks, type_fidelity=round(fidelity, 4),
                              minimum_subject_visibility=visibility)
                 proof = Path(report["pages"][0]["preview"])
                 entry["technical_score"] = score

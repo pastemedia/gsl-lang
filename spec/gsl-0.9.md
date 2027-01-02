@@ -36,7 +36,28 @@ Use one to 32 elements with unique IDs. Each role takes an ID followed by quoted
 - Image roles are `hero`, `product`, `supporting` and `logo`. Hero and supporting images use cover framing. Products and logos use contain. Accepted formats are PNG, JPEG, WebP and TIFF.
 - Use `protect-subject: front chair product "photos/reference.png";` to require a specific product. [Detection and visibility](ai-design.md#protect-faces-products-and-logos) require the optional vision extra. A role alone does not force a detector.
 - Hard requirements include the specified size in millimetres, exact supplied copy, bleed, safe inset, minimum type size and contrast. Defaults are zero bleed, 5 mm inset, 9 pt minimum and 4.5 contrast. Print preflight and requested subject checks must pass.
-- Themes are `paper` (default), `midnight` and `forest`. The three optional layout preferences are `stack`, `split` and `feature`.
+- Themes are `paper` (default), `midnight` and `forest`. Layout preferences are `stack`, `split`, `feature` and, for eligible briefs, `overlay`.
+
+## Photo overlays
+
+A single hero with one or more text roles and no other images adds a fourth concept automatically. Invitations and certificates with formal styling use the standard three layouts. Use `prefer: overlay;` to give the photo layout a ranking bonus. The other concepts remain eligible if a photo cannot cover the bleed at the required resolution or if no safe area is available.
+
+```gsl
+@design "Museum event" {
+    size: 1080px 1080px;
+    prefer: overlay;
+    hero: portrait "photos/astronaut.png";
+    protect-subject: front portrait face;
+    headline: title "ORBIT";
+    action: date "JULY 18";
+}
+```
+
+The example above requires a local portrait and the vision extra. To try a print job using the bundled artwork, run `gsl create examples/a4_poster/press-overlay.gsldesign --out postcard`.
+
+GSL tests up to five cover crops and samples candidate text areas on an oriented thumbnail. It excludes regions near detected subjects, scores the remaining space by area, luminance variation and estimated contrast, and chooses an ink from the allowed palette when supplied. If no direct placement qualifies, it tries a translucent panel using the paper color. Measured line heights determine the final copy spacing. The hero, optional panel and text remain editable.
+
+The concept’s `photo` record describes the initial crop, region, ink and any backing panel in millimetres. The `contrast` array measures the final rendered text after corrections. GSL checks that the hero still covers the bleed and each detected subject retains at least 99% visibility after repair and visual feedback. Detection depends on the installed models and requested rules. Use explicit `protect-subject` rules to require detection. Always inspect the proof for unrecognized subjects and important background details.
 
 ## Selection and review
 
@@ -171,7 +192,7 @@ Use one to sixteen uniquely named outputs. The optional fourth argument specifie
 
 The compiler maps screen dimensions at 96 pixels per inch. Physical constraints such as safe insets and minimum point sizes retain their units. The default screen profile checks for 96 effective ppi. A supplied brand profile takes precedence across every output. Use the generated `screen.json` during subsequent reviews of default screen jobs.
 
-Each output solves all three layouts independently. Wide formats prefer split, tall formats prefer feature and near-square formats prefer stack. A shared `prefer` overrides those preferences. Headline type uses available track width and height. Body copy, roles and subject rules remain shared. All selected layouts must pass before the campaign directory is published. On failure the returned JSON includes the results of each job.
+Each output solves all eligible layouts independently. Wide formats prefer split, tall formats prefer feature and near-square formats prefer stack. A shared `prefer` overrides those preferences. Headline type uses available track width and height. Body copy, roles and subject rules remain shared. All selected layouts must pass before the campaign directory is published. On failure the returned JSON includes the results of each job.
 
 Open `campaign.json` for the selected layouts, measurements, paths and feedback. Each named subdirectory contains the corresponding proofs, report, checks, assets, resolved source and a standalone `source.gsldesign` for reproducing that format. Supply the same profile and critic settings when reproducing a job.
 
