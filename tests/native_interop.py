@@ -176,6 +176,11 @@ class NativeInterop(unittest.TestCase):
                 element = ET.fromstring(native("svg", file)).find(".//{*}image")
                 self.assertEqual(element.get("preserveAspectRatio"), "xMidYMid slice")
                 self.assertEqual(base64.b64decode(element.get("href").split(",")[1]), image.read_bytes())
+            path.write_text(path.read_text().replace("fit: cover;", "fit: cover; crop-anchor: bottom-right;"))
+            gir.write_text(GSLProject.open(path).gir.to_json())
+            for file in (path, gir):
+                element = ET.fromstring(native("svg", file)).find(".//{*}image")
+                self.assertEqual(element.get("preserveAspectRatio"), "xMaxYMax slice")
             data = json.loads(gir.read_text())
             data["document"]["pages"][0]["layers"][0]["nodes"][0]["opacity"] = 2
             gir.write_text(json.dumps(data))

@@ -12,6 +12,7 @@ Supports:
 
 from __future__ import annotations
 
+from .image_layout import alignment, placement
 from ..typography import shaped, raster
 
 import math
@@ -34,36 +35,22 @@ from ..units import Length, mm_to_px_float, page_pixel_dimensions
 
 
 def _crop_and_resize(im: Image.Image, target_w: int, target_h: int, fit: str, anchor: str) -> Image.Image:
-    src_w, src_h = im.size
     if target_w <= 0 or target_h <= 0:
         return im
-    if fit == "fill":
-        return im.resize((target_w, target_h), Image.Resampling.LANCZOS)
-
-    src_ratio = src_w / src_h
-    tgt_ratio = target_w / target_h
-
+    left, top, w, h = placement(im.size, target_w, target_h, fit, anchor)
+    size = (target_w, target_h)
     if fit == "cover":
-        if src_ratio > tgt_ratio:
-            new_h = target_h
-            new_w = max(1, int(round(target_h * src_ratio)))
-        else:
-            new_w = target_w
-            new_h = max(1, int(round(target_w / src_ratio)))
-        resized = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        left = 0 if "left" in anchor else (new_w - target_w if "right" in anchor else (new_w - target_w) // 2)
-        top = 0 if "top" in anchor else (new_h - target_h if "bottom" in anchor else (new_h - target_h) // 2)
-        return resized.crop((left, top, left + target_w, top + target_h))
-
-    if src_ratio > tgt_ratio:
-        new_w = target_w
-        new_h = max(1, int(round(target_w / src_ratio)))
-    else:
-        new_h = target_h
-        new_w = max(1, int(round(target_h * src_ratio)))
-    resized = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
-    canvas = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
-    canvas.paste(resized, ((target_w - new_w) // 2, (target_h - new_h) // 2))
+        # Sample only the visible source area, even for extreme aspect ratios.
+        sx, sy = im.width / w, im.height / h
+        box = (max(0, -left * sx), max(0, -top * sy),
+               min(im.width, (target_w - left) * sx), min(im.height, (target_h - top) * sy))
+        return im.resize(size, Image.Resampling.LANCZOS, box=box)
+    resized = im.resize((max(1, round(w)), max(1, round(h))), Image.Resampling.LANCZOS)
+    if resized.size == size:
+        return resized
+    canvas = Image.new("RGBA", size)
+    ax, ay = alignment(anchor)
+    canvas.paste(resized, (round((target_w - resized.width) * ax), round((target_h - resized.height) * ay)))
     return canvas
 
 
@@ -420,7 +407,7 @@ def _draw_node(
                 if eff_op < 1.0:
                     alpha = fitted.getchannel("A").point(lambda a: int(round(a * eff_op)))
                     fitted.putalpha(alpha)
-                overlay.paste(fitted, (int(round(tx(node.x_mm))), int(round(ty(node.y_mm)))), fitted)
+                overlay.alpha_composite(fitted, (round(tx(node.x_mm)), round(ty(node.y_mm))))
     elif node.kind == "text" and shaped(node):
         raster(node, overlay, tx(node.x_mm), ty(node.y_mm), ppi, fill_rgba or (0, 0, 0, int(255 * eff_op)))
     elif node.kind == "text":

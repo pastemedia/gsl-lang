@@ -11,6 +11,7 @@ Preserves:
 
 from __future__ import annotations
 
+from .image_layout import placement
 from ..typography import shaped, outlines
 
 import hashlib
@@ -418,16 +419,13 @@ def _draw_node_pdf(
                         mask="auto",
                     )
             else:
-                c.drawImage(
-                    ImageReader(str(img_path)),
-                    x_pt,
-                    y_top_pt - h_pt,
-                    width=w_pt,
-                    height=h_pt,
-                    preserveAspectRatio=(node.fit != "fill"),
-                    anchor="c",
-                    mask="auto",
-                )
+                reader = ImageReader(str(img_path))
+                left, top, dw, dh = placement(reader.getSize(), w_pt, h_pt, node.fit, node.crop_anchor)
+                if node.fit == "cover":
+                    frame = c.beginPath()
+                    frame.rect(x_pt, y_top_pt - h_pt, w_pt, h_pt)
+                    c.clipPath(frame, stroke=0, fill=0)
+                c.drawImage(reader, x_pt + left, y_top_pt - top - dh, width=dw, height=dh, mask="auto")
     elif node.kind == "text" and shaped(node):
         if node.overflow == "clip" and w_pt > 0 and h_pt > 0:
             clip = c.beginPath()

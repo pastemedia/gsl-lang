@@ -31,3 +31,24 @@ pub(super) fn embed(node: &NodeAst, base: Option<&Path>) -> Result<String, Strin
         STANDARD.encode(bytes)
     ))
 }
+
+pub(super) fn aspect_ratio(node: &NodeAst) -> Result<String, String> {
+    let mode = match prop_val(node, "fit").unwrap_or("contain") {
+        "contain" => "meet",
+        "cover" => "slice",
+        "stretch" | "fill" => return Ok("none".into()),
+        _ => return Err(format!("Unsupported image fit on {}", node.id)),
+    };
+    let mut x = "Mid";
+    let mut y = "Mid";
+    for part in prop_val(node, "crop-anchor").unwrap_or("center").split('-') {
+        match part {
+            "left" => x = "Min",
+            "right" => x = "Max",
+            "top" => y = "Min",
+            "bottom" => y = "Max",
+            _ => (),
+        }
+    }
+    Ok(format!("x{x}Y{y} {mode}"))
+}

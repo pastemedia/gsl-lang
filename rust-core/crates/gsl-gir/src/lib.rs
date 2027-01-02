@@ -179,12 +179,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
     match n.kind.as_str() {
         "image" => {
             let href = images::embed(n, base)?;
-            let fit = match prop_val(n, "fit").unwrap_or("contain") {
-                "contain" => "xMidYMid meet",
-                "cover" => "xMidYMid slice",
-                "stretch" | "fill" => "none",
-                _ => return Err(format!("Unsupported image fit on {id}")),
-            };
+            let fit = images::aspect_ratio(n)?;
             out.push_str(&format!(r#"{indent}<image id="{id}" x="{x}" y="{y}" width="{w}" height="{h}" preserveAspectRatio="{fit}" href="{href}"{extra}/>
 "#));
         }

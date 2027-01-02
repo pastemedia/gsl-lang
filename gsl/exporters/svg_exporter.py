@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .image_layout import svg_aspect_ratio
 from ..typography import shaped, outlines
 
 import base64
@@ -140,7 +141,7 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         lines.append(f"{indent}</g>")
     elif node.kind == "image" and node.src:
         href = _embed_image_data_uri(base_dir, node.src)
-        par = "xMidYMid slice" if node.fit == "cover" else ("xMidYMid meet" if node.fit == "contain" else "none")
+        par = svg_aspect_ratio(node.fit, node.crop_anchor)
         lines.append(
             f'{indent}<image id="{escape(node.id)}" x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" '
             f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" preserveAspectRatio="{par}" '

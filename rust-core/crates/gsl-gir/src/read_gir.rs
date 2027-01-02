@@ -114,6 +114,10 @@ fn node(v: &Value) -> Result<NodeAst, String> {
                 .ok_or_else(|| format!("Missing image source on {}", v["id"]))?,
         ));
         props.push(field("fit", image["fit"].as_str().unwrap_or("contain")));
+        props.push(field(
+            "crop-anchor",
+            image["crop_anchor"].as_str().unwrap_or("center"),
+        ));
     }
     props.push(geometry(g)?);
     props.push(field(
