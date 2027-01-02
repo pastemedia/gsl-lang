@@ -35,6 +35,31 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_styled_columns_reading_order(self):
+        src = ROOT / "examples/adaptive/columns.gsl"
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "columns.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "ar", "--out", str(out))
+                else:
+                    doc = GIRDocument.from_json(GSLProject.open(src).gir.to_json())
+                    export_pdf(doc, out, language="ar", tagged=True, pdf_ua=bool(validator), ua_validator=validator)
+                frame = doc.pages[0].layers[0].nodes[0]
+                self.assertEqual(frame.w_mm, 128)
+                self.assertEqual([c.paragraph_direction for c in frame.children if c.paragraph_direction], ["rtl", "ltr"])
+                self.assertEqual("".join(c.reading_text for c in frame.children),
+                                 "في المكتبة\u2028قراءة القصص\u2028ورشة الكتابة\u2028لقاء مع الكاتب"
+                                 "\u2029At the library\u2028Story time\u2028Writing workshop\u2028Meet the author")
+                for lang, left, right in [("ar", 68, 128), ("en", 0, 60)]:
+                    parts = [c for c in frame.children if c.language == lang]
+                    self.assertEqual({c.y_mm for c in parts}, {0, 9, 18, 27})
+                    self.assertTrue(all(left <= c.x_mm and c.x_mm + c.w_mm <= right + .001 for c in parts))
+                self.assertIn("/StructTreeRoot", PdfReader(out).trailer["/Root"])
+
     def test_ambiguous_join_hanging_indent_and_link_description(self):
         src = ROOT / "examples/adaptive/guide.gsl"
         project = GSLProject.open(src)

@@ -726,14 +726,16 @@ class SemanticCompiler:
                 gn.text_columns = max(1, int(self.eval_number(decls["columns"].values[0], 1, 8, ast_node.name)))
             if "column-gap" in decls:
                 gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
-            if (composed
-                    and {"paginate", "next-frame", "auto-height", "columns", "heading-level", "footnote",
-                         "endnote", "cite", "toc", "index-list", "bibliography"} & decls.keys()):
-                reject(gn, "Paragraph composition needs a plain fixed text frame")
             spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
+            incompatible = {"paginate", "next-frame", "auto-height", "heading-level", "footnote",
+                            "endnote", "cite", "toc", "index-list", "bibliography"}
+            if not spans:
+                incompatible.add("columns")
+            if composed and incompatible & decls.keys():
+                reject(gn, "Paragraph composition needs a plain fixed text frame")
             if spans:
-                if {"hyphens", "wrap-around", "wrap-gap", "next-frame", "paginate", "columns"} & decls.keys():
-                    reject(gn, "Use spans in a single plain frame without content")
+                if {"hyphens", "wrap-around", "wrap-gap", "next-frame", "paginate"} & decls.keys():
+                    reject(gn, "Spans cannot use hyphenation, shape wrapping or threaded flow")
                 runs = []
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars)

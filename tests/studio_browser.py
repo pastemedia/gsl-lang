@@ -245,6 +245,16 @@ def exercise(page):
     expect(page.locator("#accessReview .accessFix", has_text="Fix arabic language")).to_have_count(0)
     page.keyboard.press("Escape")
 
+    page.select_option("#templateSelect", "Columns")
+    page.locator("#canvasFrame #arabic__0").wait_for()
+    page.select_option("#objectList", "programme")
+    page.click("#properties")
+    expect(page.locator('[name="columns"]')).to_have_value("2")
+    page.fill('[name="column-gap"]', "6mm")
+    save()
+    assert "column-gap: 6mm;" in editor.input_value()
+    assert "widows: 2;" in editor.input_value()
+
     page.select_option("#templateSelect", "Guide")
     page.locator("#canvasFrame #loop__1").wait_for()
     page.select_option("#objectList", "hours")

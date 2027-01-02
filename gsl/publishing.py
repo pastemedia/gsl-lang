@@ -473,7 +473,7 @@ def thread_frames(pages, compiler, numbered=False):
             if id(frame) not in top_level:
                 reject(frame, "Pagination requires a top-level text frame")
             continue
-        if not decl and ("widows" in fields or "orphans" in fields):
+        if not decl and not (frame.inline_direction and frame.text_columns > 1) and ("widows" in fields or "orphans" in fields):
             reject(frame, "Widows and orphans require next-frame")
         if frame.kind == "text":
             frames[frame.id] = frame
@@ -710,20 +710,74 @@ def _context_width(run, whole, start, end, direction):
     return abs(a - b), dict(text=whole, offset_mm=max(0., min(a, b)), width_mm=total), anchors
 
 
+def _column_starts(steps, paragraphs, gap, count, orphans=1, widows=1):
+    """Find the smallest height that can pack legal line ranges into count columns."""
+    if count == 1:
+        return [0]
+    ends = [0.]
+    legal = []
+    paragraph_starts = sorted(paragraphs)
+    first = 0
+    for i, step in enumerate(steps):
+        ends.append(ends[-1] + step + (gap if i in paragraphs else 0.))
+        if i + 1 in paragraphs or i + 1 == len(steps):
+            legal.extend(range(first + orphans, i + 2 - widows))
+            legal.append(i + 1)
+            first = i + 1
+
+    def pack(height):
+        starts = []
+        start = 0
+        for _ in range(count):
+            starts.append(start)
+            limit = ends[start] + (gap if start in paragraphs else 0.) + height
+            cut = bisect_right(legal, limit + 1e-9, key=ends.__getitem__)
+            if not cut or legal[cut - 1] <= start:
+                return None
+            end = legal[cut - 1]
+            if end == len(steps):
+                return starts
+            # A middle column within one paragraph must satisfy both minima.
+            first = paragraph_starts[bisect_right(paragraph_starts, end) - 1]
+            if first < start and end - start < max(orphans, widows):
+                return None
+            start = end
+        return None
+
+    low, high = max(steps), ends[-1]
+    for _ in range(48):
+        mid = (low + high) / 2
+        if pack(mid):
+            high = mid
+        else:
+            low = mid
+    return pack(high)
+
+
 def inline(node, runs, compiler):
     """Lay out styled fragments on common baselines, preserving logical order."""
     from .typography import is_rtl
-    if node.content or node.text_columns > 1:
-        reject(node, "Use spans in a single plain frame without content")
+    if node.content:
+        reject(node, "Use spans without frame content")
     import regex
     from .composition import length
     fields = compiler.layout_fields[id(node)]
+    count = node.text_columns
+    if "columns" in fields:
+        values = fields["columns"].values
+        if (len(values) != 1 or not isinstance(values[0], NumberValue) or values[0].unit
+                or not values[0].raw.isdecimal() or not 1 <= values[0].value <= 8):
+            reject(node, "Expected 1 to 8 columns")
+    gutter = node.column_gap_mm
+    measure = (node.w_mm - gutter * (count - 1)) / count
+    if gutter < 0 or (count > 1 and measure <= 0):
+        reject(node, "Invalid column width or gap")
     indent = length(compiler, node, fields, "first-line-indent")
     hanging = length(compiler, node, fields, "hanging-indent")
     paragraph_gap = length(compiler, node, fields, "paragraph-gap")
     grid = length(compiler, node, fields, "baseline-grid")
     largest = max([node.font_size_pt] + [run.font_size_pt for run in runs])
-    if max(indent, hanging) and max(indent, hanging) >= node.w_mm:
+    if max(indent, hanging) and max(indent, hanging) >= measure:
         reject(node, "Paragraph indents must fit the frame")
     if "baseline-grid" in fields:
         if grid <= 0 or grid + 1e-9 < largest * 25.4 / 72:
@@ -811,7 +865,7 @@ def inline(node, runs, compiler):
             if space or start in breaks:
                 word_start = len(lines[-1])
             inset = indent if len(lines) - 1 in paragraph_lines else hanging
-            if node.w_mm and word_start and used + space + width > node.w_mm - inset:
+            if measure and word_start and used + space + width > measure - inset:
                 # A change of style inside a word does not create a break.
                 wrapped.add(len(lines) - 1)
                 carry = lines[-1][word_start:]
@@ -826,18 +880,25 @@ def inline(node, runs, compiler):
             used, space = used + space + width, 0.
             pending = ""
     node.kind, node.fill = "group", None
-    y = 0.
+    steps = [grid or max((line_mm(r) for r, *_ in line), default=line_mm(node)) for line in lines]
+    starts = set(_column_starts(steps, paragraph_lines, paragraph_gap, count, **paragraph_limits(node, compiler)))
+    column = -1
+    y = used_height = 0.
     paragraph_start = None
     for i, line in enumerate(lines):
+        if i in starts:
+            y = 0.
+            column += 1
+            offset_x = (count - 1 - column if paragraph_lines[0] else column) * (measure + gutter)
         if i in paragraph_lines:
-            if i:
+            if i not in starts:
                 y += paragraph_gap
             rtl = paragraph_lines[i]
             paragraph_start = "rtl" if rtl else "ltr"
         inset = indent if i in paragraph_lines else hanging
         size = largest if grid else max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
         extent = sum(gap + width for _, _, gap, width, *_ in line)
-        spare = max(0., node.w_mm - inset - extent)
+        spare = max(0., measure - inset - extent)
         shift = spare * {"center": .5, "right": 1, "start": rtl, "justify": rtl, "end": not rtl}.get(node.text_align, 0)
         gaps = sum(part[2] > 0 for part in line[1:])
         if i in wrapped and node.text_align == "justify" and gaps:
@@ -851,7 +912,7 @@ def inline(node, runs, compiler):
             if len(node.children) >= 50000:
                 reject(node, "Too many inline fragments")
             fragment = replace(run, id=f"{run.id}__{len(node.children)}", content=word,
-                               x_mm=x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[len(node.children)],
+                               x_mm=offset_x + x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72 + shifts[len(node.children)],
                                w_mm=0., h_mm=0., text_align="left", reading_text=reading,
                                shape_context=context, paragraph_direction=paragraph_start,
                                direction="rtl" if is_rtl(direction, context["text"] if context else word) else "ltr")
@@ -859,10 +920,11 @@ def inline(node, runs, compiler):
             compiler._layout_text_node(fragment)
             fragment.w_mm = width
             node.children.append(fragment)
-        y += grid or max((line_mm(r) for r, *_ in line), default=line_mm(node))
+        y += steps[i]
+        used_height = max(used_height, y)
     if node.children:
         node.children[-1].reading_text += pending
-    if node.h_mm and y > node.h_mm and node.overflow == "error":
+    if node.h_mm and used_height > node.h_mm + 1e-9 and node.overflow == "error":
         reject(node, "Styled text exceeds its frame")
     if not node.h_mm:
-        node.h_mm = y
+        node.h_mm = used_height

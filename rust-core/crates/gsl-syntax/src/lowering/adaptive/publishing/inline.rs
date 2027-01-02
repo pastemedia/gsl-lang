@@ -97,9 +97,92 @@ fn positions(line: &[Piece], rtl: bool) -> Vec<f64> {
     xs
 }
 
+// Prefix heights include paragraph gaps. Exclude the leading gap of each
+// column and search for the smallest height that fits all legal ranges.
+fn column_starts(
+    steps: &[f64],
+    paragraphs: &HashMap<usize, bool>,
+    gap: f64,
+    count: usize,
+    [orphans, widows]: [usize; 2],
+) -> Vec<usize> {
+    if count == 1 {
+        return vec![0];
+    }
+    let mut ends = vec![0.];
+    let mut legal = Vec::new();
+    let mut paragraph_starts = Vec::new();
+    let mut first = 0usize;
+    for (i, step) in steps.iter().enumerate() {
+        ends.push(ends[i] + step + if paragraphs.contains_key(&i) { gap } else { 0. });
+        if i + 1 == steps.len() || paragraphs.contains_key(&(i + 1)) {
+            paragraph_starts.push(first);
+            legal.extend(first.saturating_add(orphans)..(i + 2).saturating_sub(widows));
+            legal.push(i + 1);
+            first = i + 1;
+        }
+    }
+    let pack = |height: f64| {
+        let mut starts = Vec::new();
+        let mut start = 0;
+        for _ in 0..count {
+            starts.push(start);
+            let limit = ends[start]
+                + height
+                + if paragraphs.contains_key(&start) {
+                    gap
+                } else {
+                    0.
+                };
+            let cut = legal.partition_point(|&end| ends[end] <= limit + 1e-9);
+            let end = *legal.get(cut.checked_sub(1)?)?;
+            if end == steps.len() {
+                return Some(starts);
+            }
+            // A middle column within one paragraph must satisfy both minima.
+            let first = paragraph_starts[paragraph_starts.partition_point(|&i| i <= end) - 1];
+            if end <= start || (first < start && end - start < orphans.max(widows)) {
+                return None;
+            }
+            start = end;
+        }
+        None
+    };
+    let mut low = steps.iter().copied().fold(0., f64::max);
+    let mut high = ends[steps.len()];
+    for _ in 0..48 {
+        let mid = (low + high) / 2.;
+        if pack(mid).is_some() {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    pack(high).unwrap_or_else(|| vec![0])
+}
+
 impl Composer {
     pub(super) fn inline(&mut self, n: &mut NodeAst) -> Result<(), String> {
-        let [w, h] = dimensions(n)?;
+        let [frame_width, h] = dimensions(n)?;
+        let count = get(&n.props, "columns")
+            .unwrap_or("1")
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=8).contains(n))
+            .ok_or("Expected 1 to 8 columns")?;
+        let gutter = composition::nonnegative(get(&n.props, "column-gap").unwrap_or("4mm"))?;
+        let w = (frame_width - gutter * (count - 1) as f64) / count as f64;
+        if count > 1 && w <= 0. {
+            return Err("Invalid column width or gap".into());
+        }
+        if count == 1
+            && ["widows", "orphans"]
+                .iter()
+                .any(|k| get(&n.props, k).is_some())
+        {
+            return Err("Styled paragraph limits require multiple columns".into());
+        }
+        let limits = minima(n)?;
         let value = |key| composition::nonnegative(get(&n.props, key).unwrap_or("0mm"));
         let indent = value("first-line-indent")?;
         let hanging = value("hanging-indent")?;
@@ -362,13 +445,38 @@ impl Composer {
             let end = paragraph_lines.get(i + 1).map_or(story.len(), |p| p.1);
             paragraphs.insert(line, crate::is_rtl(direction, &story[start..end]));
         }
+        let default_step = metrics(n)?.1;
+        let steps: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                grid.unwrap_or_else(|| {
+                    line.iter()
+                        .map(|r| r.step)
+                        .reduce(f64::max)
+                        .unwrap_or(default_step)
+                })
+            })
+            .collect();
+        let starts = column_starts(&steps, &paragraphs, paragraph_gap, count, limits);
+        let mut used_height = 0_f64;
+        let mut offset_x = 0.;
         let mut rtl = paragraphs[&0];
         let mut paragraph_start = None;
         let mut y = 0.;
         let justify = get(&n.props, "text-align") == Some("justify");
         for (i, mut line) in lines.into_iter().enumerate() {
+            let new_column = starts.binary_search(&i);
+            if let Ok(column) = new_column {
+                y = 0.;
+                let physical = if paragraphs[&0] {
+                    count - 1 - column
+                } else {
+                    column
+                };
+                offset_x = physical as f64 * (w + gutter);
+            }
             if let Some(&base) = paragraphs.get(&i) {
-                if i > 0 {
+                if new_column.is_err() {
                     y += paragraph_gap;
                 }
                 rtl = base;
@@ -391,11 +499,6 @@ impl Composer {
             } else {
                 line.iter().map(|r| r.size).fold(0., f64::max)
             };
-            let height = line
-                .iter()
-                .map(|r| r.step)
-                .reduce(f64::max)
-                .unwrap_or(metrics(n)?.1);
             let spare = (w - inset - line.iter().map(|r| r.gap + r.width).sum::<f64>()).max(0.);
             let gaps = line.iter().skip(1).filter(|r| r.gap > 0.).count();
             let shift = if justify && wrapped.contains(&i) && gaps > 0 {
@@ -417,13 +520,14 @@ impl Composer {
                     "at",
                     format!(
                         "{}mm {}mm",
-                        x + shift,
+                        offset_x + x + shift,
                         y + (max - part.size) * 0.85 + part.dy
                     ),
                 );
                 n.children.push(part.node);
             }
-            y += grid.unwrap_or(height);
+            y += steps[i];
+            used_height = used_height.max(y);
         }
         if let Some(last) = n.children.last_mut() {
             let text = format!(
@@ -432,7 +536,7 @@ impl Composer {
             );
             set(&mut last.props, "@reading", text);
         }
-        check_height(n, h, y)?;
+        check_height(n, h, used_height)?;
         n.props.retain(|p| {
             !matches!(
                 p.key.as_str(),
@@ -448,7 +552,7 @@ impl Composer {
             "@inline",
             if paragraphs[&0] { "rtl" } else { "ltr" }.into(),
         );
-        finish_group(n, w, h, y);
+        finish_group(n, frame_width, h, used_height);
         Ok(())
     }
 }
@@ -456,6 +560,20 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn balanced_columns_respect_paragraph_limits_and_heights() {
+        let one = HashMap::from([(0, false)]);
+        assert_eq!(column_starts(&[1.; 5], &one, 0., 2, [2, 3]), [0, 2]);
+        assert_eq!(column_starts(&[1.; 5], &one, 0., 2, [3, 3]), [0]);
+        assert_eq!(column_starts(&[1.; 7], &one, 0., 3, [2, 2]), [0, 3, 5]);
+        assert_eq!(
+            column_starts(&[6., 2., 2., 2.], &one, 0., 2, [1, 1]),
+            [0, 1]
+        );
+        let two = HashMap::from([(0, true), (2, false)]);
+        assert_eq!(column_starts(&[1.; 5], &two, 9., 2, [2, 2]), [0, 2]);
+    }
 
     #[test]
     fn joining_respects_marks_and_non_joiners() {

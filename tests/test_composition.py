@@ -19,6 +19,17 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_styled_column_limits(self):
+        from gsl.publishing import _column_starts
+        self.assertEqual(_column_starts([1]*5, {0: False}, 0, 2, 2, 3), [0, 2])
+        self.assertEqual(_column_starts([1]*5, {0: False}, 0, 2, 3, 3), [0])
+        self.assertEqual(_column_starts([1]*7, {0: False}, 0, 3, 2, 2), [0, 3, 5])
+        self.assertEqual(_column_starts([6, 2, 2, 2], {0: False}, 0, 2), [0, 1])
+        for fields in ("columns:2;column-gap:60mm", "columns:2;widows:0", "columns:1.5",
+                       "columns:2;first-line-indent:29mm", "columns:2;column-gap:-1mm"):
+            with self.subTest(fields=fields), self.assertRaises(GSLError):
+                project(f'text t {{ size:60mm 40mm; {fields}; span a {{content:"x";}} }}').compile(True)
+
     def test_joining_stroke_with_overlapping_contours(self):
         from gsl.publishing import _stroke_candidates, _join_shift
         stroke = [(-.1, 1), (.02, -1)]

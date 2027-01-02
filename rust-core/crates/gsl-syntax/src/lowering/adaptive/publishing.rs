@@ -355,6 +355,7 @@ impl Composer {
         }
         if !linked
             && !paginate
+            && (n.children.is_empty() || get(&n.props, "columns").is_none())
             && ["widows", "orphans"]
                 .iter()
                 .any(|k| get(&n.props, k).is_some())
@@ -369,7 +370,6 @@ impl Composer {
         }
         if !n.children.is_empty() {
             if !content(n).is_empty()
-                || columns.is_some()
                 || linked
                 || paginate
                 || n.props

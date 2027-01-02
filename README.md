@@ -100,6 +100,8 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 ### Bidirectional text and accessibility
 
+Open [Columns](examples/adaptive/columns.gsl) in Studio to edit a bilingual story with balanced columns, styled spans, a baseline grid and widow and orphan limits.
+
 Open [Guide](examples/adaptive/guide.gsl) in Studio to inspect the loop in نهار, English and Arabic hanging indents and a tagged PDF link description.
 
 Try [Accents](examples/adaptive/accents.gsl) for Arabic joins beside vowel marks, direction-aware first-line indents and a multilingual baseline grid. Studio’s **Accessibility** panel can flag text whose script differs from its language tag.

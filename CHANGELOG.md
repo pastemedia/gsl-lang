@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Balanced multilingual styled spans across columns in Rust and Python. Studio now edits the count and gap while preserving widow and orphan limits.
 - Matched ambiguous cursive strokes across adjacent glyphs in Rust and Python and added direction-aware `hanging-indent` for plain and styled text.
 - Added `link-description` for tagged PDF annotations, Studio fixes for generic links and strict checks for invisible or unbalanced descriptions.
 - Improved cursive joining around vowel marks and overlapping outlines. Styled frames now support direction-aware indents, paragraph gaps and baseline grids.

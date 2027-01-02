@@ -424,8 +424,11 @@ const advanced = (() => {
       const mode = raw(b, "paginate") === "true" ? "Automatic" : b.props["next-frame"] ? "Linked" : "Single";
       const target = raw(b, "next-frame");
       const shapes = children(parent(b)).filter((s) => ["rect", "image", "ellipse", "circle", "path"].includes(s.kind));
+      const styled = children(b).some((s) => s.kind === "span");
       const measures = ["baseline-grid", "paragraph-gap", "first-line-indent", "hanging-indent", "wrap-gap"];
+      if (styled) measures.push("column-gap");
       const fields = [
+        ...(styled ? [["columns", "Columns", "number", raw(b, "columns") || 1, 1, 8]] : []),
         ["direction", "Text direction", ["", "auto", "rtl", "ltr"], raw(b, "direction")],
         ["language", "Text language (auto defaults to en-US)",
           [...new Set(["", "en-US", "en-GB", "ar", "he", "fa", "ur", "fr", "es", "it", "hi", "bn", raw(b, "language").slice(1, -1)])],
@@ -444,6 +447,10 @@ const advanced = (() => {
       return options("Story settings", fields, (v) => {
         requireThat(v.mode !== "Linked" || v.next, "Choose a destination frame.");
         const changes = [];
+        const limits = v.mode !== "Single" || (styled && Number(v.columns) > 1);
+        if (styled && v.columns !== (raw(b, "columns") || "1")) {
+          changes.push(prop(b, "columns", v.columns === "1" ? null : v.columns));
+        }
         if (b.props.href && v["link-description"] !== raw(b, "link-description").slice(1, -1)) {
           const label = v["link-description"].trim();
           changes.push(prop(b, "link-description", label ? linkDescription(label) : null));
@@ -464,8 +471,8 @@ const advanced = (() => {
           ["index-term", v.term.trim() ? quote(v.term.trim()) : null],
           ["paginate", v.mode === "Automatic" ? "true" : null],
           ["next-frame", v.mode === "Linked" ? v.next : null],
-          ["widows", v.mode !== "Single" && v.widows !== "1" ? v.widows : null],
-          ["orphans", v.mode !== "Single" && v.orphans !== "1" ? v.orphans : null],
+          ["widows", limits && v.widows !== "1" ? v.widows : null],
+          ["orphans", limits && v.orphans !== "1" ? v.orphans : null],
         ]) {
           if (val !== null || b.props[key]) changes.push(prop(b, key, val));
         }
