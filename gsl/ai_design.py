@@ -383,7 +383,7 @@ def _node_contains(outer: GIRNode, x: float, y: float) -> bool:
     return (outer.x_mm <= x <= outer.x_mm + outer.w_mm) and (outer.y_mm <= y <= outer.y_mm + outer.h_mm)
 
 
-def critique_gir(gir: GIRDocument) -> Dict[str, Any]:
+def critique_gir(gir: GIRDocument, *, measured=frozenset()) -> Dict[str, Any]:
     """Audit a compiled GIRDocument for graphic design quality, accessibility, and print readiness."""
     findings: List[Dict[str, Any]] = []
     suggested_patches: List[Dict[str, Any]] = []
@@ -453,6 +453,8 @@ def critique_gir(gir: GIRDocument) -> Dict[str, Any]:
                             "message": f"Text '{node.id}' encroaches on the {page.safe_inset_mm}mm safe margin.",
                         })
 
+                if (page.id, node.id) in measured:
+                    continue
                 # WCAG contrast against topmost underlying rect
                 bg_rgb = (255, 255, 255)
                 cx = node.x_mm + max(0.0, node.w_mm) / 2.0

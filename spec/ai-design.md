@@ -17,14 +17,14 @@ Act as the designer and production artist. Turn my request into original, editab
 Save the following as `brief.gslbrief`. A brief is separate from the artwork. Read it with the Python CLI's `review --brief` option.
 
 ```gsl
-@brief "A restrained graphic invitation for a modern gallery." {
+@brief "Design a modern gallery invitation with bold geometric forms, a warm paper background and a clear date. Use only the supplied copy." {
   size: 148mm 105mm;
-  pages: 1;
   bleed: 3mm;
   safe-inset: 8mm;
   min-font-size: 11pt;
   left-of: front event date 5mm;
   above: beam event 3mm;
+  contrast: front title 4.5;
   copy: "FORM / FIELD" "12 OCTOBER" "OPEN STUDIOS";
 }
 ```
@@ -81,6 +81,20 @@ gsl export art.gsl --format pdf --bleed --out invitation.pdf
 Exactly one quoted intent and a two-dimensional positive `size` in mm are required. Optional `pages` defaults to one. Each page must match the trim. Optional `bleed` and `safe-inset` are minima in mm and default to zero. The inset applies to visible text frame bounds on all four sides. Optional `min-font-size` defaults to 1pt. Optional `copy` lists exact strings, one per rendered text node, including repeated instances. Use it for discrete fields such as a phone number. Check flowing stories and styled spans separately because they can split into multiple rendered nodes.
 
 A passing report means the measured checks passed. Free-form intent, additional copy, rotations, clipping, occlusion, and actual contrast over complex backgrounds need visual review. Advisory findings use heuristics and do not block a pass. A declared bleed does not prove that artwork reaches its edge. Check the exported PDF with bleed.
+
+## Check text against the rendered page
+
+Add `contrast: title 4.5;` inside the brief to require a 4.5:1 contrast ratio for a named text node. Qualify the ID with its page when needed, as in `contrast: front title 4.5;`. Repeat for other text. Values range from 1 to 21. Use the rendered text ID for each styled fragment. Each check requires additional page renders, so start with critical copy over images, gradients or other artwork.
+
+Python review compares the final page with a render that omits the target text. It samples the interiors of letters using an opaque mask, preserving rotations and group clips. This also catches later objects obscuring the text. The check works without saving preview files.
+
+- `GSL-VIS-001` means the selector did not resolve to exactly one visible text node.
+- `GSL-VIS-002` means the 1200 px preview had no nearly opaque letter interiors to measure. Inspect size, position and clipping.
+- `GSL-VIS-003` means more than 5% of sampled pixels fell below the requested ratio. The JSON `contrast` array gives the minimum ratio, sample counts and `problem_box_mm` as left, top, right and bottom from the trim origin.
+
+For a failure, review tests the first four approved palette colors, or black and white without a palette. It returns `suggested_fill` only when a rerender passes. Apply the change to the authored source, then review again. If no candidate works, try relocating the text or adding a solid backing. Review never modifies the source itself.
+
+The 95% threshold is a design heuristic. Inspect the proof for missing letters, clipped text and small regions of low contrast. This check cannot certify accessibility or simulate printed ink and paper.
 
 ## Reuse brand tokens
 

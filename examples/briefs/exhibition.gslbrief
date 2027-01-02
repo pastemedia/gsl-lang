@@ -5,5 +5,6 @@
   min-font-size: 11pt;
   left-of: front event date 5mm;
   above: beam event 3mm;
+  contrast: front title 4.5;
   copy: "FORM / FIELD" "12 OCTOBER" "OPEN STUDIOS";
 }

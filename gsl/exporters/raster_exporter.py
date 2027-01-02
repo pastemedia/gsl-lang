@@ -336,6 +336,25 @@ def _draw_node(
         canvas.alpha_composite(overlay)
 
 
+def page_image(page: GIRPage, base_dir: str, ppi: float, include_bleed: bool = False) -> Image.Image:
+    """Paint a page on white for raster export or in-memory visual measurements."""
+    box = page.bleed_box if include_bleed else page.trim_box
+
+    px_w, px_h = page_pixel_dimensions(box.w_mm, box.h_mm, ppi)
+    canvas = Image.new("RGBA", (px_w, px_h), (255, 255, 255, 255))
+
+    for layer in display_list(page):
+        layer_img = Image.new("RGBA", (px_w, px_h), (0, 0, 0, 0))
+        for node in layer.nodes:
+            _draw_node(layer_img, node, base_dir, box.x_mm, box.y_mm, ppi, layer.opacity)
+        if layer.blend and layer.blend != "normal":
+            canvas = _composite_blend(canvas, layer_img, layer.blend)
+        else:
+            canvas.alpha_composite(layer_img)
+
+    return canvas
+
+
 def render_raster(
     gir: GIRDocument,
     out_path: str | Path,
@@ -356,20 +375,8 @@ def render_raster(
         diagnostics.extend(notices)
     if errors:
         raise GSLError(errors, ExitCode.PREFLIGHT_FAILURE)
-    box = page.bleed_box if include_bleed else page.trim_box
-
-    px_w, px_h = page_pixel_dimensions(box.w_mm, box.h_mm, use_ppi)
-    canvas = Image.new("RGBA", (px_w, px_h), (255, 255, 255, 255))
-
-    for layer in display_list(page):
-        layer_img = Image.new("RGBA", (px_w, px_h), (0, 0, 0, 0))
-        for node in layer.nodes:
-            _draw_node(layer_img, node, gir.base_dir, box.x_mm, box.y_mm, use_ppi, layer.opacity)
-        if layer.blend and layer.blend != "normal":
-            canvas = _composite_blend(canvas, layer_img, layer.blend)
-        else:
-            canvas.alpha_composite(layer_img)
-
+    canvas = page_image(page, gir.base_dir, use_ppi, include_bleed)
+    px_w, px_h = canvas.size
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -389,6 +396,7 @@ def render_raster(
         with TemporaryDirectory(dir=out.parent) as folder:
             candidate = Path(folder) / "candidate"
             save(candidate)
+            box = page.bleed_box if include_bleed else page.trim_box
             verify_raster_codes(candidate, page, box, use_ppi)
             candidate.replace(out)
     else:

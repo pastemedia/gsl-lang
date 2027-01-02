@@ -7,6 +7,7 @@ from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringVa
 from .diagnostics import Diagnostic, GSLError
 from .display import node_frames
 from .spacing import Frame, Spacing, spacing_issues
+from .visual import Contrast, check_contrast
 from .parser import parse_source
 from .preflight import run_preflight
 
@@ -22,6 +23,7 @@ class Brief:
     pages: int
     bleed: float
     spacing: tuple[Spacing, ...] = ()
+    contrast: tuple[Contrast, ...] = ()
 
 
 def read_brief(path: Path) -> Brief:
@@ -45,7 +47,17 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
         reject("Give @brief a nonempty quoted design intent", block)
     props = {}
     rules = []
+    contrasts = []
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name == "contrast":
+            values = decl.values
+            if (len(values) not in (2, 3) or not all(isinstance(v, IdentValue) for v in values[:-1])
+                    or not isinstance(values[-1], NumberValue) or values[-1].unit
+                    or not 1 <= values[-1].value <= 21):
+                reject("Expected contrast with an optional page ID, text ID and ratio from 1 to 21", decl)
+            contrasts.append(Contrast(values[0].name if len(values) == 3 else None,
+                                      values[-2].name, values[-1].value, decl.span))
+            continue
         if isinstance(decl, Declaration) and decl.name in {"clearance", "above", "left-of"}:
             values = decl.values
             if (len(values) not in (3, 4) or not all(isinstance(v, IdentValue) for v in values[:-1])
@@ -59,7 +71,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                                  first.name, second.name, gap.value, decl.span))
             continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, clearance, above or left-of", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, contrast, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values
@@ -87,10 +99,11 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     copy = props.get("copy", [])
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
-    return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed, tuple(rules))
+    return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
+                 tuple(rules), tuple(contrasts))
 
 
-def check_brief(brief, gir, *, report=None):
+def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
     if report is None:
         report = run_preflight(gir)
     issues = [*report.errors, *report.warnings]
@@ -128,6 +141,16 @@ def check_brief(brief, gir, *, report=None):
             if margin < brief.inset - .001:
                 error("004", f"Keep text frame at least {brief.inset:g}mm inside trim (now {margin:g}mm)", node)
     issues.extend(spacing_issues(brief.spacing, pages))
+    if brief.contrast:
+        try:
+            results, errors = check_contrast(gir, brief.contrast, palette)
+            issues.extend(errors)
+            if measurements is not None:
+                measurements.extend(results)
+        except GSLError as exc:
+            issues.extend(exc.diagnostics)
+        except OSError as exc:
+            issues.append(Diagnostic("GSL-REVIEW-001", "error", str(exc)))
     for required in brief.copy:
         if required not in copy:
             error("005", f"Missing exact text frame {required!r}")
@@ -144,7 +167,9 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
     brief = read_brief(brief_path) if brief_path else None
     profile = read_profile(profile_path) if profile_path else None
     report = run_preflight(gir, **(preflight_options(profile) if profile else {}))
-    issues = check_brief(brief, gir, report=report) if brief else report.errors + report.warnings
+    measurements = []
+    issues = check_brief(brief, gir, report=report, measurements=measurements,
+                         palette=(profile or {}).get("allowed_colors")) if brief else report.errors + report.warnings
     issues = [*diagnostics, *issues]
     pages = []
     try:
@@ -166,6 +191,7 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
         "intent": brief.intent if brief else None,
         "profile": profile,
         "pages": pages,
+        "contrast": measurements,
         "diagnostics": [d.to_dict() for d in issues],
-        "advisory": critique_gir(gir)["findings"],
+        "advisory": critique_gir(gir, measured={(m["page"], m["node_id"]) for m in measurements})["findings"],
     }
