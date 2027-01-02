@@ -1,6 +1,9 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added automatic tables of contents, final page numbering and page references in Rust and Python.
+- Added visual typography editing in Rust Studio and a Contents template.
+- Added parallel chunk rendering with `batch --jobs`, ordered filenames and staged output.
 - Added automatic pagination for fixed story frames in Rust and Python, including widow and orphan controls.
 - Rust Studio supports frame resizing, page alignment and combined size and position edits with undo.
 - Added chunked Rust batch PDF export with per-part preflight and publication to a new directory after all records pass.

@@ -87,6 +87,12 @@ class Layout(unittest.TestCase):
 
 
 class Publishing(unittest.TestCase):
+    def test_navigation_validation(self):
+        for setting in ("page-ref: missing;", "heading-level: 0;", "page-number: odd;",
+                        "page-number: both; paginate: true;", 'toc: true; content: "manual";'):
+            with self.subTest(setting=setting), self.assertRaises(GSLError):
+                compile_nodes(f"text t {{ size: 45mm 20mm; {setting} }}")
+
     def test_paginate(self):
         source = ART.with_name("paginate.gsl").read_text()
         pages = GSLProject(source).compile(True).pages

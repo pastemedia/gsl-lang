@@ -77,6 +77,7 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
     let mut result = json!({"ok":true,"document_id":doc.id,"pages":doc.pages.len(),"page":index,
         "page_id":page.id,"variants":variants,"warnings":[],"revision":gir["source_hash"],"svg":svg,
         "editable":positions.iter().filter_map(|(id,g)|g.at.is_some().then_some(id)).collect::<Vec<_>>(),
+        "typography":positions.iter().filter(|(_,g)|!g.typography.is_empty()).map(|(id,g)|(id.clone(),json!(g.typography.keys().collect::<Vec<_>>()))).collect::<serde_json::Map<_,_>>(),
         "resizable":positions.iter().filter_map(|(id,g)|g.size.is_some().then_some(id)).collect::<Vec<_>>(),"gir":gir});
     if patch {
         result["source"] = json!(source)
@@ -208,7 +209,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
             _ => return Err(format!("Unexpected Studio option {arg}").into()),
         }
     }
-    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
+    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
         "Workshop pass":include_str!("../../../../examples/vdp_certificates/pass.gsl"),
         "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
@@ -257,6 +258,31 @@ mod tests {
         assert_eq!(journal["editable"], json!(["continuation"]));
         assert!(compile(&json!({"source":JOURNAL,"page":2}), false, None).is_err());
         assert!(compile(&json!({"source":MOTION,"time":-1}), false, None).is_err());
+    }
+
+    #[test]
+    fn edit_text_preserves_comments_and_expressions() {
+        let src = r#"@version 0.8; document d {page p {text t {content:"Été";font-family:"Noto Sans"; // keep
+            size:40mm 20mm; font-size:calc(10pt + 2pt);}}}"#;
+        let initial = compile(&json!({"source":src}), false, None).unwrap();
+        let mut body = json!({"source":src,"expected_revision":initial["revision"],"patches":[
+            {"op":"set-prop","node_id":"t","property":"font-family","value":"DejaVu Serif"},
+            {"op":"set-prop","node_id":"t","property":"text-align","value":"right"}]});
+        let result = compile(&body, true, None).unwrap();
+        let updated = result["source"].as_str().unwrap();
+        assert!(updated.contains("font-family:\"DejaVu Serif\"; // keep"));
+        assert!(updated.contains("text-align: right;"));
+        assert!(updated.contains("calc(10pt + 2pt)"));
+        for (key, value) in [
+            ("font-family", "x\";size:10mm 10mm;"),
+            ("font-size", "14pt"),
+            ("line-height", "NaN"),
+            ("text-align", "right"),
+        ] {
+            body["patches"][0]["property"] = json!(key);
+            body["patches"][0]["value"] = json!(value);
+            assert!(compile(&body, true, None).is_err(), "{key}");
+        }
     }
 
     #[test]

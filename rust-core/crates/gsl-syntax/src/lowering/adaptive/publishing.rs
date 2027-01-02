@@ -1,5 +1,6 @@
 //! Measure in a 128-unit em, matching the SVG outline renderer. Line offsets
 //! are UTF-8 byte indices into the original story, including paragraph breaks.
+pub(super) mod navigation;
 use super::{get, length, pair, set, DocumentAst, NodeAst};
 use cosmic_text::{
     Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
@@ -459,6 +460,7 @@ impl Composer {
                     }
                 }
             }
+            navigation::repeat_numbers(&page, &mut extra);
             pages.push(page);
             pages.extend(extra);
         }
@@ -468,6 +470,7 @@ impl Composer {
 
     pub(super) fn stories(&mut self, doc: &mut DocumentAst) -> Result<(), String> {
         self.paginate(doc)?;
+        navigation::resolve(doc)?;
         let mut frames = HashMap::new();
         let mut links = HashMap::new();
         let mut incoming = HashSet::new();

@@ -195,6 +195,10 @@
   #objectPanel { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); font-size:12px; }
   #objectPanel input { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; width:82px; padding:6px; }
   #objectList { max-width:180px; }
+  #typePanel { display:flex; flex:1 0 100%; gap:8px; align-items:center; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:8px; }
+  #typePanel input { width:64px; }
+  #typePanel #typeFamily { width:130px; }
+  #typePanel :disabled { opacity:0.55; }
   #objectSize { color:var(--muted); }
   .canvas-frame .inspected { outline:2px dashed #0284c7; outline-offset:2px; }
   .rust .canvas-frame svg { touch-action: none; }
@@ -318,6 +322,15 @@
       </select>
       <button class="primary" id="moveObject">Apply</button>
       <output id="objectSize"></output>
+      <div id="typePanel" role="group" aria-label="Typography" hidden>
+        <label>Family <input id="typeFamily" data-key="font-family" list="fontNames" required></label>
+        <datalist id="fontNames"><option>Noto Sans</option><option>Noto Serif</option><option>DejaVu Sans</option><option>DejaVu Serif</option><option>Liberation Sans</option></datalist>
+        <label>Size (pt) <input data-key="font-size" type="number" min="0.1" max="1000" step="any" required></label>
+        <label>Weight <input data-key="font-weight" type="number" min="100" max="900" required></label>
+        <label>Line height <input data-key="line-height" type="number" min="0.5" max="5" step="any" required></label>
+        <label>Tracking (pt) <input data-key="letter-spacing" type="number" min="-100" max="100" step="any" required></label>
+        <label>Align <select data-key="text-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+      </div>
     </form>
     <div id="previewWrap" class="preview-wrap">
       <div id="canvasFrame" class="canvas-frame"></div>
@@ -1261,7 +1274,7 @@ async function compileViaServerOrOffline() {
           page.layers.forEach(l => l.nodes.forEach(indexFrame));
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
-          if (nativeStudio) listObjects(page, j.resizable);
+          if (nativeStudio) listObjects(page, j.resizable, j.typography);
           girOut.textContent = JSON.stringify(j.gir, null, 2);
           const doc = j.gir && j.gir.document ? j.gir.document : null;
           if (doc && doc.size_mm) {
@@ -1480,6 +1493,24 @@ function resizeHandle(frame) {
     active = false;
   };
 }
+const typePanel = document.getElementById("typePanel");
+const typeFields = [...typePanel.querySelectorAll("[data-key]")];
+const textStyles = new Map();
+let typeKeys = {};
+function showType(id) {
+  const text = textStyles.get(id);
+  const keys = Object.hasOwn(typeKeys,id) ? typeKeys[id] : [];
+  typePanel.hidden = !text;
+  for (const input of typeFields) {
+    const key = input.dataset.key;
+    input.disabled = !text || !keys.includes(key);
+    const prop = key.replace("-","_") + (["font-size","letter-spacing"].includes(key) ? "_pt" : "");
+    const value = text?.[prop];
+    input.value = typeof value === "number" ? Number(value.toFixed(5)) : value ?? "";
+    input.dataset.original = input.value;
+  }
+  return !!text && keys.length > 0;
+}
 function inspectObject(id) {
   objectList.value = id;
   objectPanel.oninput = null;
@@ -1488,13 +1519,14 @@ function inspectObject(id) {
   const locked = !frame || !editable.has(id);
   objectX.disabled = objectY.disabled = locked;
   objectW.disabled = objectH.disabled = !frame || !resizable.has(id);
-  document.getElementById("moveObject").disabled = locked && objectW.disabled;
+  const canStyle = showType(id);
+  document.getElementById("moveObject").disabled = locked && objectW.disabled && !canStyle;
   alignPage.disabled = locked || !topLevel.has(id) || !frame.w_mm || !frame.h_mm;
   objectX.value = frame ? frame.x_mm : "";
   objectY.value = frame ? frame.y_mm : "";
   objectW.value = frame ? frame.w_mm ?? "" : "";
   objectH.value = frame ? frame.h_mm ?? "" : "";
-  document.getElementById("objectSize").textContent = frame && locked && objectW.disabled ? "Read only" : "";
+  document.getElementById("objectSize").textContent = frame && locked && objectW.disabled && !canStyle ? "Read only" : "";
   canvasFrame.querySelectorAll("[id]").forEach(el => el.classList.toggle("inspected", !!id && el.id === id));
   if (topLevel.has(id) && !objectW.disabled) resizeHandle(frame);
 }
@@ -1508,7 +1540,9 @@ alignPage.onchange = () => {
   objectPanel.oninput?.();
   objectPanel.requestSubmit();
 };
-function listObjects(page, sizes) {
+function listObjects(page, sizes, typography) {
+  typeKeys = typography;
+  textStyles.clear();
   trimBox = page.trim_box;
   topLevel = new Set(page.layers.flatMap(l => l.nodes.map(n => n.id)));
   resizable = new Set(sizes);
@@ -1518,6 +1552,7 @@ function listObjects(page, sizes) {
     const group = document.createElement("optgroup");
     group.label = layer.id || "Page";
     function add(node, prefix) {
+      if (node.id && node.text) textStyles.set(node.id,node.text);
       if (node.id) group.append(new Option(prefix + node.id, node.id));
       for (const child of node.children || []) add(child, prefix + "↳ ");
     }
@@ -1539,13 +1574,18 @@ objectPanel.onsubmit = event => {
     changes.at = [objectX.valueAsNumber,objectY.valueAsNumber];
   if (resizable.has(id) && (objectW.valueAsNumber !== frame.w_mm || objectH.valueAsNumber !== frame.h_mm))
     changes.size = [objectW.valueAsNumber,objectH.valueAsNumber];
+  for (const input of typeFields) {
+    if (input.disabled || input.value === input.dataset.original) continue;
+    const key = input.dataset.key;
+    changes[key] = input.value + (["font-size","letter-spacing"].includes(key) ? "pt" : "");
+  }
   if (Object.keys(changes).length)
     editFrame({id, request:previewRequest, source:renderedSource, revision:renderedRevision}, changes);
 };
 async function editFrame(st, changes) {
   if (!location.protocol.startsWith("http")) return;
-  const patches = Object.entries(changes).map(([property,[a,b]]) => ({
-    op:"set-prop", node_id:st.id, property, value:a+"mm "+b+"mm"
+  const patches = Object.entries(changes).map(([property,value]) => ({
+    op:"set-prop", node_id:st.id, property, value:Array.isArray(value) ? value.join("mm ")+"mm" : value
   }));
   try {
     const r = await fetch("/api/patch", {

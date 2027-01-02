@@ -138,6 +138,7 @@ pub(crate) fn lower_with_composer(
     crate::validate_ids(doc)
 }
 fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<(), String> {
+    publishing::navigation::validate(n)?;
     if matches!(n.kind.as_str(), "slot" | "span") {
         return Err(format!("Unexpected {}", n.kind));
     }

@@ -34,6 +34,43 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_final_navigation_after_pagination(self):
+        src = ROOT / "examples/adaptive/contents.gsl"
+        doc = json.loads(native("gir", src))["document"]
+        native_text = [[n["text"]["content"] for n in p["layers"][0]["nodes"]] for p in doc["pages"]]
+        python_pages = GSLProject(src.read_text()).compile(True).pages
+        self.assertEqual(native_text, [[n.content for n in p.layers[0].nodes] for p in python_pages])
+        self.assertEqual(native_text[0][1], "The first boats  ·  2\n  Turning tide  ·  4")
+        self.assertEqual(native_text[2][-1], "3 / 4")
+        self.assertEqual(native_text[-1], ["Turning tide", "See the morning auction on page 2", "4"])
+        with tempfile.TemporaryDirectory() as folder:
+            short = Path(folder) / "short.gsl"
+            short.write_text(src.read_text().replace("100mm 18mm", "100mm 36mm")
+                             .replace("page-number: total", "page-ref: afternoon"))
+            pages = json.loads(native("gir", short))["document"]["pages"]
+            self.assertEqual(len(pages), 3)
+            self.assertTrue(pages[0]["layers"][0]["nodes"][1]["text"]["content"].endswith("·  3"))
+            self.assertTrue(pages[0]["layers"][0]["nodes"][2]["text"]["content"].endswith("3"))
+
+    def test_parallel_pdf_parts_match_serial_order_and_rollback(self):
+        src = ROOT / "examples/vdp_certificates/certificate.gsl"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            args = ("batch", src, "--data", src.with_name("recipients.csv"), "--chunk-size", "1", "--json")
+            def render(jobs):
+                dest = root / str(jobs)
+                summary = json.loads(native(*args, "--jobs", str(jobs), "--out-dir", dest))
+                self.assertEqual((summary["jobs"], summary["files"]), (jobs, 3))
+                return [PdfReader(p, strict=True).pages[0]["/Resources"]["/XObject"]["/Artwork"].get_data()
+                        for p in sorted(dest.glob("*.pdf"))]
+            serial = render(1)
+            self.assertEqual(len(set(serial)), 3)
+            self.assertEqual(serial, render(2))
+            for flags in (("--jobs", "0"), ("--jobs", "2", "--pdfx-validator", "/bin/false")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native(*args, *flags, "--out-dir", root / "failed")
+                self.assertEqual(sorted(p.name for p in root.iterdir()), ["1", "2"])
+
     def test_native_pagination_and_chunked_export(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

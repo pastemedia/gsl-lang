@@ -284,6 +284,7 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
 }
 
 pub(super) fn run(args: &[String]) -> Result<bool> {
+    let mut jobs = None;
     let mut chunk_size = None;
     let mut chunk_dir = None;
     let batching = args[0] == "batch";
@@ -314,6 +315,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--data" if batching || imposing => data = Some(Path::new(value()?)),
             "--start" if batching || imposing => first = Some(value()?.parse()?),
             "--limit" if batching || imposing => limit = Some(value()?.parse()?),
+            "--jobs" if batching => jobs = Some(value()?.parse::<usize>()?),
             "--chunk-size" if batching => chunk_size = Some(value()?.parse::<usize>()?),
             "--out-dir" if batching => chunk_dir = Some(Path::new(value()?)),
             "--bleed" if batching => bleed = true,
@@ -464,7 +466,8 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         let is_json = path
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("json"));
-        if chunk_size.is_some() || chunk_dir.is_some() {
+        if chunk_size.is_some() || chunk_dir.is_some() || jobs.is_some() {
+            let jobs = jobs.unwrap_or(1);
             let size = chunk_size.ok_or("Expected --chunk-size n")?;
             let dir = chunk_dir.ok_or("Expected --out-dir for chunked export")?;
             if output.is_some() || dir.try_exists()? {
@@ -478,26 +481,32 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             let staged = tempfile::tempdir_in(parent)?;
             let mut template = gsl_syntax::BatchTemplate::parse(&src, variant, time.unwrap_or(0.))?;
             let (mut files, mut records, mut pages) = (0usize, 0usize, 0usize);
-            let available = batch::Batch::chunks(
-                &mut template,
-                fs::File::open(path)?,
-                is_json,
-                (first.unwrap_or(1), limit),
-                size,
-                |part| {
-                    files += 1;
-                    let out = staged.path().join(format!("part-{files:08}.pdf"));
+            let available = batch::render_parts(
+                jobs,
+                |send| {
+                    batch::Batch::chunks(
+                        &mut template,
+                        fs::File::open(path)?,
+                        is_json,
+                        (first.unwrap_or(1), limit),
+                        size,
+                        |part| {
+                            files += 1;
+                            records += part.records;
+                            pages += part.document.pages.len();
+                            send(files, part)
+                        },
+                    )
+                },
+                |index, part| {
+                    let out = staged.path().join(format!("part-{index:08}.pdf"));
                     let gir =
                         serde_json::from_str(&gsl_gir::validated_gir(&part.document, &src, ".")?)?;
                     if !write_pdf(&part.document, &gir, &options, None, Some(&out))? {
-                        return Err(format!(
-                            "Preflight failed in part {files} starting at record {}",
-                            part.first
-                        )
-                        .into());
+                        return Err(
+                            format!("Preflight failed starting at record {}", part.first).into(),
+                        );
                     }
-                    records += part.records;
-                    pages += part.document.pages.len();
                     Ok(())
                 },
             )?;
@@ -508,7 +517,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             if json {
                 println!(
                     "{}",
-                    serde_json::json!({"files":files,"pages":pages,"records":records,"available_records":available,"first_record":first.unwrap_or(1),"chunk_size":size})
+                    serde_json::json!({"files":files,"pages":pages,"records":records,"available_records":available,"first_record":first.unwrap_or(1),"chunk_size":size,"jobs":jobs})
                 );
             } else {
                 println!("{records} records · {pages} pages · {files} PDF files");

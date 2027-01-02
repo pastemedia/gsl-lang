@@ -305,6 +305,66 @@ impl Batch {
     }
 }
 
+// A rendezvous channel keeps at most one chunk per worker plus the chunk
+// being assembled. The producer assigns filenames before scheduling.
+pub(super) fn render_parts(
+    jobs: usize,
+    produce: impl FnOnce(&mut dyn FnMut(usize, Batch) -> Result<()>) -> Result<usize>,
+    render: impl Fn(usize, Batch) -> Result<()> + Sync,
+) -> Result<usize> {
+    if !(1..=64).contains(&jobs) {
+        return Err("Expected --jobs between 1 and 64".into());
+    }
+    if jobs == 1 {
+        return produce(&mut |i, part| render(i, part));
+    }
+    use std::sync::{mpsc, Arc, Mutex};
+    let (tx, rx) = mpsc::sync_channel::<(usize, Batch)>(0);
+    let queue = Arc::new(Mutex::new(rx));
+    let error = Mutex::new(None);
+    std::thread::scope(|scope| -> Result<usize> {
+        for _ in 0..jobs {
+            let queue = Arc::clone(&queue);
+            let error = &error;
+            let render = &render;
+            let worker = move || loop {
+                let task = queue.lock().unwrap().recv();
+                let Ok((i, part)) = task else { break };
+                if error.lock().unwrap().is_some() {
+                    continue;
+                }
+                if let Err(e) = render(i, part) {
+                    error
+                        .lock()
+                        .unwrap()
+                        .get_or_insert_with(|| format!("Part {i}: {e}"));
+                }
+            };
+            if let Err(e) = std::thread::Builder::new().spawn_scoped(scope, worker) {
+                drop(tx);
+                return Err(e.into());
+            }
+        }
+        // Let the producer observe disconnects if no worker survives.
+        drop(queue);
+        let result = produce(&mut |i, part| {
+            if let Some(message) = error.lock().unwrap().as_ref() {
+                return Err(message.clone().into());
+            }
+            tx.send((i, part))
+                .map_err(|_| "Batch renderer disconnected".into())
+        });
+        drop(tx);
+        result
+    })
+    .and_then(|available| {
+        if let Some(message) = error.into_inner().unwrap() {
+            return Err(message.into());
+        }
+        Ok(available)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

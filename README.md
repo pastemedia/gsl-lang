@@ -61,6 +61,16 @@ Set `paginate: true;` on a fixed text frame to continue its story on new pages. 
 rust-core/target/debug/gsl-cli pdf examples/adaptive/paginate.gsl --out story.pdf
 ```
 
+### Contents, page numbers and cross-references
+
+Open **Contents** in Rust Studio or export the [four-page guide](examples/adaptive/contents.gsl). Use **Layers** to choose a text frame and adjust its family, size, weight, line height, tracking and alignment.
+
+```sh
+rust-core/target/debug/gsl-cli pdf examples/adaptive/contents.gsl --out guide.pdf
+```
+
+Mark headings with `heading-level: 1;` through `6` and add an empty text frame with `toc: true;`. Use `page-number: both;` for the current page and total. Use `page-ref: dawn;` to append the final page number of the object named `dawn`. See [publishing fields](spec/gsl-0.8.md#contents-and-page-references).
+
 ## Native variable-data printing
 
 Build one PDF with a personalized copy of every template page for each CSV or JSON record.
@@ -76,8 +86,10 @@ For a large run, choose a new output directory and a maximum record count per PD
 
 ```sh
 rust-core/target/debug/gsl-cli batch examples/vdp_certificates/pass.gsl \
-  --data examples/vdp_certificates/recipients.csv --chunk-size 2 --out-dir passes --json
+  --data examples/vdp_certificates/recipients.csv --chunk-size 2 --jobs 2 --out-dir passes --json
 ```
+
+Each worker renders one PDF part at a time. The filename sequence follows the dataset. The default is one worker. Larger worker counts increase peak memory use.
 
 ## Native print imposition
 

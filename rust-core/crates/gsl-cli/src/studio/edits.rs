@@ -3,9 +3,18 @@
 use gsl_syntax::{length_mm, tokenize_with_offsets, TokenKind as K};
 use std::{collections::HashMap, ops::Range};
 
+const TYPE_KEYS: [&str; 6] = [
+    "font-family",
+    "font-size",
+    "font-weight",
+    "line-height",
+    "letter-spacing",
+    "text-align",
+];
 type Position = [Range<usize>; 2];
 #[derive(Default)]
 pub(super) struct Geometry {
+    pub typography: HashMap<&'static str, Range<usize>>,
     pub at: Option<Position>,
     pub size: Option<Position>,
 }
@@ -65,7 +74,15 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                             | "barcode"
                     ))
                 .then(|| tokens[i - 1].lexeme.clone());
+                let mut geometry = Geometry::default();
+                if id.is_some() && kind == "text" {
+                    // Missing properties can be inserted immediately after the opening brace.
+                    let start = offsets[i] + 1;
+                    geometry.typography =
+                        TYPE_KEYS.into_iter().map(|k| (k, start..start)).collect();
+                }
                 stack.push(Block {
+                    geometry,
                     id,
                     sizable: matches!(
                         kind,
@@ -78,7 +95,23 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                 let Some(block) = stack.last_mut() else {
                     continue;
                 };
-                match tokens[i - 1].lexeme.as_str() {
+                let key = tokens[i - 1].lexeme.as_str();
+                if let Some(range) = block.geometry.typography.get_mut(key) {
+                    let value = &tokens[i + 1];
+                    if range.start == range.end
+                        && tokens
+                            .get(i + 2)
+                            .is_some_and(|end| matches!(end.kind, K::Semicolon | K::RBrace))
+                        && matches!(value.kind, K::Number | K::Ident | K::String)
+                    {
+                        let width =
+                            value.lexeme.len() + if value.kind == K::String { 2 } else { 0 };
+                        *range = offsets[i + 1]..offsets[i + 1] + width;
+                    } else {
+                        block.geometry.typography.remove(key);
+                    }
+                }
+                match key {
                     "layout" | "flow" | "combine" => block.managed = true,
                     key @ ("at" | "size")
                         if block.id.is_some()
@@ -104,15 +137,23 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
             }
             K::RBrace => {
                 let block = stack.pop().ok_or("Unmatched closing brace")?;
-                if !block.managed {
-                    for (id, pos) in block.children {
-                        if positions.insert(id.clone(), pos).is_some() {
-                            return Err(format!("Ambiguous node {id}"));
+                for (id, mut pos) in block.children {
+                    if block.managed {
+                        if pos.typography.is_empty() {
+                            continue;
                         }
+                        pos.at = None;
+                        pos.size = None;
+                    }
+                    if positions.insert(id.clone(), pos).is_some() {
+                        return Err(format!("Ambiguous node {id}"));
                     }
                 }
                 if let (Some(parent), Some(id)) = (stack.last_mut(), block.id) {
-                    if block.geometry.at.is_some() || block.geometry.size.is_some() {
+                    if block.geometry.at.is_some()
+                        || block.geometry.size.is_some()
+                        || !block.geometry.typography.is_empty()
+                    {
                         parent.children.push((id, block.geometry));
                     }
                 }
@@ -126,6 +167,38 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
     Ok((positions, variants))
 }
 
+fn type_literal(key: &str, raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    let numeric = |min: f64, max: f64, unit: &str| -> Result<String, String> {
+        let number = value
+            .strip_suffix(unit)
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| (min..=max).contains(v))
+            .ok_or_else(|| format!("Invalid {key}"))?;
+        Ok(format!("{number}{unit}"))
+    };
+    match key {
+        "font-family"
+            if !value.is_empty()
+                && !value.contains(['"', '\\', '{', '}', ','])
+                && !value.chars().any(char::is_control) =>
+        {
+            Ok(format!("\"{value}\""))
+        }
+        "font-size" => numeric(0.1, 1000., "pt"),
+        "font-weight" => value
+            .parse::<u16>()
+            .ok()
+            .filter(|v| (100..=900).contains(v))
+            .map(|v| v.to_string())
+            .ok_or("Invalid font weight".into()),
+        "line-height" => numeric(0.5, 5., ""),
+        "letter-spacing" => numeric(-100., 100., "pt"),
+        "text-align" if matches!(value, "left" | "center" | "right") => Ok(value.into()),
+        _ => Err(format!("Invalid {key}")),
+    }
+}
+
 pub(super) fn apply(
     source: &str,
     positions: &Index,
@@ -134,18 +207,33 @@ pub(super) fn apply(
 ) -> Result<String, String> {
     let geo = positions.get(id).ok_or("Expected an unmanaged frame")?;
     let mut replacements = Vec::new();
-    if ops.is_empty() || ops.len() > 2 {
+    if ops.is_empty() || ops.len() > 2 + TYPE_KEYS.len() {
         return Err("Expected one frame edit".into());
     }
+    let mut seen = std::collections::HashSet::new();
     for op in ops {
         if op["node_id"] != id || op["op"] != "set-prop" {
             return Err("Edit one object at a time".into());
+        }
+        let key = op["property"].as_str().ok_or("Missing property")?;
+        if !seen.insert(key) {
+            return Err("Duplicate property edit".into());
+        }
+        if let Some(range) = geo.typography.get(key) {
+            let value = type_literal(key, op["value"].as_str().ok_or("Missing text style")?)?;
+            let edit = if range.start == range.end {
+                format!(" {key}: {value};")
+            } else {
+                value
+            };
+            replacements.push((range.clone(), edit));
+            continue;
         }
         let size = op["property"] == "size";
         let ranges = match op["property"].as_str() {
             Some("at") => &geo.at,
             Some("size") => &geo.size,
-            _ => return Err("Expected at or size".into()),
+            _ => return Err("Property is computed or unavailable".into()),
         }
         .as_ref()
         .ok_or("Expected literal frame geometry")?;

@@ -129,6 +129,24 @@ The same widow and orphan minima apply at each automatic break. A frame that can
 
 For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and specify a width. GSL 0.8 distributes measured lines across columns. Earlier documents retain the legacy word-count split. Styled spans, linked stories and multi-column frames are separate composition modes. Use ordinary text frames for bidirectional paragraphs. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
 
+### Contents and page references
+
+The Rust and Python compilers resolve publishing fields after automatic pagination, before final text measurement. Page numbers start at 1 and include every generated page. The [Contents example](../examples/adaptive/contents.gsl) shows the result. In a native variable-data job each record has its own page sequence.
+
+```gsl
+text chapter_title { content: "First light"; heading-level: 1; }
+text entries { width: 100mm; height: auto; toc: true; }
+text footer { size: 80mm 8mm; page-number: both; }
+text pointer { size: 80mm 8mm; content: "See page "; page-ref: chapter_title; }
+```
+
+- `heading-level` accepts integers 1 through 6 on nonempty plain text. The contents list follows document order. Each deeper level adds two spaces of indentation.
+- `toc: true` generates one line per heading with its final page number. Use an empty frame with enough room or automatic height. A long list may wrap. The list itself does not create pages.
+- `page-number` accepts `current`, `total` or `both` (for example, `3 / 4`). A top-level numbering frame repeats on the automatic continuation pages of its source page. Add a numbering frame to each authored page that needs one, directly or through a master. The legacy `{{page_number}}` placeholder still uses the authored page index.
+- `page-ref` takes a page or object identifier. Forward references work. Unknown targets fail compilation. Both numbering and references append the number to any existing text, including any space at the end of the prefix.
+
+Use one field per plain text frame. Keep these frames separate from spans, columns, linked frames and the paginating story. The compiler emits resolved text into GIR. References are printed page numbers and do not create PDF links.
+
 ## Vector geometry and masks
 
 Use `combine: union`, `intersection`, `difference` or `xor` on a group with two or more outlines. Operands are processed in source order. The group supplies paint and transform. Rectangles, ellipses, circles and paths are supported. Rotate the resulting group as a unit. A `mask` takes its first child as a vector clipping outline and applies it to all remaining children. Masks use hard edges. Bitmap luminance masks are outside this implementation.
@@ -172,10 +190,11 @@ cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio
 cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio examples/adaptive/journal.gsl --port 8766
 ```
 
-The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available port. Stop the server with Ctrl+C. Rust Studio embeds the editor and three templates in the CLI binary. With no input file, the templates and pasted source work without filesystem asset access.
+The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available port. Stop the server with Ctrl+C. Rust Studio embeds the editor and sample templates in the CLI binary. With no input file, the templates and pasted source work without filesystem asset access.
 
 - Choose **Poster** and select the `square` variant to see the grid reflow. Clear the variant to return to the base design.
 - Choose **Motion** and press **Play**, pause or scrub the ten-second timeline. The gold band crosses the center at one second.
+- Choose **Contents** and select a text frame under **Layers** to edit typography. Family takes one font name. Size and tracking use points, weight uses 100–900, and line height is a multiplier from 0.5 to 5. Select left, center or right alignment. **Apply** commits the changed fields together, and **Undo** restores the previous source. Missing properties are inserted into the text block. Computed expressions, generated copies, variants and timeline samples are read-only.
 - Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Use **Layers** to select a named object on the current page and inspect its dimensions. Enter X and Y in millimetres and choose **Apply** to place it precisely. Both dragging and numeric edits update the source and share its undo history. For literal `size` pairs, edit W and H in millimetres. A blue corner handle on eligible top-level frames snaps to 0.5 mm during resizing. **Align to page** aligns the unrotated frame to the trim edges or centers it on one axis. Alignment applies pending size and position edits together. Undo restores both. Edit computed positions and managed children in the source pane.
 
 Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
@@ -275,7 +294,9 @@ The batch uses the native PDF preflight and export settings, including `--crop-m
 
 ### Chunked batch PDF output
 
-For CLI batch jobs, replace `--out file.pdf` with `--chunk-size 100 --out-dir new-folder`. A positive chunk size sets the maximum records per PDF. File names start at `part-00000001.pdf`. Each file contains consecutive complete records in input order. Record numbering respects `--start` and `--limit`. Automatically generated pages stay with their record. The JSON summary gives `files`, `records`, `available_records`, `first_record`, `pages` and `chunk_size`.
+For CLI batch jobs, replace `--out file.pdf` with `--chunk-size 100 --out-dir new-folder`. A positive chunk size sets the maximum records per PDF. File names start at `part-00000001.pdf`. Each file contains consecutive complete records in input order. Record numbering respects `--start` and `--limit`. Automatically generated pages stay with their record. The JSON summary gives `files`, `records`, `available_records`, `first_record`, `pages`, `chunk_size` and `jobs`.
+
+Use `--jobs N` with chunked CLI output to render several parts in parallel. The default is 1 and the allowed range is 1–64. Dataset reading, template expansion and assignment of part numbers stay in input order. The worker pool runs GIR validation, preflight, rendering and any configured PDF/X validator per part. Choose a validator that supports concurrent runs. Memory can include one chunk per worker and one more chunk being assembled. Reduce the worker count or chunk size for large images.
 
 The exporter stages the PDFs beside the requested new directory. Each part uses the same preflight, color settings and optional PDF/X validator as a single PDF. If a record or validator fails, the staging directory is discarded. Existing destinations are refused. Reserve disk space for the complete job. Memory use depends on the pages and assets of the current chunk. Single-file output, Studio downloads and sheet imposition still retain the selected job in memory.
 

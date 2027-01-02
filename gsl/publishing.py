@@ -58,6 +58,79 @@ def take_lines(frame, text, capacity, orphans=1, widows=1):
     return data[:split].decode().rstrip(" \r\n"), data[split:].decode()
 
 
+def repeat_numbers(page, layers, suffix, compiler):
+    for source in page.layers:
+        copies = []
+        for node in source.nodes:
+            fields = compiler.layout_fields.get(id(node), {})
+            if "page-number" in fields:
+                copy = replace(node, id=node.id + suffix)
+                compiler.layout_fields[id(copy)] = fields
+                copies.append(copy)
+        if copies:
+            name = source.id if source.id == "default" else source.id + suffix
+            layer = next((item for item in layers if item.id == name), None)
+            if layer is None:
+                layers.append(replace(source, id=name, nodes=copies))
+            else:
+                layer.nodes.extend(copies)
+
+
+def resolve_navigation(pages, compiler):
+    """Collect anchors in reading order, then resolve forward references."""
+    targets, headings, generated = {}, [], []
+    ambiguous = set()
+    for number, page in enumerate(pages, 1):
+        if page.id in targets:
+            ambiguous.add(page.id)
+        targets[page.id] = number
+        stack = [node for layer in page.layers for node in layer.nodes][::-1]
+        while stack:
+            node = stack.pop()
+            stack.extend(reversed(node.children))
+            if node.id in targets:
+                ambiguous.add(node.id)
+            targets[node.id] = number
+            fields = compiler.layout_fields.get(id(node), {})
+            keys = fields.keys() & {"heading-level", "toc", "page-number", "page-ref"}
+            if not keys:
+                continue
+            if (len(keys) != 1 or node.kind != "text" or node.children or "columns" in fields
+                    or "next-frame" in fields or keyword(fields, "paginate", "false", ("true", "false")) == "true"):
+                reject(node, "Use one publishing field on a plain, unlinked text frame")
+            key = keys.pop()
+            values = fields[key].values
+            if len(values) != 1:
+                reject(node, f"Expected one value for {key}")
+            if key == "heading-level":
+                level = values[0]
+                if (not isinstance(level, NumberValue) or level.unit or level.raw not in
+                        ("1", "2", "3", "4", "5", "6") or not node.content.strip()):
+                    reject(node, "Expected heading-level 1 through 6 and a title")
+                title = " ".join(node.content.split())
+                headings.append("  " * (int(level.value) - 1) + f"{title}  ·  {number}")
+            else:
+                if not isinstance(values[0], IdentValue):
+                    reject(node, f"Expected identifier for {key}")
+                generated.append((node, number, key, values[0].name))
+    contents = "\n".join(headings)
+    for node, number, key, value in generated:
+        if key == "toc":
+            if value != "true" or node.content:
+                reject(node, "Use toc: true on an empty frame")
+            node.content = contents
+        elif key == "page-ref":
+            if value not in targets or value in ambiguous:
+                reject(node, f"Unknown or ambiguous page-ref target '{value}'")
+            node.content += str(targets[value])
+        else:
+            formats = {"current": str(number), "total": str(len(pages)), "both": f"{number} / {len(pages)}"}
+            if value not in formats:
+                reject(node, "Expected page-number current, total or both")
+            node.content += formats[value]
+        compiler.remeasure(node, final=True)
+
+
 def paginate(pages, compiler):
     result = []
     used = {page.id for page in pages}
@@ -69,6 +142,8 @@ def paginate(pages, compiler):
                 fields = compiler.layout_fields.get(id(frame), {})
                 if keyword(fields, "paginate", "false", ("true", "false")) != "true":
                     continue
+                if fields.keys() & {"heading-level", "toc", "page-number", "page-ref"}:
+                    reject(frame, "Generated fields cannot paginate")
                 if (found or frame.kind != "text" or not frame.id or "next-frame" in fields
                         or "columns" in fields or frame.w_mm <= 0 or line_mm(frame) <= 0):
                     reject(frame, "Use one fixed plain paginated text frame per page")
@@ -99,8 +174,9 @@ def paginate(pages, compiler):
                         used.add(page.id + suffix)
                         node = replace(frame, id=frame.id + suffix)
                         layer_id = layer.id if layer.id == "default" else layer.id + suffix
-                        result.append(replace(page, id=page.id + suffix, master=None,
-                                              layers=[replace(layer, id=layer_id, nodes=[node])]))
+                        layers = [replace(layer, id=layer_id, nodes=[node])]
+                        repeat_numbers(page, layers, suffix, compiler)
+                        result.append(replace(page, id=page.id + suffix, master=None, layers=layers))
                     node.content = part
                     compiler.remeasure(node, final=True)
                     if end == len(data):
@@ -112,6 +188,7 @@ def paginate(pages, compiler):
 
 def thread_frames(pages, compiler):
     paginate(pages, compiler)
+    resolve_navigation(pages, compiler)
     frames = {}
     links = {}
     incoming = set()

@@ -162,7 +162,7 @@ def lower(module, compiler):
                     child.name = names[child.name]
                     for d in child.body:
                         if isinstance(d, Declaration):
-                            if d.name == "next-frame" and isinstance(d.values[0], IdentValue):
+                            if d.name in ("next-frame", "page-ref") and isinstance(d.values[0], IdentValue):
                                 d.values[0].name = names.get(d.values[0].name, d.values[0].name)
                             pending = list(d.values)
                             while pending:

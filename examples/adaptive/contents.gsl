@@ -1,0 +1,24 @@
+@version 0.8;
+document guide {
+  size: 120mm 90mm;
+  page index {
+    text title { at: 10mm 9mm; size: 100mm 12mm; content: "Harbour notes"; font-size: 22pt; font-weight: 700; fill: #15635b; }
+    text entries { at: 10mm 29mm; width: 100mm; height: auto; toc: true; font-size: 13pt; line-height: 1.6; }
+    text count { at: 10mm 74mm; size: 100mm 8mm; content: "Pages in this guide  "; page-number: total; font-size: 10pt; }
+  }
+  page morning {
+    text dawn { at: 10mm 9mm; size: 100mm 12mm; content: "The first boats"; heading-level: 1; font-size: 18pt; fill: #15635b; }
+    text story { at: 10mm 26mm; size: 100mm 18mm; font-size: 12pt; paginate: true;
+      content: "The boats return at sunrise.
+The first crew unloads the catch.
+The auction begins at seven.
+By midmorning the quay is quiet.
+A lone gull watches the empty stalls."; }
+    text folio { at: 10mm 74mm; size: 100mm 8mm; page-number: both; text-align: right; font-size: 10pt; }
+  }
+  page afternoon {
+    text tide { at: 10mm 9mm; size: 100mm 12mm; content: "Turning tide"; heading-level: 2; font-size: 18pt; fill: #15635b; }
+    text return_note { at: 10mm 30mm; size: 100mm 12mm; content: "See the morning auction on page "; page-ref: dawn; }
+    text last { at: 10mm 74mm; size: 100mm 8mm; page-number: current; text-align: right; font-size: 10pt; }
+  }
+}

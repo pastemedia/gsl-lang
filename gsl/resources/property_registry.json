@@ -1131,6 +1131,49 @@
       "min": 1,
       "description": "Minimum lines reserved after a paragraph split in linked text."
     },
+    "heading-level": {
+      "type": "number",
+      "min": 1,
+      "max": 6,
+      "description": "Include this text in the contents at level 1 through 6.",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null
+    },
+    "toc": {
+      "type": "boolean",
+      "description": "Generate a table of contents in this empty frame.",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null
+    },
+    "page-number": {
+      "type": "enum",
+      "values": [
+        "current",
+        "total",
+        "both"
+      ],
+      "description": "Append the final page number, count, or both.",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null
+    },
+    "page-ref": {
+      "type": "ident",
+      "description": "Append the page number of a page or object ID.",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null
+    },
     "paginate": {
       "type": "boolean",
       "applies_to": ["text"],
