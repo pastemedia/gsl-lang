@@ -9,10 +9,11 @@ Supports:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Dict, List, Optional, Tuple
 
 from pypdf import PdfReader, PdfWriter
@@ -22,6 +23,7 @@ from reportlab.pdfgen import canvas as rl_canvas
 from .diagnostics import Diagnostic, ExitCode, GSLError
 from .exporters.pdf_exporter import PageResources, _draw_crop_marks, draw_page
 from .gir import GIRDocument, GIRPage
+from .preflight import enforce_output
 from .units import mm_to_pt
 
 SHEET_PRESETS_MM: Dict[str, Tuple[float, float]] = {
@@ -122,8 +124,12 @@ def _save_sheets(c: rl_canvas.Canvas, out: Path, sides_data: List[PageResources]
     writer.pdf_header = reader.pdf_header
     for page, resources in zip(writer.pages, sides_data, strict=True):
         resources.attach(writer, page)
-    with out.open("wb") as stream:
-        writer.write(stream)
+    # Stage beside the destination so a failed write leaves prior sheets intact.
+    with TemporaryDirectory(dir=out.parent) as stage:
+        candidate = Path(stage) / "sheets.pdf"
+        with candidate.open("wb") as stream:
+            writer.write(stream)
+        candidate.replace(out)
 
 
 def _draw_page_clipped(
@@ -161,6 +167,7 @@ def impose_step_and_repeat(
     duplex: bool = False,
     back_offset_x_mm: float = 0.0,
     back_offset_y_mm: float = 0.0,
+    *, strict: bool = False,
 ) -> ImpositionSummary:
     """Tile a GSL page N-up onto a press sheet; when duplex=True, emits mirrored BACK sheet using page[1]."""
     sheet_w, sheet_h = resolve_sheet_size(sheet)
@@ -187,6 +194,9 @@ def impose_step_and_repeat(
             ExitCode.SYNTAX_OR_TYPE_ERROR,
         )
 
+    selected = [front_page] if back_page is None else [front_page, back_page]
+    enforce_output(replace(gir, pages=selected), strict=strict)
+
     grid_w = cols * item_w + (cols - 1) * gutter_mm
     grid_h = rows * item_h + (rows - 1) * gutter_mm
     start_x = (sheet_w - grid_w) / 2.0
@@ -194,7 +204,7 @@ def impose_step_and_repeat(
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    press_prof = gir.outputs.get("press")
+    press_prof = gir.outputs.get("press") or next(iter(gir.outputs.values()), None)
     font_policy = press_prof.font_policy if press_prof else "allow-fallback"
 
     sides_data: List[PageResources] = []
@@ -275,6 +285,7 @@ def impose_saddle_stitch(
     sheet: str = "SRA3-LANDSCAPE",
     creep_per_sheet_mm: float = 0.0,
     color_bar: bool = True,
+    *, strict: bool = False,
 ) -> ImpositionSummary:
     sheet_w, sheet_h = resolve_sheet_size(sheet)
     page0 = gir.page_at(0)
@@ -286,10 +297,11 @@ def impose_saddle_stitch(
             ExitCode.SYNTAX_OR_TYPE_ERROR,
         )
 
+    enforce_output(gir, strict=strict)
     spreads = compute_saddle_stitch_spreads(len(gir.pages))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    press_prof = gir.outputs.get("press")
+    press_prof = gir.outputs.get("press") or next(iter(gir.outputs.values()), None)
     font_policy = press_prof.font_policy if press_prof else "allow-fallback"
 
     sides_data: List[PageResources] = []

@@ -216,6 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--back-offset-y", type=float, default=0.0)
     p_imp.add_argument("--page", type=int, default=0)
     p_imp.add_argument("--json", action="store_true", dest="as_json")
+    p_imp.add_argument("--strict", action="store_true", help="Require strict compilation and preflight of imposed pages")
     p_imp.add_argument("--out", required=True)
 
     p_sep = sub.add_parser("separate", help="Generate CMYK + Spot separation plates and TAC ink heatmap")
@@ -330,17 +331,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             gir, _ = _load_gir(args.input, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
             if args.pdfx_validator and args.format != "pdf":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "PDF/X validation requires PDF output")])
-            if args.strict or args.pdfx_validator:
-                from .preflight import enforce_output
-                enforce_output(gir, strict=True)
             if args.format == "svg":
-                out = export_svg(gir, args.out, page_index=args.page, include_bleed=args.bleed)
+                out = export_svg(gir, args.out, page_index=args.page, include_bleed=args.bleed, strict=args.strict)
             elif args.format == "pdf":
                 from .icc import output_profile
                 selected, description = output_profile(gir)
                 print(f"Output intent: {description} ({selected.name})")
                 out = export_pdf(gir, args.out, include_bleed=True, crop_marks=args.crop_marks,
-                                 validator=args.pdfx_validator)
+                                 validator=args.pdfx_validator, strict=args.strict)
                 print("External validator accepted PDF." if args.pdfx_validator else
                       "PDF/X-4 metadata only, conformance unverified.")
             else:
@@ -402,7 +400,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return int(ExitCode.SUCCESS)
 
         if args.command == "impose":
-            gir, _ = _load_gir(args.input)
+            gir, _ = _load_gir(args.input, strict=args.strict)
             if args.mode == "step-and-repeat":
                 summary = impose_step_and_repeat(
                     gir,
@@ -414,9 +412,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                     duplex=args.duplex,
                     back_offset_x_mm=args.back_offset_x,
                     back_offset_y_mm=args.back_offset_y,
+                    strict=args.strict,
                 )
             else:
-                summary = impose_saddle_stitch(gir, args.out, sheet=args.sheet, creep_per_sheet_mm=args.creep)
+                summary = impose_saddle_stitch(gir, args.out, sheet=args.sheet, creep_per_sheet_mm=args.creep, strict=args.strict)
             if args.as_json:
                 print(json.dumps(summary.to_dict(), indent=2))
             else:

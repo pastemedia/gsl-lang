@@ -489,12 +489,13 @@ def export_pdf(
     include_bleed: bool = True,
     crop_marks: Optional[bool] = None,
     validator: Optional[str] = None,
+    *, strict: bool = False,
 ) -> Path:
     from ..icc import output_profile
     from ..preflight import enforce_output
     gir.page_at(0)
     icc_path, _ = output_profile(gir)
-    enforce_output(gir)
+    enforce_output(gir, strict=strict or bool(validator))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp_fh = tempfile.NamedTemporaryFile(dir=out.parent, prefix=".gsl_", suffix=".tmp.pdf", delete=False)

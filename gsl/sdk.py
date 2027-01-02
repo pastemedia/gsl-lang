@@ -61,11 +61,16 @@ class GSLProject:
     def preflight(self, **kwargs) -> PreflightReport:
         return run_preflight(self.gir, **kwargs)
 
-    def export_svg(self, out_path: str | Path, include_bleed: bool = False, page_index: int = 0) -> Path:
-        return export_svg(self.gir, out_path, page_index=page_index, include_bleed=include_bleed)
+    def export_svg(self, out_path: str | Path, include_bleed: bool = False, page_index: int = 0,
+                   *, strict: bool = False) -> Path:
+        gir = self.compile(strict=True) if strict else self.gir
+        return export_svg(gir, out_path, page_index=page_index, include_bleed=include_bleed, strict=strict)
 
-    def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None, *, validator: Optional[str] = None) -> Path:
-        return export_pdf(self.gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks, validator=validator)
+    def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None,
+                   *, validator: Optional[str] = None, strict: bool = False) -> Path:
+        gir = self.compile(strict=True) if strict or validator else self.gir
+        return export_pdf(gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks,
+                          validator=validator, strict=strict)
 
     def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False,
                    page_index: int = 0, *, strict_codes: bool = False, verify_codes: bool = False,
@@ -80,10 +85,12 @@ class GSLProject:
     def separate(self, out_dir: str | Path, **kwargs) -> SeparationReport:
         return generate_separations(self.gir, out_dir, **kwargs)
 
-    def impose(self, out_path: str | Path, mode: str = "step-and-repeat", **kwargs) -> ImpositionSummary:
+    def impose(self, out_path: str | Path, mode: str = "step-and-repeat",
+               *, strict: bool = False, **kwargs) -> ImpositionSummary:
+        gir = self.compile(strict=True) if strict else self.gir
         if mode == "saddle-stitch":
-            return impose_saddle_stitch(self.gir, out_path, **kwargs)
-        return impose_step_and_repeat(self.gir, out_path, **kwargs)
+            return impose_saddle_stitch(gir, out_path, strict=strict, **kwargs)
+        return impose_step_and_repeat(gir, out_path, strict=strict, **kwargs)
 
     def pack(self, out_gpack: str | Path) -> Path:
         if self.source_path is None:

@@ -200,8 +200,12 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
     return lines
 
 
-def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, include_bleed: bool = False) -> Path:
+def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, include_bleed: bool = False,
+               *, strict: bool = False) -> Path:
     page: GIRPage = gir.page_at(page_index)
+    if strict:
+        from ..preflight import enforce_output
+        enforce_output(gir, strict=True)
     box = page.bleed_box if include_bleed else page.trim_box
 
     layers = display_list(page)
