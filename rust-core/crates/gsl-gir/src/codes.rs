@@ -5,10 +5,11 @@ use std::fmt::Write;
 
 pub(super) fn payload(n: &NodeAst) -> &str {
     prop_val(n, "@payload").unwrap_or_else(|| {
-        prop_val(n, "data")
-            .or_else(|| prop_val(n, "content"))
-            .unwrap_or("")
-            .trim_matches('"')
+        gsl_syntax::string_content(
+            prop_val(n, "data")
+                .or_else(|| prop_val(n, "content"))
+                .unwrap_or(""),
+        )
     })
 }
 

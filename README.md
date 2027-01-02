@@ -53,6 +53,17 @@ rust-core/target/debug/gsl-cli separate examples/adaptive/inks.gsl --out-dir pla
 
 The native exporter creates multipage PDFs with physical trim and bleed boxes. Solid CMYK and spot colors retain their ink channels, including independent fills, strokes and overprint. In Rust Studio, open **Soft proof** to inspect individual process and spot plates, toggle overprint, view total ink coverage or highlight large color shifts. Rust Studio offers **Preflight** and **Export PDF** for all pages at the current time and variant. PDF/X-4 jobs embed a CMYK output intent and tag RGB artwork with an ICC working profile. Use `--pdfx-validator /path/to/checker` to require independent validation before saving. See [native print checks and limitations](spec/gsl-0.8.md#native-print-workflow).
 
+## Native variable-data printing
+
+Build one PDF with a personalized copy of every template page for each CSV or JSON record.
+
+```sh
+rust-core/target/debug/gsl-cli batch examples/vdp_certificates/certificate.gsl \
+  --data examples/vdp_certificates/recipients.csv --out certificates.pdf --json
+```
+
+Add `--start 2 --limit 1` to print only the second certificate. In Rust Studio, open the certificate template, choose **Batch**, load the recipients file and preview any record before downloading the full PDF. See [batch fields and print options](spec/gsl-0.8.md#native-variable-data-printing).
+
 ## Native print imposition
 
 Open **Impose** in Rust Studio to preview trim positions and front/back orientation, then download the sheet PDF. For a duplex run of 23 cards, the CLI can choose stock and rotate copies to reduce paper use.

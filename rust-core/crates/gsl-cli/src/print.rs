@@ -1,4 +1,5 @@
 //! Native multipage PDF export and print diagnostics.
+mod batch;
 mod color;
 mod impose;
 mod managed;
@@ -85,6 +86,7 @@ impl Job<'_> {
         let mut options = usvg::Options::default();
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         let mut fonts_loaded = false;
+        let mut shaping_fonts = None;
         for i in 0..self.doc.pages.len() {
             if selected
                 .is_some_and(|j| i != j && !(self.layout.is_some_and(|l| l.duplex) && i == j + 1))
@@ -97,11 +99,12 @@ impl Job<'_> {
             } else {
                 0.
             };
-            let (svg, [width, height]) = gsl_gir::document_to_svg_with_bleed(
+            let (svg, [width, height]) = gsl_gir::document_to_svg_with_fonts(
                 self.doc,
                 Some(&i.to_string()),
                 self.root,
                 bleed,
+                &mut shaping_fonts,
             )?;
             let margin = if self.crop && self.layout.is_none() {
                 pt(8.)
@@ -176,7 +179,33 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
         .get("time")
         .map_or(Some(0.), Value::as_f64)
         .ok_or("Expected numeric time")?;
-    let doc = gsl_syntax::parse_document_with_options(source, variant, time)?;
+    let doc = if route == "/api/batch" || (route == "/api/pdf" && payload.get("batch").is_some()) {
+        if payload.get("impose").is_some() {
+            return Err("Batch PDF and imposition are separate exports".into());
+        }
+        let batch = batch::Batch::from_payload(
+            source,
+            variant,
+            time,
+            &payload["batch"],
+            route == "/api/batch",
+        )?;
+        if route == "/api/batch" {
+            let mut report = batch.report();
+            let index = payload["page"].as_u64().unwrap_or(0) as usize;
+            let gir = serde_json::from_str(&gsl_gir::validated_gir(&batch.document, source, ".")?)?;
+            report["preflight"] = preflight::inspect(&gir, root, &Default::default())?.to_json();
+            report["svg"] = Value::String(gsl_gir::document_to_svg_at(
+                &batch.document,
+                Some(&index.to_string()),
+                root,
+            )?);
+            return Ok(serde_json::to_vec(&report)?);
+        }
+        batch.document
+    } else {
+        gsl_syntax::parse_document_with_options(source, variant, time)?
+    };
     let gir = serde_json::from_str(&gsl_gir::validated_gir(&doc, source, ".")?)?;
     if route == "/api/proof" {
         use base64::Engine;
@@ -248,9 +277,11 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
 }
 
 pub(super) fn run(args: &[String]) -> Result<bool> {
+    let batching = args[0] == "batch";
+    let (mut data, mut first, mut limit) = (None, 1, None);
     let imposing = args[0] == "impose";
     let mut sheet = impose::Options::default();
-    let export = args[0] == "pdf" || imposing;
+    let export = args[0] == "pdf" || imposing || batching;
     let soft = args[0] == "proof";
     let separate = args[0] == "separate";
     let mut overprint = true;
@@ -271,6 +302,10 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
                 .ok_or_else(|| format!("Expected value for {flag}"))
         };
         match flag.as_str() {
+            "--data" if batching => data = Some(Path::new(value()?)),
+            "--start" if batching => first = value()?.parse()?,
+            "--limit" if batching => limit = Some(value()?.parse()?),
+            "--bleed" if batching => bleed = true,
             "--mode" if imposing => sheet.mode = Some(value()?.into()),
             "--sheet" if imposing => sheet.sheet = Some(value()?.into()),
             "--duplex" if imposing => sheet.duplex = true,
@@ -284,7 +319,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--creep" if imposing => sheet.creep = value()?.parse()?,
             "--variant" => variant = Some(value()?),
             "--time" => time = Some(value()?.parse()?),
-            "--page" => page = Some(value()?),
+            "--page" if !batching => page = Some(value()?),
             "--no-overprint" if separate => overprint = false,
             "--tac-limit" if separate => options.max_tac = Some(value()?.parse()?),
             "--out-dir" if separate => output = Some(Path::new(value()?)),
@@ -292,7 +327,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--max-tac" if !soft => options.max_tac = Some(value()?.parse()?),
             "--ppi" => options.ppi = Some(value()?.parse()?),
             "--require-cmyk" if !soft && !separate => options.require_cmyk = true,
-            "--json" if !export || imposing => json = true,
+            "--json" if !export || imposing || batching => json = true,
             "--convert-cmyk" if export => options.convert_cmyk = true,
             "--gamut-warning" if soft => highlight = true,
             "--intent" if soft || export || separate => {
@@ -314,7 +349,34 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
     }
     let src = fs::read_to_string(&input)?;
-    let (doc, gir) = if input.extension().is_some_and(|s| s == "gir") {
+    let mut batch_report = None;
+    let (doc, gir) = if batching {
+        if input.extension().is_some_and(|s| s == "gir") {
+            return Err("Batch requires a GSL source template".into());
+        }
+        let path = data
+            .ok_or("Expected --data records.csv or records.json")?
+            .canonicalize()?;
+        if output.is_some_and(|out| out.canonicalize().is_ok_and(|p| p == path)) {
+            return Err("Output would overwrite dataset".into());
+        }
+        let is_json = path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"));
+        let batch = batch::Batch::compile(
+            &src,
+            variant,
+            time.unwrap_or(0.),
+            &fs::read_to_string(path)?,
+            is_json,
+            first,
+            limit,
+        )?;
+        batch_report = Some(batch.report());
+        let doc = batch.document;
+        let gir = serde_json::from_str(&gsl_gir::validated_gir(&doc, &src, ".")?)?;
+        (doc, gir)
+    } else if input.extension().is_some_and(|s| s == "gir") {
         if variant.is_some() || time.is_some() {
             return Err("Variant and time require GSL source".into());
         }
@@ -391,7 +453,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         None
     };
     let report = preflight::inspect(&gir, Some(base), &options)?;
-    if json && !imposing {
+    if json && !imposing && !batching {
         println!("{}", report.to_json())
     } else {
         for d in report.errors.iter().chain(&report.warnings) {
@@ -457,6 +519,16 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
     }
     let bytes = job.render(options.page)?;
     publish(out, &bytes, validator, ".pdf")?;
+    if let Some(summary) = batch_report {
+        if json {
+            println!("{summary}")
+        } else {
+            println!(
+                "{} records · {} PDF pages",
+                summary["records"], summary["pages"]
+            );
+        }
+    }
     if let Some(layout) = layout {
         if json {
             println!("{}", layout.summary())

@@ -146,7 +146,8 @@ impl Studio<'_> {
             }
             (
                 &Method::Post,
-                "/api/compile" | "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout",
+                "/api/compile" | "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout"
+                | "/api/batch",
             ) => false,
             (&Method::Post, "/api/patch") => true,
             _ => return fail(req, 404, "Unknown Studio route"),
@@ -176,7 +177,7 @@ impl Studio<'_> {
         };
         if matches!(
             req.url(),
-            "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout"
+            "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout" | "/api/batch"
         ) {
             let export = req.url() == "/api/pdf";
             if let Err(e) = edits::index(value["source"].as_str().unwrap_or("")) {
@@ -217,7 +218,8 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
             _ => return Err(format!("Unexpected Studio option {arg}").into()),
         }
     }
-    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL});
+    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,
+        "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
         if !path.is_file() || path.metadata()?.len() > LIMIT as u64 {
             return Err("Expected a source file up to 5 MiB".into());

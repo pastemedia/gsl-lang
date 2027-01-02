@@ -188,6 +188,6 @@ pub(super) fn outline(
 }
 
 pub(super) fn content(n: &NodeAst) -> String {
-    let text = prop_val(n, "content").unwrap_or("").trim_matches('"');
+    let text = gsl_syntax::string_content(prop_val(n, "content").unwrap_or(""));
     gsl_syntax::transform_text(text, prop_val(n, "text-transform"))
 }

@@ -6,7 +6,7 @@ use super::{
 use crate::length_mm as length;
 mod placement;
 mod publishing;
-use publishing::Composer;
+pub(crate) use publishing::Composer;
 mod vector;
 
 fn get<'a>(props: &'a [Prop], key: &str) -> Option<&'a str> {
@@ -106,7 +106,14 @@ fn viewport(props: &mut [Prop], base: [f64; 2], seconds: f64) -> Result<[f64; 2]
     Ok(size)
 }
 pub(crate) fn lower(doc: &mut DocumentAst, seconds: f64) -> Result<(), String> {
-    let mut composer = Composer::default();
+    lower_with_composer(doc, seconds, &mut Composer::default())
+}
+
+pub(crate) fn lower_with_composer(
+    doc: &mut DocumentAst,
+    seconds: f64,
+    composer: &mut Composer,
+) -> Result<(), String> {
     let base = viewport(&mut doc.props, [210., 297.], seconds)?;
     for page in &mut doc.pages {
         let viewport = viewport(&mut page.props, base, seconds)?;
@@ -123,7 +130,7 @@ pub(crate) fn lower(doc: &mut DocumentAst, seconds: f64) -> Result<(), String> {
             }
             frames::resolve(&mut layer.nodes, Some(ctx))?;
             for n in &mut layer.nodes {
-                lower_node(n, ctx, &mut composer)?
+                lower_node(n, ctx, composer)?
             }
         }
     }

@@ -429,6 +429,17 @@ pub fn document_to_svg_with_bleed(
     base: Option<&std::path::Path>,
     bleed_mm: f64,
 ) -> Result<(String, [f64; 2]), String> {
+    document_to_svg_with_fonts(doc, page_selector, base, bleed_mm, &mut None)
+}
+
+/// Keep font discovery and shaping caches local to one multipage print job.
+pub fn document_to_svg_with_fonts(
+    doc: &DocumentAst,
+    page_selector: Option<&str>,
+    base: Option<&std::path::Path>,
+    bleed_mm: f64,
+    fonts: &mut Option<cosmic_text::FontSystem>,
+) -> Result<(String, [f64; 2]), String> {
     if !bleed_mm.is_finite() || bleed_mm < 0. { return Err("Invalid bleed".into()); }
     let (w_mm, h_mm) = parse_mm_pair(doc, "size", (210.0, 297.0));
     let page = match page_selector {
@@ -448,7 +459,6 @@ pub fn document_to_svg_with_bleed(
     let (w_mm, h_mm) = parse_two_mm(page.props.iter().find(|p| p.key == "size").map(|p| p.value.as_str()), (w_mm,h_mm));
     let (w_mm,h_mm) = (w_mm + 2. * bleed_mm, h_mm + 2. * bleed_mm);
     let origin = if bleed_mm == 0. { 0. } else { -bleed_mm };
-    let mut fonts = None;
     let mut defs: Vec<String> = Vec::new();
     for layer in &page.layers {
         for n in &layer.nodes {
@@ -487,7 +497,7 @@ pub fn document_to_svg_with_bleed(
         }
         out.push_str(&format!("  <g id=\"layer-{}\"{}>\n", xml_escape(&layer.id), lattrs));
         for n in &layer.nodes {
-            node_to_svg(n, &mut out, "    ", &mut fonts, base)?;
+            node_to_svg(n, &mut out, "    ", fonts, base)?;
         }
         out.push_str("  </g>\n");
     }

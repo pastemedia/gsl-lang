@@ -433,7 +433,30 @@ pub fn parse_document(src: &str) -> Result<DocumentAst, String> {
     parse_document_with_options(src, None, 0.)
 }
 
-pub fn parse_document_with_options(src: &str, variant: Option<&str>, seconds: f64) -> Result<DocumentAst, String> {
+pub fn parse_document_with_options(
+    src: &str,
+    variant: Option<&str>,
+    seconds: f64,
+) -> Result<DocumentAst, String> {
+    parse_document_inner(src, variant, seconds, None)
+}
+
+mod batch;
+pub use batch::BatchTemplate;
+
+/// Remove one GSL string delimiter pair, preserving quotes inside the value.
+pub fn string_content(raw: &str) -> &str {
+    raw.strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(raw)
+}
+
+fn parse_document_inner(
+    src: &str,
+    variant: Option<&str>,
+    seconds: f64,
+    defaults: Option<&mut std::collections::HashMap<String, String>>,
+) -> Result<DocumentAst, String> {
     if !seconds.is_finite() || seconds < 0. {
         return Err("Expected a finite nonnegative time".into());
     }
@@ -523,10 +546,14 @@ pub fn parse_document_with_options(src: &str, variant: Option<&str>, seconds: f6
                 let v = variants.remove(name).ok_or_else(|| format!("Unknown variant {name}"))?;
                 lowering::adaptive::apply_variant(&mut doc, v)?;
             }
+            let batch = defaults.is_some();
+            if let Some(vars) = defaults {
+                *vars = std::mem::take(&mut legacy.vars);
+            }
             legacy.apply(&mut doc)?;
             defs.apply(&mut doc)?;
             validate_ids(&doc)?;
-            if defs.modern {
+            if defs.modern && !batch {
                 lowering::adaptive::lower(&mut doc, seconds)?;
             }
             return Ok(doc);

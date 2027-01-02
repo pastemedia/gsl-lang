@@ -204,8 +204,12 @@
   #sheetReview { flex:1 1 240px; text-align:center; }
   #sheetCanvas { display:block; width:min(100%,260px); margin:0 auto 12px; }
   #sheetStatus { margin:14px 0; }
-  #sheetDialog, #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
-  #sheetDialog::backdrop, #proofDialog::backdrop { background:#0009; }
+  #batchDialog { width:min(660px,95vw); }
+  #batchDialog p, #batchPreview .toolbar { margin:14px 0; }
+  #recordNumber { width:72px; background:var(--panel); color:var(--text); padding:6px; border:1px solid var(--border); border-radius:6px; }
+  #recordImage { display:block; width:100%; max-height:48vh; object-fit:contain; }
+  #batchDialog, #sheetDialog, #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
+  #batchDialog::backdrop, #sheetDialog::backdrop, #proofDialog::backdrop { background:#0009; }
   #heatLegend { margin:0 0 12px; font-size:12px; }
   #proofMessage { margin:12px 0; }
   #proofImage:not([hidden]) { display:block; max-width:80vw; max-height:65vh; margin:12px auto; }
@@ -228,6 +232,7 @@
     <button id="btnRedo" title="Redo">Redo</button>
     <button id="btnFormat" title="Canonical format">Format</button>
     <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Guides</label>
+    <button id="btnBatch" hidden>Batch</button>
     <button id="btnImpose" hidden>Impose</button>
     <button id="btnProof" hidden title="Simulate print colors for the current page">Soft proof</button>
     <button id="btnPdf" hidden title="Export all pages as PDF">Export PDF</button>
@@ -309,6 +314,24 @@
   <span>ADR-001 • 1 in = 25.4 mm = 72 pt = 96 px</span>
 </footer>
 
+<dialog id="batchDialog" aria-labelledby="batchTitle">
+  <form method="dialog"><button style="float:right">Close</button></form>
+  <h3 id="batchTitle">Variable-data printing</h3>
+  <p>Match CSV headers or JSON keys to fields like <code>{{recipient}}</code>.</p>
+  <label>Data file <input id="batchFile" type="file" accept=".csv,.json"></label>
+  <div id="batchPreview" hidden>
+    <div class="toolbar">
+      <button id="recordPrev">Previous</button>
+      <label>Record <input id="recordNumber" type="number" min="1" value="1"></label>
+      <span id="recordCount"></span>
+      <button id="recordNext">Next</button>
+      <label>Page <select id="recordPage"></select></label>
+    </div>
+    <img id="recordImage" alt="Selected record preview">
+  </div>
+  <p role="status" id="batchMessage"></p>
+  <button id="batchDownload" class="primary" disabled>Download batch PDF</button>
+</dialog>
 <dialog id="sheetDialog" aria-labelledby="sheetTitle">
   <form method="dialog"><button style="float:right">Close</button></form>
   <h3 id="sheetTitle">Print imposition</h3>
@@ -785,6 +808,91 @@ const pageInput = document.getElementById("artPage");
 const playTime = document.getElementById("playTime");
 const svgExport = document.getElementById("btnDownloadSvg");
 const pdfExport = document.getElementById("btnPdf");
+const batchDialog = document.getElementById("batchDialog");
+const batchFile = document.getElementById("batchFile");
+const batchMessage = document.getElementById("batchMessage");
+const batchPreview = document.getElementById("batchPreview");
+const batchDownload = document.getElementById("batchDownload");
+const recordNumber = document.getElementById("recordNumber");
+const recordPage = document.getElementById("recordPage");
+const recordImage = document.getElementById("recordImage");
+const recordPrev = document.getElementById("recordPrev");
+const recordNext = document.getElementById("recordNext");
+let batchRevision = 0;
+function batchBody(data, preview) {
+  return JSON.stringify({
+    source: editor.value, variant: variantInput.value.trim(), time: Number(timeInput.value),
+    page: preview ? Number(recordPage.value) : undefined,
+    batch: {format: batchFile.files[0].name.toLowerCase().endsWith(".json") ? "json" : "csv",
+            data, start: preview ? Number(recordNumber.value) : 1}
+  });
+}
+async function requestBatch(preview) {
+  const file = batchFile.files[0];
+  const revision = ++batchRevision;
+  batchDownload.disabled = true;
+  if (preview) recordImage.hidden = true;
+  if (!file) {
+    batchPreview.hidden = true;
+    batchMessage.textContent = "Choose a UTF-8 data file to preview a record.";
+    return;
+  }
+  batchMessage.textContent = preview ? "Loading record…" : "Checking and exporting all records…";
+  try {
+    const data = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+    if (revision !== batchRevision) return;
+    const response = await printServiceRequest(preview ? "/api/batch" : "/api/pdf", batchBody(data, preview));
+    const result = preview ? await response.json() : await response.blob();
+    if (revision !== batchRevision) return;
+    if (preview) {
+      const page = Number(recordPage.value);
+      recordNumber.max = result.available_records;
+      document.getElementById("recordCount").textContent = "of " + result.available_records;
+      recordPrev.disabled = result.first_record === 1;
+      recordNext.disabled = result.first_record === result.available_records;
+      recordPage.replaceChildren(...result.page_ids.map((name,i) => new Option(name,String(i))));
+      recordPage.value = String(page);
+      recordImage.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(result.svg);
+      recordImage.hidden = batchPreview.hidden = false;
+      const total = result.available_records * result.pages;
+      const warning = result.preflight.warnings[0]?.message;
+      batchMessage.textContent = result.preflight.errors[0]?.message ||
+        total + (total === 1 ? " PDF page" : " PDF pages") + (warning ? " · " + warning : "");
+      batchDownload.disabled = !result.preflight.passed;
+    } else {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(result);
+      link.download = "batch.pdf";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href),1000);
+      batchMessage.textContent = "Exported all records.";
+      batchDownload.disabled = false;
+    }
+  } catch (err) {
+    if (revision === batchRevision) batchMessage.textContent = err.message;
+  }
+}
+document.getElementById("btnBatch").onclick = () => {
+  stopPlayback();
+  batchDialog.showModal();
+  requestBatch(true);
+};
+batchDialog.onclose = () => {
+  batchRevision++;
+  batchFile.value = "";
+  batchPreview.hidden = true;
+  recordImage.removeAttribute("src");
+};
+batchFile.onchange = () => {
+  recordPage.replaceChildren();
+  recordNumber.value = "1";
+  batchPreview.hidden = true;
+  requestBatch(true);
+};
+recordPage.onchange = recordNumber.onchange = () => requestBatch(true);
+recordPrev.onclick = () => { recordNumber.stepDown(); requestBatch(true); };
+recordNext.onclick = () => { recordNumber.stepUp(); requestBatch(true); };
+batchDownload.onclick = () => requestBatch(false);
 const sheetDialog = document.getElementById("sheetDialog");
 const sheetForm = document.getElementById("sheetOptions");
 const sheetStatus = document.getElementById("sheetStatus");
@@ -826,7 +934,7 @@ function drawSheet() {
   sheetPrev.disabled = !sheetIndex;
   sheetNext.disabled = sheetIndex+1 === sheetData.sides.length;
 }
-async function sheetRequest(path, body) {
+async function printServiceRequest(path, body) {
   const response = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body});
   if (!response.ok) throw new Error((await response.json()).error);
   return response;
@@ -868,7 +976,7 @@ function planSheets() {
   sheetStatus.textContent = "Checking layout…";
   sheetTimer = setTimeout(async () => {
     try {
-      const data = await (await sheetRequest("/api/layout",body)).json();
+      const data = await (await printServiceRequest("/api/layout",body)).json();
       if (revision !== sheetRevision || !sheetDialog.open) return;
       sheetData = data;
       sheetIndex = 0;
@@ -897,7 +1005,7 @@ downloadSheet.onclick = async () => {
   const revision = sheetRevision;
   downloadSheet.disabled = true;
   try {
-    const pdf = await (await sheetRequest("/api/pdf",sheetBody)).blob();
+    const pdf = await (await printServiceRequest("/api/pdf",sheetBody)).blob();
     if (revision !== sheetRevision) return;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(pdf);
@@ -1382,6 +1490,7 @@ async function startStudio() {
     selector.replaceChildren(...Object.keys(config.examples).map(name => new Option(name, name)));
     selector.value = initial;
     playTime.hidden = false;
+    document.getElementById("btnBatch").hidden = false;
     document.getElementById("btnImpose").hidden = proofButton.hidden = pdfExport.hidden = false;
   }
   editor.value = TEMPLATES[initial];

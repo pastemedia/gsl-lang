@@ -34,6 +34,58 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_batch_certificate_and_range(self):
+        src = ROOT / "examples/vdp_certificates/certificate.gsl"
+        data = src.with_name("recipients.csv")
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "nested" / "batch.pdf"
+            args = ("batch", src, "--data", data, "--out", pdf, "--json")
+            report = json.loads(native(*args))
+            self.assertEqual(report["page_ids"], ["front_rec1", "front_rec2", "front_rec3"])
+            reader = PdfReader(pdf, strict=True)
+            self.assertEqual(reader.metadata["/GTS_PDFXVersion"], "PDF/X-4")
+            self.assertIn("/OutputIntents", reader.trailer["/Root"])
+            art = [p["/Resources"]["/XObject"]["/Artwork"].get_data() for p in reader.pages]
+            self.assertEqual(len(set(art)), 3)
+            for p in reader.pages:
+                self.assertAlmostEqual(float(p.trimbox.width) * 25.4 / 72, 297, places=3)
+                self.assertAlmostEqual(float(p.bleedbox.width) * 25.4 / 72, 303, places=3)
+                self.assertGreater(float(p.mediabox.width), float(p.bleedbox.width))
+            selection = json.loads(native(*args, "--start", "2", "--limit", "1"))
+            self.assertEqual(selection["page_ids"], ["front_rec2"])
+            self.assertEqual(PdfReader(pdf).pages[0]["/Resources"]["/XObject"]["/Artwork"].get_data(), art[1])
+
+    def test_native_batch_multipage_images_codes_and_atomicity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "tag.gsl"
+            src.write_text("""@version 0.8; document tag {size:60mm 30mm;
+                page front {image photo {size:10mm 10mm;src:asset("{{file}}");}}
+                page back {qrcode code {size:20mm 20mm;data:"{{serial}}";fill:cmyk(0%,0%,0%,100%);}}
+            }""")
+            for color in ("red", "blue"):
+                Image.new("RGB", (120, 120), color).save(src.with_name(color + ".png"))
+            data = src.with_suffix(".json")
+            rows = [{"file": "red.png", "serial": 100}, {"file": "blue.png", "serial": 101}]
+            data.write_text(json.dumps(rows))
+            pdf = src.with_suffix(".pdf")
+            args = ("batch", src, "--data", data, "--out", pdf, "--json", "--convert-cmyk")
+            report = json.loads(native(*args))
+            self.assertEqual(report["page_ids"], ["front_rec1", "back_rec1", "front_rec2", "back_rec2"])
+            art = [p["/Resources"]["/XObject"]["/Artwork"] for p in PdfReader(pdf).pages]
+            self.assertNotEqual(art[1].get_data(), art[3].get_data())
+            images = [next(iter(art[i]["/Resources"]["/XObject"].values())).get_object() for i in (0, 2)]
+            self.assertNotEqual(images[0].get_data(), images[1].get_data())
+            old = pdf.read_bytes()
+            for bad in ([], [rows[0], {"file": "red.png"}], [rows[0], {"file": "absent.png", "serial": 99}]):
+                data.write_text(json.dumps(bad))
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native(*args)
+                self.assertEqual(pdf.read_bytes(), old)
+            data.write_text(json.dumps(rows))
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("batch", src, "--data", data, "--out", data)
+            self.assertEqual(json.loads(data.read_text()), rows)
+
     def test_native_duplex_sheet_optimization(self):
         src = ROOT / "examples/business_card/card_duplex.gsl"
         with tempfile.TemporaryDirectory() as folder:
@@ -522,6 +574,17 @@ class NativeInterop(unittest.TestCase):
                 layout = json.loads(request("/api/layout", sheet))
                 self.assertEqual(layout["physical_sheets"], 3)
                 self.assertEqual(len(request("/api/pdf", sheet).pages), 6)
+                batch = {"source": config["examples"]["Certificate"], "batch": {
+                    "format": "csv", "data": 'recipient,serial\nFirst,001\n"Second, <A> & B",002\n',
+                    "start": 2}}
+                record = json.loads(request("/api/batch", batch))
+                self.assertEqual(record["available_records"], 2)
+                self.assertIn("Second, &lt;A&gt; &amp; B", record["svg"])
+                self.assertIn("Offset &amp; Digital Print Engineering", record["svg"])
+                self.assertNotIn("Recipient Name", record["svg"])
+                ET.fromstring(record["svg"])
+                batch["batch"]["start"] = 1
+                self.assertEqual(len(request("/api/pdf", batch).pages), 2)
                 low_res = json.loads(request("/api/preflight", payload))
                 self.assertEqual(low_res["errors"][0]["code"], "GSL-PRE-011")
                 with self.assertRaises(HTTPError):

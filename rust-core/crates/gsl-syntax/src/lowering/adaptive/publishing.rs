@@ -7,10 +7,10 @@ use cosmic_text::{
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
-pub(super) struct Composer(Option<FontSystem>);
+pub(crate) struct Composer(Option<FontSystem>);
 
 fn content(n: &NodeAst) -> &str {
-    get(&n.props, "content").unwrap_or("").trim_matches('"')
+    crate::string_content(get(&n.props, "content").unwrap_or(""))
 }
 fn transformed(n: &NodeAst) -> String {
     crate::transform_text(content(n), get(&n.props, "text-transform"))

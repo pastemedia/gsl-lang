@@ -171,7 +171,11 @@ pub(super) fn resolve(nodes: &mut [NodeAst], ctx: Option<math::Context>) -> Resu
         let values = nodes
             .iter()
             .flat_map(|n| &n.props)
-            .map(|p| frames.rewrite(&p.value))
+            // Literal batch fields can contain quotes and expression syntax.
+            .map(|p| match p.key.as_str() {
+                "content" | "data" | "src" => Ok(p.value.clone()),
+                _ => frames.rewrite(&p.value),
+            })
             .collect::<Result<Vec<_>, _>>()?;
         for (p, value) in nodes.iter_mut().flat_map(|n| &mut n.props).zip(values) {
             p.value = value;

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 pub(crate) struct Legacy {
     masters: HashMap<String, PageAst>,
     templates: HashMap<String, NodeAst>,
-    vars: Values,
+    pub(crate) vars: Values,
     counts: HashMap<String, usize>,
 }
 

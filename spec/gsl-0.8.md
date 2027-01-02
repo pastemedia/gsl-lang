@@ -252,3 +252,17 @@ gsl-cli impose booklet.gsl --mode saddle-stitch --sheet SRA3-LANDSCAPE \
 **Saddle-stitch** uses every page in one signature. The default sheet is SRA3 landscape. The writer pads the end with blank pages to a multiple of four, orders printer spreads from outside to inside, and clips at the vertical spine. Dashed fold marks appear with the crop marks. Positive `--creep` moves artwork toward the fold by the specified millimetres per nested sheet while trim and fold stay fixed. Keep total creep within the available bleed to avoid exposed paper. Page selection, copy count, gutter and flip overrides do not apply to this mode.
 
 **Layout report.** `--json` prints the physical sheet count, PDF side count (`sheets_generated`), full-sheet capacity, trim utilization, effective gutter, flip and placements. Each placement gives the zero-based source page or null for padding, trim rectangle in millimetres from the lower left, rotation in degrees and horizontal creep shift.
+
+## Native variable-data printing
+
+`gsl-cli batch template.gsl --data recipients.csv --out run.pdf --json` produces one PDF in input order. A two-page template prints both pages for record 1, then both pages for record 2, and so on. This command keeps template page sizes. Sheet imposition is a separate operation.
+
+Use UTF-8 CSV with unique, nonempty headers after trimming whitespace and the same field count in every row. Quote fields containing commas or newlines and double embedded quotes. A UTF-8 BOM is accepted. A `.json` dataset must be an array of objects containing strings, numbers, booleans or null. Null becomes an empty string. Use strings for serial numbers with leading zeros. Empty datasets are rejected.
+
+Write `content: "Awarded to {{recipient}}";` in a text node. An optional top-level `@var recipient "Guest";` supplies a fallback when the field is absent. An explicitly empty value overrides that fallback. A missing field without a default fails the job. The reserved `{{record_number}}` counts from one in the original dataset, including when printing a subset.
+
+Bindings apply to text and span `content`, QR code and barcode `data` or `content`, and image `src`. CLI image paths resolve relative to the template. Values are inserted once as literals before adaptive layout. Each expanded property is limited to 1 MiB.
+
+Use one-based `--start` and a positive `--limit` to select records. The reader checks dataset structure across all rows. The exporter holds the selected pages in memory, so use smaller ranges for large jobs. The JSON report includes `first_record`, `records`, `available_records`, `pages` and ordered `page_ids`. Page IDs end in `_recN` for record N.
+
+The batch uses the native PDF preflight and export settings, including `--crop-marks`, `--no-bleed`, `--convert-cmyk` and `--proof`. A failed record or blocking preflight error leaves the previous output intact.
