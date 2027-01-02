@@ -379,6 +379,8 @@ More source examples in the repository include [large format](../examples/briefs
 
 ## Connect a local MCP client
 
+For a semantic brief, use the [GSL 0.9 creation server](gsl-0.9.md#compose-from-a-local-mcp-agent) to compose, review and optionally deliver a complete package. The following configuration reviews existing artwork.
+
 Install the optional server from the repository with `python -m pip install -e '.[mcp]'`. For an assistant that supports local MCP over standard input and output, configure one server per job. Replace the example paths with absolute paths to your installed Python and project files. Omit both profile arguments for projects without a brand profile.
 
 ```json

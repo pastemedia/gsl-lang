@@ -1,4 +1,4 @@
-"""Read-only stdio MCP tools for one locally configured GSL design."""
+"""Stdio MCP tools for one locally configured GSL artwork or semantic design."""
 
 import argparse
 from pathlib import Path
@@ -68,12 +68,25 @@ def main():
     parser.add_argument("--brief", type=Path)
     parser.add_argument("--auto-layout", action="store_true")
     parser.add_argument("--profile", type=Path)
+    parser.add_argument("--create", action="store_true", help="Compose a configured semantic design")
+    parser.add_argument("--out", type=Path, help="Enable delivery to this fixed new directory in creation mode")
     args = parser.parse_args()
-    if not args.brief and not args.auto_layout:
-        parser.error("Specify --brief or --auto-layout")
+    if args.create and (args.brief or args.auto_layout):
+        parser.error("Creation mode derives its brief and checks from the semantic source")
+    if not args.create and (args.out or not (args.brief or args.auto_layout)):
+        parser.error("Specify --brief or --auto-layout for review, or use --create with optional --out")
     try:
-        server = make_server(args.art.resolve(strict=True), args.brief.resolve(strict=True) if args.brief else None,
-                             args.profile.resolve(strict=True) if args.profile else None, auto_layout=args.auto_layout)
+        art = args.art.resolve(strict=True)
+        profile = args.profile.resolve(strict=True) if args.profile else None
+        if args.create:
+            from .creation_server import make_creation_server
+            out = args.out.absolute() if args.out else None
+            if out and (out.exists() or out.is_symlink() or not out.parent.is_dir()):
+                parser.error("Choose a new destination under an existing directory")
+            server = make_creation_server(art, profile, out)
+        else:
+            server = make_server(art, args.brief.resolve(strict=True) if args.brief else None,
+                                 profile, auto_layout=args.auto_layout)
     except OSError as error:
         parser.error(str(error))
     except ModuleNotFoundError as error:
