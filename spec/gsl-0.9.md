@@ -1,0 +1,49 @@
+# GSL 0.9 semantic design preview
+
+An agent translates a customer's brief into a single-page `.gsldesign` file with approved copy and asset paths. The Python frontend composes the page locally, with no network call. The customer's words in the intent string identify the job. Express actionable requirements with declarations.
+
+```gsl
+@version 0.9;
+@design "Product launch invitation" {
+    size: 148mm 210mm;
+    safe-inset: 10mm;
+    bleed: 3mm;
+    min-font-size: 10pt;
+    contrast-all: 4.5;
+    theme: forest;
+    prefer: feature;
+    headline: title "SPRING COLLECTION";
+    product: chair "photos/chair.png";
+    body: date "12 April at 11 am";
+    action: invitation "Visit our showroom";
+}
+```
+
+Run the self-contained [exhibition example](../examples/briefs/exhibition.gsldesign) from the repository with a fresh output directory.
+
+```bash
+gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
+gsl review exhibition-proof/design.gsl --brief exhibition-proof/checks.gslbrief --auto-layout
+```
+
+The Python entry point is `gsl.autonomous.create(path, out, profile=None)`. Pass an optional brand file with `--profile` to enforce the same checks across candidates. Supply the same profile during subsequent reviews. The frontend generates ordinary GSL 0.8 for existing renderers. Use `create` for semantic input and standard commands for the resulting artwork.
+
+## Authoring
+
+Use one to 32 elements with unique IDs. Each role takes an ID followed by quoted copy or a project-relative raster path. Keep paths within the design directory. Reserve `paper`, `art`, `front` and `accent` for generated artwork.
+
+- Text roles are `headline`, `subheadline`, `body`, `editorial`, `caption`, `price`, `offer`, `action`, `contact`, `legal` and `navigation`.
+- Image roles are `hero`, `product`, `supporting` and `logo`. Hero and supporting images use cover framing. Products and logos use contain. Accepted formats are PNG, JPEG, WebP and TIFF.
+- Use `protect-subject: front chair product "photos/reference.png";` to require a specific product. [Detection and visibility](ai-design.md#protect-faces-products-and-logos) require the optional vision extra. A role alone does not force a detector.
+- Hard requirements include the specified size in millimetres, exact supplied copy, bleed, safe inset, minimum type size and contrast. Defaults are zero bleed, 5 mm inset, 9 pt minimum and 4.5 contrast. Print preflight and requested subject checks must pass.
+- Themes are `paper` (default), `midnight` and `forest`. The three optional layout preferences are `stack`, `split` and `feature`.
+
+## Selection and review
+
+The solver allocates weighted tracks using roles and copy length. Stack retains source order. Split places the highest-weight element on the left. Feature gives it a top band. Remaining elements keep their order. Small or symmetrical inputs can produce equivalent layouts.
+
+The composer checks wrapped text for breaks within ASCII words, tries smaller sizes above the minimum and can reduce image dimensions by about a quarter to meet effective resolution requirements. It never upscales the source pixels. Existing layout and subject repair runs on each draft. Each passing candidate receives a second review and a rendered PNG proof.
+
+The ranking gives up to 70 points for retaining intended type sizes, 25 for minimum subject visibility (full credit without detections), and 5 for matching the preferred layout. Each remaining detected word split costs 10 points. Ties follow candidate order. This is a deterministic ranking heuristic. Inspect the proofs for creative quality, meaning, script-specific wrapping and reading order.
+
+The output contains the selected `design.gsl`, checked `design.pdf`, reusable `checks.gslbrief`, copied assets, passing candidate sources and proof directories, and `report.json` with decisions, changes and diagnostics. Failure of every candidate returns a failing JSON report and leaves the output directory absent. Existing destinations are refused. Checked export does not certify PDF/X conformance.

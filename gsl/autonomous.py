@@ -1,0 +1,267 @@
+"""GSL 0.9 semantic design frontend. Lower to portable, editable 0.8 artwork."""
+from dataclasses import dataclass
+from json import dumps
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import math
+import shutil
+
+from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
+from .brief import parse_brief
+from .brand import read_profile
+from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
+from .diagnostics import Diagnostic, GSLError
+from .parser import parse_source
+from .sdk import GSLProject
+
+# Relative type size and share of the available main axis.
+TEXT = {"headline": (2.8, 2.2), "subheadline": (1.5, 1.3), "body": (1, 1.8),
+        "caption": (.85, .8), "price": (2, 1.5), "offer": (2, 1.6),
+        "action": (1.2, 1), "contact": (.95, .9), "legal": (.75, .7),
+        "navigation": (.9, .8), "editorial": (1, 2.5)}
+IMAGES = {"hero": 5, "product": 4, "logo": 1.2, "supporting": 2}
+THEMES = {"paper": ("#faf7ef", "#192e3a", "#983a22"),
+          "midnight": ("#112339", "#ffffff", "#ffcc77"),
+          "forest": ("#eff5ea", "#123c33", "#774207")}
+
+
+@dataclass(frozen=True)
+class Element:
+    role: str
+    name: str
+    value: str
+
+    @property
+    def weight(self):
+        if self.role in IMAGES:
+            return IMAGES[self.role]
+        return TEXT[self.role][1] * min(3, max(1, math.sqrt(len(self.value)/45)))
+
+
+def quote(value):
+    return dumps(value, ensure_ascii=False)
+
+
+def fail(message, item=None):
+    raise GSLError([Diagnostic("GSL-DESIGN-001", "error", message, getattr(item, "span", None))])
+
+
+def parse_design(source, filename="<design>"):
+    items = parse_source(source, filename).items
+    if items and isinstance(items[0], Directive) and items[0].name == "version":
+        version = items.pop(0)
+        if (len(version.args) != 1 or not isinstance(version.args[0], NumberValue)
+                or version.args[0].raw != "0.9" or version.args[0].unit or version.body is not None):
+            fail("Expected @version 0.9 for a semantic design", version)
+    if len(items) != 1 or not isinstance(items[0], Directive) or items[0].name != "design":
+        fail('Expected @design "intent" { ... }')
+    block = items[0]
+    if len(block.args) != 1 or not isinstance(block.args[0], StringValue):
+        fail("Expected a quoted design intent", block)
+    elements, names, rules, options = [], {"paper", "front", "art", "accent"}, [], {}
+    for field in block.body or []:
+        if not isinstance(field, Declaration):
+            fail("Expected a semantic role or design constraint", field)
+        key, values = field.name, field.values
+        if key in TEXT or key in IMAGES:
+            if (len(values) != 2 or not isinstance(values[0], IdentValue)
+                    or not isinstance(values[1], StringValue) or not values[1].value.strip()):
+                fail('Expected role: unique-id "copy or asset path"', field)
+            name = values[0].name
+            if name in names:
+                fail(f"Duplicate or reserved ID {name}", field)
+            names.add(name)
+            elements.append(Element(key, name, values[1].value))
+        elif key in ("theme", "prefer"):
+            allowed = THEMES if key == "theme" else ("stack", "split", "feature")
+            if (key in options or len(values) != 1 or not isinstance(values[0], IdentValue)
+                    or values[0].name not in allowed):
+                fail(f"Expected one {key} from {', '.join(allowed)}", field)
+            options[key] = values[0].name
+        elif key in ("size", "bleed", "safe-inset", "min-font-size", "contrast-all", "protect-subject"):
+            if any(not isinstance(v, (StringValue, IdentValue, NumberValue)) for v in values):
+                fail("Expected simple constraint values", field)
+            tokens = [quote(v.value) if isinstance(v, StringValue) else
+                      v.name if isinstance(v, IdentValue) else v.raw + (v.unit or "") for v in values]
+            rules.append(f"{key}: {' '.join(tokens)};")
+        else:
+            fail(f"Unknown design property {key}", field)
+    if not 1 <= len(elements) <= 32:
+        fail("Supply between one and 32 design elements", block)
+    for key, value in (("min-font-size", "9pt"), ("contrast-all", "4.5"), ("safe-inset", "5mm")):
+        if not any(rule.startswith(key + ":") for rule in rules):
+            rules.append(f"{key}: {value};")
+    copy = [quote(e.value) for e in elements if e.role in TEXT]
+    if copy:
+        rules.append("copy: " + " ".join(copy) + ";")
+    brief = '@brief ' + quote(block.args[0].value) + ' {\n  ' + '\n  '.join(rules) + '\n}\n'
+    return elements, options, brief, parse_brief(brief)
+
+
+def frames(items, layout, spec):
+    """Solve weighted tracks jointly, preserving role order within each track."""
+    inset = spec.inset
+    width, height = spec.width - 2*inset, spec.height - 2*inset
+    gap = min(width, height) * .028
+    feature = max(items, key=lambda e: e.weight)
+    if len(items) == 1 or layout == "stack":
+        tracks = [(items, inset, inset, width, height)]
+    else:
+        rest = [e for e in items if e != feature]
+        if layout == "split":
+            w = (width-gap) * .49
+            tracks = [([feature], inset, inset, w, height),
+                      (rest, inset+w+gap, inset, width-w-gap, height)]
+        else:
+            h = (height-gap) * .42
+            tracks = [([feature], inset, inset, width, h),
+                      (rest, inset, inset+h+gap, width, height-h-gap)]
+    boxes = {}
+    for group, x, y, w, h in tracks:
+        space = min(gap, h/(4*len(group)))
+        unit = (h - space*(len(group)-1)) / sum(e.weight for e in group)
+        for e in group:
+            boxes[e.name] = (x, y, w, unit * e.weight)
+            y += unit * e.weight + space
+    return boxes
+
+
+def compose(items, spec, theme, layout, sizes=None, scales=None):
+    bg, ink, accent = THEMES[theme]
+    boxes = frames(items, layout, spec)
+    bleed = spec.bleed
+    size = f"{spec.width:g}mm {spec.height:g}mm"
+    lines = ["@version 0.8;", f"document art {{ size:{size}; bleed:{bleed:g}mm;", " page front {",
+             f"  rect paper {{ at:{-bleed:g}mm {-bleed:g}mm; size:{spec.width+2*bleed:g}mm {spec.height+2*bleed:g}mm; fill:{bg}; }}"]
+    for e in items:
+        x, y, w, h = boxes[e.name]
+        if scales and e.name in scales:
+            factor = scales[e.name]
+            x, y = x + w*(1-factor)/2, y + h*(1-factor)/2
+            w, h = w*factor, h*factor
+        box = f"at:{x:.6f}mm {y:.6f}mm; size:{w:.6f}mm {h:.6f}mm;"
+        lines.append(f"  // {e.role}")
+        if e.role in IMAGES:
+            fit = "cover" if e.role in ("hero", "supporting") else "contain"
+            lines.append(f"  image {e.name} {{ {box} src:asset({quote(e.value)}); fit:{fit}; }}")
+        else:
+            ratio = TEXT[e.role][0]
+            pt = max(spec.minimum, min(spec.width, spec.height) * .108 * ratio)
+            pt = (sizes or {}).get(e.name, pt)
+            weight = 700 if ratio > 1 else 400
+            color = accent if e.role in ("action", "offer", "price") else ink
+            lines.append(f'  text {e.name} {{ {box} content:{quote(e.value)}; font-family:"DejaVu Sans"; '
+                         f'font-size:{pt:.4f}pt; fit-text:{spec.minimum:g}pt; font-weight:{weight}; '
+                         f'fill:{color}; overflow:error; }}')
+    return "\n".join(lines + [" }", "}", ""])
+
+
+def broken_words(node):
+    """Count breaks inside space-delimited words in alphabetic scripts."""
+    original = " ".join(node.content.split())
+    offset, count = 0, 0
+    for line in node.wrapped_lines[:-1]:
+        part = " ".join(line.split())
+        pos = original.find(part, offset)
+        if pos < 0:
+            continue
+        offset = pos + len(part)
+        if (0 < offset < len(original) and original[offset-1].isascii() and
+                original[offset-1].isalnum() and original[offset].isalnum()):
+            count += 1
+    return count
+
+
+def typeset(items, spec, theme, layout, root, ppi):
+    sizes, scales, corrections = {}, {}, []
+    for iteration in range(7):
+        project = GSLProject(compose(items, spec, theme, layout, sizes, scales), root)
+        gir = project._compile(True, review_overflow=True)
+        if iteration == 6:
+            break
+        changes, resized = {}, {}
+        for node in gir.pages[0].layers[0].nodes:
+            if node.kind == "image" and node.source_px_size and node.id not in scales:
+                density = effective_ppi(node, node.source_px_size)
+                if density and .75 * ppi <= density < ppi:
+                    resized[node.id] = density / (ppi + .01)
+            if node.kind == "text" and node.font_size_pt > spec.minimum and broken_words(node):
+                changes[node.id] = max(spec.minimum, round(node.font_size_pt * .92, 4))
+        if not changes and not resized:
+            break
+        if resized:
+            corrections.append({"reason": "press-resolution", "scale": resized})
+            scales.update(resized)
+        if changes:
+            corrections.append({"reason": "avoid-word-break", "sizes_pt": changes})
+            sizes.update(changes)
+    return project, corrections
+
+
+def create(path, out, profile=None):
+    """Stage candidates privately and publish only a verified package."""
+    path, out = Path(path).resolve(), Path(out).absolute()
+    try:
+        if out.exists() or out.is_symlink():
+            fail("Choose a new output directory")
+        source = path.read_text(encoding="utf-8")
+        items, options, brief, spec = parse_design(source, str(path))
+        profile = Path(profile) if profile else None
+        ppi = read_profile(profile).get("minimum_effective_ppi", DEFAULT_PRESS_PPI) if profile else DEFAULT_PRESS_PPI
+        with TemporaryDirectory(dir=out.parent) as temp:
+            root = Path(temp) / "package"
+            root.mkdir()
+            rules = root / "checks.gslbrief"
+            rules.write_text(brief, encoding="utf-8")
+            refs = [e.value for e in items if e.role in IMAGES] + [s.reference for s in spec.subjects if s.reference]
+            for ref in refs:
+                asset = (path.parent / ref).resolve()
+                if (Path(ref).is_absolute() or ".." in Path(ref).parts or not asset.is_relative_to(path.parent)
+                        or not asset.is_file() or asset.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif"}):
+                    fail(f"Expected project-local raster asset {ref}")
+                (root / ref).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(asset, root / ref)
+            reports, best = [], None
+            for layout in ("stack", "split", "feature"):
+                entry = {"layout": layout, "passed": False}
+                reports.append(entry)
+                try:
+                    project, changes = typeset(items, spec, options.get("theme", "paper"), layout, root, ppi)
+                    fixed, result = project.repair(brief=rules, profile=profile, auto_layout=True)
+                    entry.update(diagnostics=result["diagnostics"], changes=changes + result["attempted_changes"])
+                    if not fixed:
+                        continue
+                    report = fixed.review(brief=rules, profile=profile, auto_layout=True, previews=root / layout)
+                    if not report["passed"]:
+                        entry.update(diagnostics=report["diagnostics"])
+                        continue
+                    nodes = {n.id: n for n in fixed.gir.pages[0].layers[0].nodes}
+                    fonts = {e.name: nodes[e.name].font_size_pt for e in items if e.role in TEXT}
+                    ratios = [min(1., fonts[e.name]/max(spec.minimum, min(spec.width, spec.height)*.108*TEXT[e.role][0]))
+                              for e in items if e.role in TEXT]
+                    fidelity = sum(ratios)/len(ratios) if ratios else 1.
+                    visibility = min((s["visible"] for s in report["subjects"]), default=1.)
+                    breaks = sum(broken_words(nodes[name]) for name in fonts)
+                    score = round(max(0, 70*fidelity + 25*visibility + 5*(layout == options.get("prefer"))
+                                      - 10*breaks), 3)
+                    entry.update(word_breaks=breaks, type_fidelity=round(fidelity, 4),
+                                 minimum_subject_visibility=visibility)
+                    entry.update(passed=True, score=score, fonts_pt=fonts, subjects=report["subjects"],
+                                 revision=report["revision"], preview=f"{layout}/page-0001.png")
+                    (root / f"{layout}.gsl").write_text(fixed.source, encoding="utf-8")
+                    if best is None or score > best[0]:
+                        best = (score, layout, fixed)
+                except GSLError as exc:
+                    entry.update(diagnostics=[d.to_dict() for d in exc.diagnostics])
+            summary = {"passed": bool(best), "intent": spec.intent, "concepts": reports,
+                       "roles": {e.name: e.role for e in items}}
+            if best:
+                _, layout, winner = best
+                summary["selected"] = layout
+                winner.export_pdf(root / "design.pdf", brief=rules, profile=profile)
+                (root / "design.gsl").write_text(winner.source, encoding="utf-8")
+                (root / "report.json").write_text(dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+                root.rename(out)
+            return summary
+    except (OSError, UnicodeError) as exc:
+        fail(str(exc))

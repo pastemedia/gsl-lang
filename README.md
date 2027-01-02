@@ -2,6 +2,14 @@
 
 **Standalone-first, HTML-compatible, print-native, AI-friendly graphic composition and styling language.**
 
+## GSL 0.9 semantic design preview
+
+Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose three candidate layouts, inspect their proofs and get editable 0.8 artwork with a checked PDF.
+
+```bash
+gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
+```
+
 ## Design with an AI assistant
 
 Give ChatGPT, Codex, Gemini, Antigravity or another assistant the [portable GSL design guide](spec/ai-design.md) and your brief. An agent with shell and image access can write GSL, inspect every page, correct the source and export a PDF. GSL runs locally and needs no model key. The assistant supplies the design judgment and runs the correction loop.
