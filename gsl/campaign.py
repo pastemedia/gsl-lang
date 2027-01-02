@@ -8,6 +8,7 @@ from pathlib import Path
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue
 from .autonomous import _create, fail, parse_design
 from .formatter import format_module
+from .design_formats import PHYSICAL
 
 
 def _outputs(module):
@@ -29,8 +30,8 @@ def _outputs(module):
             fail("Each campaign output needs a unique name", field)
         w, h = values[1:3]
         if (not all(isinstance(n, NumberValue) and isfinite(n.value) and n.value > 0 for n in (w, h))
-                or w.unit != h.unit or w.unit not in ("mm", "px")):
-            fail("Use two positive dimensions in mm or px", field)
+                or w.unit != h.unit or w.unit not in (*PHYSICAL, "px")):
+            fail("Use two positive dimensions in matching physical units or px", field)
         if w.unit == "px" and len(values) != 3:
             fail("Screen outputs cannot have bleed", field)
         fields = [replace(field, name="size", values=[w, h])]

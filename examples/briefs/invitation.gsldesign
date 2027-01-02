@@ -1,0 +1,9 @@
+@version 0.9;
+@design "Gallery opening invitation" {
+  type: invitation;
+  caption: welcome "YOU ARE INVITED";
+  headline: event "After Hours";
+  subheadline: exhibition "A print exhibition";
+  body: date "14 September, 6 pm";
+  contact: address "North Gallery, 12 River Street";
+}

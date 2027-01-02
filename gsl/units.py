@@ -12,7 +12,7 @@ from fractions import Fraction
 import math
 from typing import Tuple
 
-LENGTH_UNITS = frozenset({"mm", "cm", "in", "pt", "px"})
+LENGTH_UNITS = frozenset({"mm", "cm", "m", "in", "ft", "pt", "px"})
 DENSITY_UNITS = frozenset({"ppi"})
 ANGLE_UNITS = frozenset({"deg", "rad"})
 PERCENT_UNIT = "%"
@@ -22,6 +22,8 @@ ALL_UNITS = LENGTH_UNITS | DENSITY_UNITS | ANGLE_UNITS | {PERCENT_UNIT, "fr", "v
 _MM_PER_UNIT = {
     "mm": Fraction(1, 1),
     "cm": Fraction(10, 1),
+    "m": Fraction(1000, 1),
+    "ft": Fraction(1524, 5),
     "in": Fraction(254, 10),         # 25.4 mm
     "pt": Fraction(254, 720),        # 25.4 / 72 mm
     "px": Fraction(254, 960),        # 25.4 / 96 mm
@@ -47,10 +49,10 @@ class Length:
             if frac == 0:
                 return cls(Fraction(0, 1))
             raise ValueError(
-                f"Unqualified numeric length '{value}' is not allowed; specify a unit (mm, cm, in, pt, px)."
+                f"Unqualified numeric length '{value}' is not allowed; specify a unit (mm, cm, m, in, ft, pt, px)."
             )
         if unit not in _MM_PER_UNIT:
-            raise ValueError(f"Unsupported length unit '{unit}'. Expected one of: mm, cm, in, pt, px.")
+            raise ValueError(f"Unsupported length unit '{unit}'. Expected one of: mm, cm, m, in, ft, pt, px.")
         return cls(frac * _MM_PER_UNIT[unit])
 
     @property

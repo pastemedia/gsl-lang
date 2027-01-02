@@ -144,3 +144,39 @@ Run `gsl analyse-assets assets/` to inventory local PNG, JPEG, WebP and TIFF fil
 `palette-from` takes the ID of an image role. GSL selects a colorful sample from up to six common colors, then adjusts its brightness to meet the contrast requirement against the theme background. With an approved palette, it chooses a readable approved color near the sample instead. Rendered contrast checks still apply.
 
 Use `gsl create examples/briefs/exhibition.gsldesign --profile examples/briefs/gallery.gslbrand --out gallery-proof` to compose with brand constraints. A supplied profile guides selection before preflight. Named `paper`, `stock` or `background` tokens specify the background. The composer prefers readable `ink` and `accent` tokens. Use string tokens `display` and `body` for different font families, or `typeface` for both. Otherwise GSL searches the approved families for an installed match. The report's `style` object describes the starting choices. Check the selected source and repair report for subsequent adjustments. An incompatible palette or production requirement can still cause every concept to fail.
+
+## Physical design formats and viewing distance
+
+Choose a design type to supply starting dimensions, typography and layout preferences. Physical dimensions accept mm, cm, m, in and ft. Python and native Rust length conversion use 304.8 mm per foot and 1000 mm per metre. Generated artwork uses millimetres.
+
+```gsl
+@version 0.9;
+@design "Outdoor print festival sign" {
+    type: flex-banner;
+    size: 12ft 6ft;
+    viewing-distance: 20m;
+    finishing: eyelets;
+    theme: midnight;
+    headline: event "PRINT FEST";
+    action: admission "FREE ENTRY";
+    body: time "14 SEPTEMBER";
+}
+```
+
+Run `gsl create examples/briefs/flex.gsldesign --out festival` or try the [invitation](../examples/briefs/invitation.gsldesign). The report's `policy` records actual trim, inset, minimum type size, finishing and viewing distance.
+
+| Type | Default trim | Inset | Minimum | Layout preference |
+| --- | --- | ---: | ---: | --- |
+| flex-banner | 12 × 6 ft | 50 mm | 36 pt | split |
+| billboard | supply explicit size | 60 mm | 48 pt | split |
+| poster | 297 × 420 mm | 12 mm | 14 pt | feature |
+| invitation | 127 × 177.8 mm | 10 mm | 10 pt | stack |
+| leaflet | 148 × 210 mm | 7 mm | 10 pt | stack |
+| business-card | 90 × 55 mm | 4 mm | 8 pt | split |
+| certificate | 297 × 210 mm | 14 mm | 12 pt | stack |
+
+Explicit dimensions, safe inset, minimum font size and layout preference override the defaults. Outdoor formats use larger display type. Formal invitations and certificates use centred type, serif headings unless a brand font applies, and a double rule when the inset permits. The composer vertically centres fitted text lines in formal, outdoor and business card frames.
+
+Physical finishing reserves space for critical content. Eyelets default to 50 mm and a hem to 25 mm. Use `finishing-inset: 65mm;` for your printer's required clearance. The larger of finishing clearance and safe inset wins. No holes or cut marks are printed. Confirm hem, bleed and eyelet placement with the fabricator.
+
+For physical designs, `viewing-distance` raises the minimum font size for **all** copy, including legal text. The heuristic uses a 16 arcminute viewing angle and assumes capital height is 70% of the em. The 20 m example requires at least 377 pt. The generated checks preserve that minimum across repair and checked export. An impossible fit fails the candidate. Actual readability depends on typeface, contrast, lighting and motion. Verify at the intended distance. Screen outputs reject physical viewing-distance and finishing constraints.

@@ -8,6 +8,8 @@ import shutil
 
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .brief import parse_brief
+from .design_formats import PHYSICAL, constraints, defaults, design_policy, format_field
+from .units import Length
 from .art_direction import RASTER, direction, inspect_assets
 from .brand import read_profile
 from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
@@ -65,6 +67,8 @@ def parse_design(source, filename="<design>"):
         if not isinstance(field, Declaration):
             fail("Expected a semantic role or design constraint", field)
         key, values = field.name, field.values
+        if format_field(field, options, fail):
+            continue
         if key in TEXT or key in IMAGES:
             if (len(values) != 2 or not isinstance(values[0], IdentValue)
                     or not isinstance(values[1], StringValue) or not values[1].value.strip()):
@@ -95,6 +99,11 @@ def parse_design(source, filename="<design>"):
                 options["pixels"] = (int(w.value), int(h.value))
                 rules.append(f"size: {w.value*25.4/96:.9f}mm {h.value*25.4/96:.9f}mm;")
                 continue
+            if key == "size" and len(values) == 2 and all(isinstance(v, NumberValue) and v.unit in PHYSICAL
+                                                         and math.isfinite(v.value) for v in values):
+                lengths = [Length.from_value(v.raw, v.unit).mm for v in values]
+                rules.append(f"size: {lengths[0]:.9f}mm {lengths[1]:.9f}mm;")
+                continue
             tokens = [quote(v.value) if isinstance(v, StringValue) else
                       v.name if isinstance(v, IdentValue) else v.raw + (v.unit or "") for v in values]
             rules.append(f"{key}: {' '.join(tokens)};")
@@ -104,14 +113,18 @@ def parse_design(source, filename="<design>"):
         fail("palette-from requires an image role in the design", block)
     if not 1 <= len(elements) <= 32:
         fail("Supply between one and 32 design elements", block)
-    for key, value in (("min-font-size", "9pt"), ("contrast-all", "4.5"), ("safe-inset", "5mm")):
-        if not any(rule.startswith(key + ":") for rule in rules):
-            rules.append(f"{key}: {value};")
+    if options.get("type") in ("invitation", "certificate") and names.intersection({"frame_0", "frame_1"}):
+        fail("Formal artwork reserves frame_0 and frame_1", block)
+    defaults(options, rules, fail)
     copy = [quote(e.value) for e in elements if e.role in TEXT]
     if copy:
         rules.append("copy: " + " ".join(copy) + ";")
     brief = '@brief ' + quote(block.args[0].value) + ' {\n  ' + '\n  '.join(rules) + '\n}\n'
     spec = parse_brief(brief)
+    if "viewing-distance" in options or "finishing-inset" in options:
+        constraints(options, spec, rules)
+        brief = '@brief ' + quote(block.args[0].value) + ' {\n  ' + '\n  '.join(rules) + '\n}\n'
+        spec = parse_brief(brief)
     if "pixels" in options and spec.bleed:
         fail("Screen artwork cannot specify bleed", block)
     return elements, options, brief, spec
@@ -145,15 +158,24 @@ def frames(items, layout, spec):
     return boxes
 
 
-def compose(items, spec, style, layout, sizes=None, scales=None):
+def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
     bg, ink, accent = style["paper"], style["ink"], style["accent"]
     boxes = frames(items, layout, spec)
     bleed = spec.bleed
     size = f"{spec.width:.9f}mm {spec.height:.9f}mm"
     lines = ["@version 0.8;", f"document art {{ size:{size}; bleed:{bleed:g}mm;", " page front {",
              f"  rect paper {{ at:{-bleed:g}mm {-bleed:g}mm; size:{spec.width+2*bleed:g}mm {spec.height+2*bleed:g}mm; fill:{bg}; }}"]
+    formal = style.get("type") in ("invitation", "certificate")
+    if formal and spec.inset >= 4:
+        for i, distance in enumerate((spec.inset*.42, spec.inset*.62)):
+            lines.append(f"  rect frame_{i} {{ at:{distance:.6f}mm {distance:.6f}mm; "
+                         f"size:{spec.width-2*distance:.6f}mm {spec.height-2*distance:.6f}mm; "
+                         f"fill:none; stroke:{accent}; stroke-width:{.45 if i == 0 else .15}mm; }}")
     for e in items:
         x, y, w, h = boxes[e.name]
+        if offsets and e.name in offsets:
+            y += offsets[e.name]
+            h -= offsets[e.name]
         if scales and e.name in scales:
             factor = scales[e.name]
             x, y = x + w*(1-factor)/2, y + h*(1-factor)/2
@@ -169,9 +191,13 @@ def compose(items, spec, style, layout, sizes=None, scales=None):
             if e.role == "headline":
                 # Use the actual track width to avoid undersized display type in tall formats.
                 pt = max(pt, min(w * .55, h * .94, min(spec.width, spec.height) * .62))
+            if style.get("type") in ("flex-banner", "billboard"):
+                pt = max(pt, min(w * .88, h * 1.5) if e.role == "headline" else min(w * .35, h * 1.1))
             pt = (sizes or {}).get(e.name, pt)
             weight = 700 if ratio > 1 else 400
             family = style["display" if weight == 700 else "body"]
+            if formal or style.get("type") in ("flex-banner", "billboard"):
+                box += " text-align:center;"
             color = accent if e.role in ("action", "offer", "price") else ink
             lines.append(f'  text {e.name} {{ {box} content:{quote(e.value)}; font-family:{quote(family)}; '
                          f'font-size:{pt:.4f}pt; fit-text:{spec.minimum:g}pt; font-weight:{weight}; '
@@ -218,6 +244,18 @@ def typeset(items, spec, style, layout, root, ppi):
         if changes:
             corrections.append({"reason": "avoid-word-break", "sizes_pt": changes})
             sizes.update(changes)
+    if style.get("type") in ("flex-banner", "billboard", "invitation", "certificate", "business-card"):
+        offsets = {}
+        for node in gir.pages[0].layers[0].nodes:
+            if node.kind == "text":
+                height = len(node.wrapped_lines) * node.font_size_pt * node.line_height * 25.4/72
+                if node.h_mm - height > .01:
+                    offsets[node.id] = round((node.h_mm - height)/2, 6)
+                    # Preserve the fitted size when reducing the remaining height.
+                    sizes[node.id] = max(spec.minimum, math.floor(node.font_size_pt*10000)/10000)
+        if offsets:
+            project = GSLProject(compose(items, spec, style, layout, sizes, scales, offsets), root)
+            corrections.append({"reason": "center-lines", "offsets_mm": offsets})
     return project, corrections
 
 
@@ -265,6 +303,9 @@ def _create(source, path, out, profile, critic):
         assets = inspect_assets(root, refs)
         reference = next((e.value for e in items if e.name == options.get("palette-from")), None)
         style = direction(THEMES[options.get("theme", "paper")], brand, spec.contrast_all, assets, reference)
+        style["type"] = options.get("type", "custom")
+        if style["type"] in ("invitation", "certificate") and not brand.get("allowed_fonts"):
+            style["display"] = "DejaVu Serif"
         roles = {e.name: e.role for e in items}
         reports, best = [], None
         for layout in ("stack", "split", "feature"):
@@ -307,7 +348,7 @@ def _create(source, path, out, profile, critic):
             except GSLError as exc:
                 entry.update(diagnostics=[d.to_dict() for d in exc.diagnostics])
         summary = {"passed": bool(best), "intent": spec.intent, "concepts": reports,
-                   "roles": roles, "style": style, "assets": assets}
+                   "roles": roles, "style": style, "assets": assets, "policy": design_policy(options, spec)}
         if best:
             _, layout, winner = best
             summary["selected"] = layout

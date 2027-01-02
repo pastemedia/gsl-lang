@@ -400,6 +400,8 @@ pub fn length_mm(raw: &str) -> Result<f64, String> {
     for (unit, scale) in [
         ("mm", 1.),
         ("cm", 10.),
+        ("m", 1000.),
+        ("ft", 304.8),
         ("in", 25.4),
         ("pt", 25.4 / 72.),
         ("px", 25.4 / 96.),
@@ -590,6 +592,14 @@ pub fn valid_web_link(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_format_lengths() {
+        assert!((length_mm("12ft").unwrap() - 3657.6).abs() < 1e-9);
+        assert_eq!(length_mm("2.5m").unwrap(), 2500.);
+        assert_eq!(length_mm("2.5cm").unwrap(), 25.);
+        assert_eq!(length_mm("2.5mm").unwrap(), 2.5);
+    }
 
     #[test]
     fn parse_basic_doc_and_page() {

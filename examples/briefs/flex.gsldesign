@@ -1,0 +1,11 @@
+@version 0.9;
+@design "Outdoor print festival sign" {
+  type: flex-banner;
+  size: 12ft 6ft;
+  viewing-distance: 20m;
+  finishing: eyelets;
+  theme: midnight;
+  headline: event "PRINT FEST";
+  action: admission "FREE ENTRY";
+  body: time "14 SEPTEMBER";
+}
