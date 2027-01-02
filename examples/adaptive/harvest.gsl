@@ -1,0 +1,19 @@
+@version 0.8;
+document harvest {
+  size: 84mm 106mm;
+  page dusk {
+    text tale {
+      at: 19mm 12mm; size: 46mm 72mm;
+      language: "ja"; writing-mode: vertical-rl;
+      paginate: true; orphans: 2; widows: 2;
+      font-family: "Noto Sans CJK JP"; font-size: 8mm; line-height: 2;
+      fill: #173448;
+      span opening { content: "秋の夕暮れ、"; }
+      span field { content: "田園"; ruby: "でんえん"; fill: #a53b2e; }
+      span sky { content: "の向こうの空を、群れをなした"; }
+      span birds { content: "渡り鳥"; ruby: "わたりどり"; fill: #a53b2e; }
+      span ending { content: "が南へ飛んでいく。"; }
+    }
+    text folio { at: 12mm 90mm; size: 60mm 8mm; page-number: both; }
+  }
+}

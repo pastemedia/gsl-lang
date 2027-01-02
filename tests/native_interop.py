@@ -240,6 +240,7 @@ class NativeInterop(unittest.TestCase):
             paged.write_text((examples / "ruby.gsl").read_text().replace("102mm 56mm;", "102mm 16mm; paginate:true;"))
             pdf = Path(tmp) / "reader.pdf"
             for src, expected in (
+                (examples / "harvest.gsl", ["秋の夕暮れ、田園でんえんの向こうの空を、群れ", "をなした渡り鳥わたりどりが南へ飛んでいく。"]),
                 (examples / "river.gsl", ["川に朝が来る。", "日本橋にほんばしをくぐり、小さな舟が東京湾とうきょうわんへ向かう。"]),
                 (paged, ["古池ふるいけや", "蛙かわず飛びこむ", "水みずの音"]),
             ):
@@ -306,7 +307,7 @@ class NativeInterop(unittest.TestCase):
                     self.assertAlmostEqual(base.x_mm, reading.x_mm)
                     self.assertLess(reading.y_mm + reading.h_mm, base.y_mm)
                     self.assertTrue(all("vert=" not in g.font_features for g in frame.children))
-                    self.assertEqual(sum(bool(g.paragraph_direction) for g in frame.children), 3)
+                    self.assertEqual(sum(bool(g.paragraph_direction) for g in frame.children), 1)
                 tree = PdfReader(pdf).trailer["/Root"]["/StructTreeRoot"]
 
                 def elements(obj):

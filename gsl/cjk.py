@@ -5,13 +5,69 @@ import regex
 
 from .ast_nodes import StringValue
 from .layout import keyword
-from .publishing import reject
+from .publishing import paragraph_limits, reject
 
 _OPEN = "「『（［【〈《〔"
 _CLOSE = "」』）］】〉》〕。、！？：；ーぁぃぅぇぉっゃゅょァィゥェォッャュョ"
-_UNSUPPORTED = {"columns", "widows", "orphans", "wrap-around", "wrap-gap", "footnote",
+_UNSUPPORTED = {"columns", "wrap-around", "wrap-gap", "footnote",
                 "endnote", "href", "hyphens", "baseline-grid", "paragraph-gap", "first-line-indent",
                 "hanging-indent", "letter-spacing", "text-justify", "text-wrap", "optical-margin"}
+
+
+_PARAGRAPH = {"\n", "\r", "\r\n", "\x85", "\u2029"}
+_BREAK = _PARAGRAPH | {"\u2028"}
+
+
+def _can_break(units, pos):
+    return units[pos][1][0][0] not in _CLOSE and units[pos-1][1][-1][0] not in _OPEN
+
+
+def _line(units, start, measure, em, *, lookahead=False):
+    """Return the exclusive text end and the position after any hard break."""
+    used = 0
+    end = start
+    while end < len(units) and units[end][1][0] not in _BREAK:
+        used += units[end][3]
+        if used * em / 2 > measure + 1e-8:
+            while end > start and not _can_break(units, end):
+                end -= 1
+            if end > start or not lookahead:
+                return end, end
+            # Count a group too large for this frame as one future line.
+            end += 1
+            while end < len(units) and units[end][1][0] not in _BREAK:
+                if _can_break(units, end):
+                    return end, end
+                end += 1
+            break
+        end += 1
+    return end, end + (end < len(units))
+
+
+def _rows(units, start, measure, extent, em, thickness, step, limits):
+    """Choose the break before placing glyphs, using the outgoing measure."""
+    rows = []
+    pos = start
+    first = 0
+    while pos < len(units) and len(rows) * step + thickness <= extent + 1e-8:
+        end, after = _line(units, pos, measure, em)
+        if after == pos:
+            break
+        rows.append((end, after))
+        pos = after
+        if after > end and units[end][1][0] in _PARAGRAPH:
+            first = len(rows)
+    if pos < len(units) and first < len(rows):
+        need = limits.get("widows", 1)
+        while need and pos < len(units):
+            end, after = _line(units, pos, measure, em, lookahead=True)
+            need -= 1
+            pos = after
+            if after > end and units[end][1][0] in _PARAGRAPH:
+                break
+        keep = len(rows) - first - need
+        del rows[first + (keep if keep >= limits.get("orphans", 1) else 0):]
+    return rows
 
 
 def compose_grid(frame, runs, compiler, mode, targets=()):
@@ -28,7 +84,11 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
         if (min(region.w_mm, region.h_mm) <= 0 or _UNSUPPORTED & props.keys()
                 or "auto-height" in props or region.direction == "rtl"):
             reject(region, "Use a fixed CJK frame without paragraph flow options")
-        regions.append((region.w_mm, region.h_mm) if horizontal else (region.h_mm, region.w_mm))
+        limits = paragraph_limits(region, compiler)
+        if limits and not paginate and "next-frame" not in props:
+            reject(region, "Widows and orphans require next-frame or paginate")
+        measure, extent = (region.w_mm, region.h_mm) if horizontal else (region.h_mm, region.w_mm)
+        regions.append((measure, extent, limits))
     align = {"start": 0, "center": .5, "end": 1}
     if horizontal:
         align.update(left=0, right=1)
@@ -40,7 +100,7 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
     for run in runs:
         fields = compiler.layout_fields[id(run)]
         if (abs(run.font_size_pt - frame.font_size_pt) > 1e-7 or run.direction == "rtl"
-                or (_UNSUPPORTED | {"next-frame", "paginate"}) & fields.keys() or not run.content):
+                or (_UNSUPPORTED | {"next-frame", "paginate", "widows", "orphans"}) & fields.keys() or not run.content):
             reject(run, "Use nonempty upright spans at the frame font size")
         base = regex.findall(r"\X", run.content)
         count += len(base)
@@ -60,77 +120,54 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
 
     thickness = em * (1.6 if annotated else 1)
     step = max(thickness, em * frame.line_height)
-    start = line = region = 0
+    start = region = 0
     breaks = [0]
     children = []
     pending = ""
-    paragraph = True
     while start < len(units):
-        measure, extent = regions[region]
-        if line * step + thickness > extent + 1e-8:
-            if paginate and line:
-                breaks.append(len(children))
-            elif region + 1 < len(regions):
+        measure, extent, limits = regions[region]
+        rows = _rows(units, start, measure, extent, em, thickness, step, limits)
+        paragraph = True
+        for line, (end, after) in enumerate(rows):
+            origin = extent - thickness - line * step if mode == "vertical-rl" else line * step
+            base_axis = origin + .6 * em if horizontal else origin
+            ruby_axis = origin if horizontal else origin + 1.1 * em
+            # Recompute after backtracking over prohibited punctuation breaks.
+            row = units[start:end]
+            cursor = (measure - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
+            for run, base, reading, cells in row:
+                advance = cells * em / 2
+                features = (run.font_features or "kern=1") if horizontal else (run.font_features + ",vert=1,vrt2=1").strip(",")
+                for role, glyphs, size, axis in (("RB", base, em, base_axis), ("RT", reading, em / 2, ruby_axis)):
+                    first = cursor + (advance - len(glyphs) * size) / 2
+                    for i, glyph in enumerate(glyphs):
+                        pending += glyph
+                        if glyph.isspace():
+                            continue
+                        position = first + i * size
+                        x, y = (position, axis) if horizontal else (axis, position)
+                        part = replace(run, id=f"{run.id}__{len(children)}", content=glyph,
+                                       x_mm=x, y_mm=y, w_mm=size, h_mm=size,
+                                       font_size_pt=size * 72 / 25.4, line_height=1, text_align="center",
+                                       font_features=features,
+                                       direction="ltr", paragraph_direction="ltr" if paragraph else None,
+                                       reading_text=pending, children=[], ruby_id=run.id if reading else None,
+                                       ruby_role=role if reading else None)
+                        compiler._layout_text_node(part)
+                        children.append(part)
+                        pending = ""
+                        paragraph = False
+                cursor += advance
+            if after > end:
+                pending += units[end][1][0]
+                paragraph = paragraph or units[end][1][0] in _PARAGRAPH
+            start = after
+        if start < len(units):
+            if region + 1 < len(regions):
                 region += 1
-                breaks.append(len(children))
-            else:
-                reject(frames[region], "CJK text exceeds frame bounds")
-            line = 0
-            paragraph = True
-            continue
-        origin = extent - thickness - line * step if mode == "vertical-rl" else line * step
-        base_axis = origin + .6 * em if horizontal else origin
-        ruby_axis = origin if horizontal else origin + 1.1 * em
-        end = start
-        used = 0
-        while end < len(units) and units[end][1][0] not in ("\n", "\r\n", "\u2028"):
-            used += units[end][3]
-            if used * em / 2 > measure + 1e-8:
-                while end > start and (units[end][1][0][0] in _CLOSE or units[end-1][1][-1][0] in _OPEN):
-                    end -= 1
-                break
-            end += 1
-        if end == start and units[start][1][0] not in ("\n", "\r\n", "\u2028"):
-            # Repeating the same line length cannot fit an indivisible group.
-            if region + 1 == len(regions):
-                reject(frames[region], "CJK group or punctuation exceeds line length")
-            region += 1
+            elif not paginate or not rows:
+                reject(frames[region], "CJK text cannot fit the frame and paragraph limits")
             breaks.append(len(children))
-            line = 0
-            paragraph = True
-            continue
-        # Recompute after backtracking over prohibited punctuation breaks.
-        row = units[start:end]
-        cursor = (measure - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
-        for run, base, reading, cells in row:
-            advance = cells * em / 2
-            features = (run.font_features or "kern=1") if horizontal else (run.font_features + ",vert=1,vrt2=1").strip(",")
-            for role, glyphs, size, axis in (("RB", base, em, base_axis), ("RT", reading, em / 2, ruby_axis)):
-                first = cursor + (advance - len(glyphs) * size) / 2
-                for i, glyph in enumerate(glyphs):
-                    pending += glyph
-                    if glyph.isspace():
-                        continue
-                    position = first + i * size
-                    x, y = (position, axis) if horizontal else (axis, position)
-                    part = replace(run, id=f"{run.id}__{len(children)}", content=glyph,
-                                   x_mm=x, y_mm=y, w_mm=size, h_mm=size,
-                                   font_size_pt=size * 72 / 25.4, line_height=1, text_align="center",
-                                   font_features=features,
-                                   direction="ltr", paragraph_direction="ltr" if paragraph else None,
-                                   reading_text=pending, children=[], ruby_id=run.id if reading else None,
-                                   ruby_role=role if reading else None)
-                    compiler._layout_text_node(part)
-                    children.append(part)
-                    pending = ""
-                    paragraph = False
-            cursor += advance
-        start = end
-        if start < len(units) and units[start][1][0] in ("\n", "\r\n", "\u2028"):
-            pending += units[start][1][0]
-            paragraph = True
-            start += 1
-        line += 1
     if not children:
         reject(frame, "CJK text needs visible content")
     children[-1].reading_text += pending

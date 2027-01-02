@@ -46,6 +46,40 @@ class CompositionTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(GSLError):
                 project(bad).compile(True)
 
+    def test_vertical_limits_and_paragraph_boundaries(self):
+        def compile_story(text, options):
+            return project(f"""text t {{size:15mm 10mm; font-size:5mm; line-height:1;
+                writing-mode:vertical-rl; {options} content:"{text}";}}""").compile(True)
+
+        for text, expected in (("一二三四五六七八", ["一二三四", "五六七八"]),
+                               ("一二\u2028三四五六七八", ["一二三四", "五六七八"]),
+                               ("一二三四\u2029五六七八九十", ["一二三四", "五六七八九十"])):
+            doc = compile_story(text, "paginate:true;orphans:2;widows:2;")
+            groups = [page.layers[0].nodes[0] for page in doc.pages]
+            self.assertEqual(["".join(g.content for g in f.children) for f in groups], expected)
+            self.assertEqual("".join(g.reading_text for f in groups for g in f.children), text)
+        for bad in ("widows:2;", "paginate:true;orphans:0;", "paginate:true;widows:1.5;",
+                    "paginate:true;orphans:3;widows:2;"):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                compile_story("一二三四五六七八", bad)
+
+    def test_linked_ruby_limits_use_outgoing_measure(self):
+        story = """text t {size:10mm 24mm; font-size:5mm; next-frame:b; widows:2; orphans:2;
+                    span first {content:"一二三四";} span place {content:"京都";ruby:"きょうと";} span last {content:"七八";}}
+                    text b {size:20mm 8mm;}"""
+        head, tail = project(story).compile(True).pages[0].layers[0].nodes
+        self.assertEqual(len(head.children), 4)
+        self.assertEqual(len(tail.children), 8)
+        self.assertEqual(tail.children[0].ruby_role, "RB")
+
+    def test_oversized_ruby_counts_as_one_widow_line(self):
+        story = """text t {size:10mm 24mm; font-size:5mm; next-frame:b; widows:2; orphans:2;
+                    span first {content:"一二三四五六";} span place {content:"日本橋";ruby:"にほんばし";}}
+                    text b {size:25mm 8mm;}"""
+        head, tail = project(story).compile(True).pages[0].layers[0].nodes
+        self.assertEqual(len(head.children), 4)
+        self.assertEqual(len(tail.children), 10)
+
     def test_vertical_plain_pagination(self):
         story = """text t {size:5mm 10mm; writing-mode:vertical-rl; font-size:5mm;
                            paginate:true; content:"がきくけこ";}"""

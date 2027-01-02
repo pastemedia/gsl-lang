@@ -13,7 +13,10 @@ impl Unit {
         (2 * self.base.len()).max(self.reading.len()) as f64 * em / 2.
     }
     fn newline(&self) -> bool {
-        matches!(self.base[0].as_str(), "\n" | "\r\n" | "\u{2028}")
+        matches!(
+            self.base[0].as_str(),
+            "\n" | "\r" | "\r\n" | "\u{85}" | "\u{2028}" | "\u{2029}"
+        )
     }
     fn can_follow(&self, previous: &Self) -> bool {
         !"」』）］】〉》〕。、！？：；ーぁぃぅぇぉっゃゅょァィゥェォッャュョ"
@@ -22,13 +25,94 @@ impl Unit {
     }
 }
 
+struct Line {
+    end: usize,
+    after: usize,
+    paragraph_end: bool,
+}
+
+struct Region {
+    measure: f64,
+    extent: f64,
+    limits: [usize; 2],
+}
+
+impl Region {
+    fn line(&self, units: &[Unit], start: usize, em: f64, lookahead: bool) -> Line {
+        let mut end = start;
+        let mut used = 0.;
+        while end < units.len() && !units[end].newline() {
+            used += units[end].advance(em);
+            if used > self.measure + 1e-8 {
+                while end > start && !units[end].can_follow(&units[end - 1]) {
+                    end -= 1;
+                }
+                if end == start && lookahead {
+                    // Count a group too large for this frame as one future line.
+                    end += 1;
+                    while end < units.len()
+                        && !units[end].newline()
+                        && !units[end].can_follow(&units[end - 1])
+                    {
+                        end += 1;
+                    }
+                    break;
+                }
+                return Line {
+                    end,
+                    after: end,
+                    paragraph_end: false,
+                };
+            }
+            end += 1;
+        }
+        let hard = end < units.len() && units[end].newline();
+        Line {
+            end,
+            after: end + usize::from(hard),
+            paragraph_end: hard && units[end].base[0] != "\u{2028}",
+        }
+    }
+
+    // Fit whole lines before emitting glyphs. As in styled flow, measure
+    // widow lines at the outgoing width (height for vertical writing).
+    fn rows(&self, units: &[Unit], start: usize, em: f64, thickness: f64, step: f64) -> Vec<Line> {
+        let mut rows = vec![];
+        let mut pos = start;
+        let mut first = 0;
+        while pos < units.len() && rows.len() as f64 * step + thickness <= self.extent + 1e-8 {
+            let line = self.line(units, pos, em, false);
+            if line.after == pos {
+                break;
+            }
+            pos = line.after;
+            if line.paragraph_end {
+                first = rows.len() + 1;
+            }
+            rows.push(line);
+        }
+        if pos < units.len() && first < rows.len() {
+            let [orphans, mut need] = self.limits;
+            while need > 0 && pos < units.len() {
+                let line = self.line(units, pos, em, true);
+                need -= 1;
+                pos = line.after;
+                if line.paragraph_end {
+                    break;
+                }
+            }
+            let keep = (rows.len() - first).saturating_sub(need);
+            rows.truncate(first + if keep >= orphans { keep } else { 0 });
+        }
+        rows
+    }
+}
+
 fn incompatible(n: &NodeAst) -> bool {
     n.props.iter().any(|p| {
         matches!(
             p.key.as_str(),
             "columns"
-                | "widows"
-                | "orphans"
                 | "wrap-around"
                 | "wrap-gap"
                 | "footnote"
@@ -65,7 +149,20 @@ pub(super) fn compose(
         if incompatible(frame) || auto(frame) || w <= 0. || h <= 0. {
             return Err("Use a fixed CJK frame without paragraph flow options".into());
         }
-        regions.push(if horizontal { (w, h) } else { (h, w) });
+        if !paginate
+            && get(&frame.props, "next-frame").is_none()
+            && ["widows", "orphans"]
+                .iter()
+                .any(|k| get(&frame.props, k).is_some())
+        {
+            return Err("Widows and orphans require next-frame or paginate".into());
+        }
+        let (measure, extent) = if horizontal { (w, h) } else { (h, w) };
+        regions.push(Region {
+            measure,
+            extent,
+            limits: minima(frame)?,
+        });
     }
     let align = match get(&n.props, "text-align").unwrap_or("start") {
         "start" => 0.,
@@ -86,6 +183,8 @@ pub(super) fn compose(
             || span.id.is_empty()
             || !span.children.is_empty()
             || incompatible(span)
+            || get(&span.props, "widows").is_some()
+            || get(&span.props, "orphans").is_some()
             || get(&span.props, "paginate").is_some()
             || get(&span.props, "next-frame").is_some()
         {
@@ -159,113 +258,91 @@ pub(super) fn compose(
     let step = thickness.max(leading);
     let mut region = 0;
     let mut ends = Vec::new();
-    let mut offset = 0.;
     let mut start = 0;
     let mut children = vec![];
     let mut pending = String::new();
-    let mut paragraph = true;
     while start < units.len() {
-        let (measure, extent) = regions[region];
-        if offset + thickness > extent + 1e-8 {
+        let Region {
+            measure, extent, ..
+        } = regions[region];
+        let rows = regions[region].rows(&units, start, em, thickness, step);
+        let mut paragraph = true;
+        for (index, line) in rows.iter().enumerate() {
+            let offset = index as f64 * step;
+            let end = line.end;
+            let origin = if mode == "vertical-rl" {
+                extent - thickness - offset
+            } else {
+                offset
+            };
+            let (base_axis, ruby_axis) = if horizontal {
+                (origin + 0.6 * em, origin)
+            } else {
+                (origin, origin + 1.1 * em)
+            };
+            // Recompute after backtracking over prohibited punctuation breaks.
+            let row = &units[start..end];
+            let mut cursor = (measure - row.iter().map(|u| u.advance(em)).sum::<f64>()) * align;
+            for unit in row {
+                let run = &runs[unit.run];
+                let advance = unit.advance(em);
+                for (role, glyphs, size, axis) in [
+                    ("RB", &unit.base, em, base_axis),
+                    ("RT", &unit.reading, em / 2., ruby_axis),
+                ] {
+                    let first = cursor + (advance - glyphs.len() as f64 * size) / 2.;
+                    for (i, g) in glyphs.iter().enumerate() {
+                        pending.push_str(g);
+                        if g.trim().is_empty() {
+                            continue;
+                        }
+                        let position = first + i as f64 * size;
+                        let (x, y) = if horizontal {
+                            (position, axis)
+                        } else {
+                            (axis, position)
+                        };
+                        let mut part = fragment(run, format!("{}__{}", run.id, children.len()));
+                        resize(&mut part, size, size);
+                        for (key, value) in [
+                            ("at", format!("{x}mm {y}mm")),
+                            ("font-size", format!("{size}mm")),
+                            ("line-height", "1".into()),
+                            ("direction", "ltr".into()),
+                            ("text-align", "center".into()),
+                            ("@reading", std::mem::take(&mut pending)),
+                            ("@composed-run", "true".into()),
+                            ("content", format!("\"{g}\"")),
+                        ] {
+                            set(&mut part.props, key, value);
+                        }
+                        if paragraph {
+                            set(&mut part.props, "@paragraph-direction", "ltr".into());
+                            paragraph = false;
+                        }
+                        if !unit.reading.is_empty() {
+                            set(&mut part.props, "@ruby-id", run.id.clone());
+                            set(&mut part.props, "@ruby-role", role.into());
+                        }
+                        children.push(part);
+                    }
+                }
+                cursor += advance;
+            }
+            if line.after > end {
+                pending.push_str(&units[end].base[0]);
+                paragraph |= line.paragraph_end;
+            }
+            start = line.after;
+        }
+        if start < units.len() {
             if region + 1 < regions.len() {
                 region += 1;
-            } else if !paginate || offset == 0. {
-                return Err("CJK text exceeds frame bounds".into());
+            } else if !paginate || rows.is_empty() {
+                return Err("CJK text cannot fit the frame and paragraph limits".into());
             }
             ends.push(children.len());
-            offset = 0.;
-            paragraph = true;
-            continue;
         }
-        let origin = if mode == "vertical-rl" {
-            extent - thickness - offset
-        } else {
-            offset
-        };
-        let (base_axis, ruby_axis) = if horizontal {
-            (origin + 0.6 * em, origin)
-        } else {
-            (origin, origin + 1.1 * em)
-        };
-        let mut end = start;
-        let mut used = 0.;
-        while end < units.len() && !units[end].newline() {
-            used += units[end].advance(em);
-            if used > measure + 1e-8 {
-                while end > start && !units[end].can_follow(&units[end - 1]) {
-                    end -= 1;
-                }
-                break;
-            }
-            end += 1;
-        }
-        if end == start && !units[start].newline() {
-            // Repeating the same line length cannot fit an indivisible group.
-            if region + 1 == regions.len() {
-                return Err("CJK group or punctuation exceeds line length".into());
-            }
-            region += 1;
-            ends.push(children.len());
-            offset = 0.;
-            paragraph = true;
-            continue;
-        }
-        // Recompute after backtracking over prohibited punctuation breaks.
-        let row = &units[start..end];
-        let mut cursor = (measure - row.iter().map(|u| u.advance(em)).sum::<f64>()) * align;
-        for unit in row {
-            let run = &runs[unit.run];
-            let advance = unit.advance(em);
-            for (role, glyphs, size, axis) in [
-                ("RB", &unit.base, em, base_axis),
-                ("RT", &unit.reading, em / 2., ruby_axis),
-            ] {
-                let first = cursor + (advance - glyphs.len() as f64 * size) / 2.;
-                for (i, g) in glyphs.iter().enumerate() {
-                    pending.push_str(g);
-                    if g.trim().is_empty() {
-                        continue;
-                    }
-                    let position = first + i as f64 * size;
-                    let (x, y) = if horizontal {
-                        (position, axis)
-                    } else {
-                        (axis, position)
-                    };
-                    let mut part = fragment(run, format!("{}__{}", run.id, children.len()));
-                    resize(&mut part, size, size);
-                    for (key, value) in [
-                        ("at", format!("{x}mm {y}mm")),
-                        ("font-size", format!("{size}mm")),
-                        ("line-height", "1".into()),
-                        ("direction", "ltr".into()),
-                        ("text-align", "center".into()),
-                        ("@reading", std::mem::take(&mut pending)),
-                        ("@composed-run", "true".into()),
-                        ("content", format!("\"{g}\"")),
-                    ] {
-                        set(&mut part.props, key, value);
-                    }
-                    if paragraph {
-                        set(&mut part.props, "@paragraph-direction", "ltr".into());
-                        paragraph = false;
-                    }
-                    if !unit.reading.is_empty() {
-                        set(&mut part.props, "@ruby-id", run.id.clone());
-                        set(&mut part.props, "@ruby-role", role.into());
-                    }
-                    children.push(part);
-                }
-            }
-            cursor += advance;
-        }
-        start = end;
-        if start < units.len() && units[start].newline() {
-            pending.push_str(&units[start].base[0]);
-            paragraph = true;
-            start += 1;
-        }
-        offset += step;
     }
     let last = children
         .last_mut()
@@ -347,6 +424,70 @@ mod tests {
         assert!(compile(&story.replace("14mm", "10mm")).is_err());
         assert!(compile(&story.replace("next-frame:b", "paginate:true")).is_err());
         assert!(compile(&story.replace("next-frame:b", "paginate:true;next-frame:b")).is_err());
+    }
+
+    #[test]
+    fn vertical_limits_and_paragraph_boundaries() {
+        let compile = |story: &str, options: &str| {
+            crate::parse_document(&format!(
+                r#"@version 0.8; document d {{page p {{ text t {{size:15mm 10mm; font-size:5mm; line-height:1;
+                writing-mode:vertical-rl; {options} content:"{story}";}} }} }}"#
+            ))
+        };
+        let opts = "paginate:true;orphans:2;widows:2;";
+        for (story, expected) in [
+            ("一二三四五六七八", ["一二三四", "五六七八"]),
+            ("一二\u{2028}三四五六七八", ["一二三四", "五六七八"]),
+            ("一二三四\u{2029}五六七八九十", ["一二三四", "五六七八九十"]),
+        ] {
+            let doc = compile(story, opts).unwrap();
+            let pages: Vec<String> = doc
+                .pages
+                .iter()
+                .map(|p| p.layers[0].nodes[0].children.iter().map(content).collect())
+                .collect();
+            assert_eq!(pages, expected);
+            let reading: String = doc
+                .pages
+                .iter()
+                .flat_map(|p| &p.layers[0].nodes[0].children)
+                .map(|g| get(&g.props, "@reading").unwrap())
+                .collect();
+            assert_eq!(reading, story);
+        }
+        for bad in [
+            "widows:2;",
+            "paginate:true;orphans:0;",
+            "paginate:true;widows:1.5;",
+            "paginate:true;orphans:3;widows:2;",
+        ] {
+            assert!(compile("一二三四五六七八", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn linked_ruby_limits_use_outgoing_measure() {
+        let doc=crate::parse_document(r#"@version 0.8; document d {page p {
+            text t {size:10mm 24mm; font-size:5mm; next-frame:b; widows:2; orphans:2;
+                span first {content:"一二三四";} span place {content:"京都";ruby:"きょうと";} span last {content:"七八";}}
+            text b {size:20mm 8mm;}
+        }}"#).unwrap();
+        let frames = &doc.pages[0].layers[0].nodes;
+        assert_eq!(frames[0].children.len(), 4);
+        assert_eq!(frames[1].children.len(), 8);
+        assert_eq!(get(&frames[1].children[0].props, "@ruby-role"), Some("RB"));
+    }
+
+    #[test]
+    fn oversized_ruby_counts_as_one_widow_line() {
+        let doc = crate::parse_document(r#"@version 0.8; document d {page p {
+            text t {size:10mm 24mm; font-size:5mm; next-frame:b; widows:2; orphans:2;
+                span first {content:"一二三四五六";} span place {content:"日本橋";ruby:"にほんばし";}}
+            text b {size:25mm 8mm;}
+        }}"#).unwrap();
+        let frames = &doc.pages[0].layers[0].nodes;
+        assert_eq!(frames[0].children.len(), 4);
+        assert_eq!(frames[1].children.len(), 10);
     }
 
     #[test]

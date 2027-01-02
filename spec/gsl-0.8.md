@@ -112,7 +112,7 @@ text story {
 - Each extended grapheme cluster within a span occupies an upright em square. In vertical frames the compiler requests the font's `vert` and `vrt2` alternates. Latin text stays upright. Use a font with Japanese vertical forms. A line separator (U+2028) starts another line or column.
 - A quoted `ruby` reading sits above horizontal text or to the right of vertical text in half-size type. Keep both base and reading free of spaces and breaks. The pair moves together and the shorter sequence is centered along the longer one. Line or column pitch follows `line-height` with a minimum of 1 em, or 1.6 em throughout a frame with readings.
 - Automatic breaks avoid common opening brackets at line or column ends and closing punctuation, small kana and prolonged sound marks at the beginning. These are basic Japanese break rules. Full vertical font metrics and mixed sideways text remain future work.
-- Use one base type size. Set `text-align` to `start`, `center` or `end` to align each line or column after wrapping. Horizontal frames also accept `left` and `right`. Notes, shape exclusions, explicit column counts, widow and orphan limits and paragraph spacing controls are unsupported in this mode. Each story can contain up to 10,000 clusters including readings.
+- Use one base type size. Set `text-align` to `start`, `center` or `end` to align each line or column after wrapping. Horizontal frames also accept `left` and `right`. Notes, shape exclusions, explicit column counts and paragraph spacing controls are unsupported in this mode. Each story can contain up to 10,000 clusters including readings.
 - GIR keeps source order with `writing_mode` on the group and `ruby_id` and `ruby_role` on annotated glyphs. Tagged PDF groups each base and reading under `Ruby` as `RB` then `RT`. PDF 1.7 provides `TbRl` for vertical right-to-left columns and has no equivalent for vertical left-to-right columns. Test pronunciation and navigation with the intended reader.
 
 ### Continuing CJK stories
@@ -123,6 +123,14 @@ A vertical story or horizontal ruby frame can use the same **Text flow** options
 - Choose **Automatic** or set `paginate: true` on a named top-level frame. Each generated page repeats the original frame dimensions and position. For example, in [Ruby](../examples/adaptive/ruby.gsl), use `size: 102mm 16mm; paginate: true;` to put each line on its own page. If one group cannot fit on an empty page, compilation stops with a diagnostic.
 
 Choose one flow option per story. Both keep base and reading together and preserve their logical order in tagged PDF.
+
+Set `orphans` and `widows` on a paginating frame or each outgoing link. Both accept positive integers and default to 1. In vertical writing, one line is one vertical column. In horizontal ruby, the annotation above a line does not add another line.
+
+- `orphans` sets the minimum lines of a split paragraph to leave in the current frame. `widows` sets the minimum lines to carry forward. As in other linked stories, count both at the outgoing frame’s line length. The receiving frame can rewrap them. A ruby or punctuation group too large for the outgoing line counts as one future line.
+- A forced line break (U+2028) stays in the paragraph. A newline or paragraph separator (U+2029) starts a new paragraph. Whole paragraphs can be shorter than either minimum.
+- The composer moves the split earlier or moves the paragraph intact. If no text can advance on an empty automatic page, compilation reports an error.
+
+The [Harvest example](../examples/adaptive/harvest.gsl) has room for three vertical columns on a page. With `orphans: 2; widows: 2;` it places two columns on each page. In Studio, set **widows** to 1 to see three columns on the first page and one on the second.
 
 ### Kerning, optical margins and kashida
 
