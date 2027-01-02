@@ -75,7 +75,7 @@ Mark headings with `heading-level: 1;` through `6` and add an empty text frame w
 
 ### Advanced editing in Rust Studio
 
-Shift-click objects to select siblings, then use **Edit** and **Arrange** to group, copy, reorder or distribute them. Double-click styled text on the canvas or choose **Edit text** to format a selection across spans. Try the Arabic greeting in [Context](examples/adaptive/context.gsl). Choose **More options** for story flow, gradients, paths and image adjustments. Use **+ Artwork** for vector shapes or project images. See the [editing guide](spec/gsl-0.8.md#arrange-and-edit-artwork) for shortcuts, limits and examples.
+Shift-click objects to select siblings, then use **Edit** and **Arrange** to group, copy, reorder or distribute them. Double-click styled text on the canvas or choose **Edit text** to replace or format a selection across spans. Try the Arabic greeting in [Context](examples/adaptive/context.gsl). Choose **More options** for story flow, gradients, paths and image adjustments. Use **+ Artwork** for vector shapes or project images. See the [editing guide](spec/gsl-0.8.md#arrange-and-edit-artwork) for shortcuts, limits and examples.
 
 ### Create publishing fields visually
 

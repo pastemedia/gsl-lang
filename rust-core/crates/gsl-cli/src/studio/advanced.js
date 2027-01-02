@@ -659,7 +659,7 @@ const advanced = (() => {
     let start, end;
     const fields = [
       ["storyRange", "Select text", "textarea", story],
-      ["replacement", "Replace selection (one span, blank keeps text)", "textarea", ""],
+      ["replacement", "Replace selection (uses first style, blank keeps text)", "textarea", ""],
       ["weight", "Weight", ["", "400", "500", "600", "700", "800", "900"], ""],
       ["ink", "Colour (#RRGGBB)", "text", ""],
       ["points", "Size (pt)", "text", ""],
@@ -684,14 +684,29 @@ const advanced = (() => {
       if (v.locale) style.language = languageValue(v.locale);
       const styling = Object.keys(style).length > 0;
       requireThat(styling || v.replacement, "Enter replacement text or choose a style.");
-      requireThat(!v.replacement || touched.length === 1, "Replace text in one span at a time.");
+      const across = v.replacement && touched.length > 1;
+      if (across) {
+        requireThat(touched.every(({ b }) => !b.props.ruby && !b.props.href),
+          "Edit ruby bases and links separately to keep their annotations.");
+        requireThat(touched.slice(1).every(({ b, text, start: base }) =>
+          !b.props.footnote || text.slice(end - base).trim()),
+          "Keep some text for each footnote or edit its span separately.");
+      }
       requireThat(!v.replacement.includes("{{"), "Use literal replacement text.");
       const used = names();
       const edits = [];
       for (const { b, text, start: base } of touched) {
         const before = text.slice(0, Math.max(0, start - base));
         const after = text.slice(end - base);
+        // Insert once in logical order. Preserve the last span's identity
+        // and metadata if it still owns a suffix after the selection.
+        if (across && b !== touched[0].b) {
+          edits.push(after ? prop(b, "content", quote(after)) : [b.start, b.end, ""]);
+          continue;
+        }
         const middle = v.replacement || text.slice(before.length, text.length - after.length);
+        if (v.replacement && !styling)
+          requireThat(!(before + middle + after).includes("{{"), "Use literal replacement text.");
         if (!styling) {
           edits.push(prop(b, "content", quote(before + middle + after)));
           continue;
@@ -747,7 +762,7 @@ const advanced = (() => {
       for (const r of displayRuns) {
         if (r.end <= start || r.start >= end) continue;
         const piece = document.createElement("span");
-        piece.textContent = story.slice(Math.max(start, r.start), Math.min(end, r.end));
+        piece.textContent = controls.replacement.value || story.slice(Math.max(start, r.start), Math.min(end, r.end));
         const attr = key => raw(r.b, key) || raw(frame, key);
         piece.style.fontWeight = controls.weight.value || attr("font-weight");
         piece.style.color = controls.ink.value || attr("fill");
@@ -755,11 +770,9 @@ const advanced = (() => {
         piece.style.fontSize = controls.points.value ? controls.points.value + "pt" : attr("font-size");
         piece.lang = controls.locale.value || attr("language").slice(1, -1);
         sample.append(piece);
+        if (controls.replacement.value) break;
       }
       if (!sample.childNodes.length) sample.textContent = "Select text above to preview formatting.";
-      else if (controls.replacement.value && sample.childNodes.length === 1 &&
-               runs.some(r => r.start <= start && r.end >= end))
-        sample.firstChild.textContent = controls.replacement.value;
     };
     expand.onclick = () => {
       while (start > 0 && !boundaries.has(start)) start--;
