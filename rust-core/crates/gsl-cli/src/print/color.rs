@@ -11,7 +11,7 @@ pub(super) struct Conversion {
     limit: f64,
 }
 
-fn profiles(p: &Profiles) -> Result<(ColorProfile, ColorProfile)> {
+pub(super) fn profiles(p: &Profiles) -> Result<(ColorProfile, ColorProfile)> {
     let output = &p.output.as_ref().ok_or("Missing CMYK output profile")?.0;
     Ok((
         ColorProfile::new_from_slice(&p.rgb)?,
@@ -19,7 +19,7 @@ fn profiles(p: &Profiles) -> Result<(ColorProfile, ColorProfile)> {
     ))
 }
 
-fn options(intent: RenderingIntent) -> TransformOptions {
+pub(super) fn options(intent: RenderingIntent) -> TransformOptions {
     TransformOptions {
         rendering_intent: intent,
         ..Default::default()
@@ -80,12 +80,12 @@ pub(super) struct Proof {
 }
 
 impl Proof {
-    pub fn render(
+    pub(super) fn scene(
         &self,
         doc: &DocumentAst,
         root: Option<&Path>,
         gir: &Value,
-    ) -> Result<(Vec<u8>, Value)> {
+    ) -> Result<(Profiles, usvg::Tree, [u32; 2], tiny_skia::Transform)> {
         let d = &gir["document"];
         if self.page >= doc.pages.len() {
             return Err("Page not found".into());
@@ -104,12 +104,22 @@ impl Proof {
             opts.fontdb_mut().load_system_fonts();
         }
         let tree = usvg::Tree::from_str(&svg, &opts)?;
-        let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("Invalid proof dimensions")?;
-        pix.fill(tiny_skia::Color::WHITE);
         let scale = tiny_skia::Transform::from_scale(
             w as f32 / tree.size().width(),
             h as f32 / tree.size().height(),
         );
+        Ok((p, tree, [w, h], scale))
+    }
+
+    pub fn render(
+        &self,
+        doc: &DocumentAst,
+        root: Option<&Path>,
+        gir: &Value,
+    ) -> Result<(Vec<u8>, Value)> {
+        let (p, tree, [w, h], scale) = self.scene(doc, root, gir)?;
+        let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("Invalid proof dimensions")?;
+        pix.fill(tiny_skia::Color::WHITE);
         resvg::render(&tree, scale, &mut pix.as_mut());
 
         let (working, printer) = profiles(&p)?;

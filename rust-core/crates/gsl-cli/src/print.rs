@@ -3,6 +3,7 @@ mod color;
 mod managed;
 use moxcms::RenderingIntent;
 mod press;
+mod separate;
 use gsl_gir::preflight;
 use gsl_syntax::DocumentAst;
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
@@ -164,7 +165,22 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
             highlight: payload["highlight"] == true,
             intent: RenderingIntent::RelativeColorimetric,
         };
-        let (png, mut report) = proof.render(&doc, root, &gir)?;
+        let view = payload["view"].as_str().unwrap_or("proof");
+        let (png, mut report) = if view == "proof" {
+            let (png, mut report) = proof.render(&doc, root, &gir)?;
+            report["plate_names"] = separate::names(&gir, proof.page);
+            (png, report)
+        } else {
+            let sheets = separate::Sheets::render(
+                &proof,
+                &doc,
+                root,
+                &gir,
+                None,
+                payload["overprint"] != false,
+            )?;
+            (sheets.png(view)?, sheets.report)
+        };
         report["png"] = Value::String(base64::engine::general_purpose::STANDARD.encode(png));
         return Ok(serde_json::to_vec(&report)?);
     }
@@ -197,6 +213,8 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
 pub(super) fn run(args: &[String]) -> Result<bool> {
     let export = args[0] == "pdf";
     let soft = args[0] == "proof";
+    let separate = args[0] == "separate";
+    let mut overprint = true;
     let mut highlight = false;
     let mut intent = None;
     let input = Path::new(&args[1]).canonicalize()?;
@@ -217,14 +235,17 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--variant" => variant = Some(value()?),
             "--time" => time = Some(value()?.parse()?),
             "--page" => page = Some(value()?),
-            "--min-ppi" if !soft => options.min_ppi = Some(value()?.parse()?),
+            "--no-overprint" if separate => overprint = false,
+            "--tac-limit" if separate => options.max_tac = Some(value()?.parse()?),
+            "--out-dir" if separate => output = Some(Path::new(value()?)),
+            "--min-ppi" if !soft && !separate => options.min_ppi = Some(value()?.parse()?),
             "--max-tac" if !soft => options.max_tac = Some(value()?.parse()?),
             "--ppi" => options.ppi = Some(value()?.parse()?),
-            "--require-cmyk" if !soft => options.require_cmyk = true,
+            "--require-cmyk" if !soft && !separate => options.require_cmyk = true,
             "--json" if !export => json = true,
             "--convert-cmyk" if export => options.convert_cmyk = true,
             "--gamut-warning" if soft => highlight = true,
-            "--intent" if soft || export => {
+            "--intent" if soft || export || separate => {
                 intent = Some(match value()? {
                     "perceptual" => RenderingIntent::Perceptual,
                     "relative-colorimetric" => RenderingIntent::RelativeColorimetric,
@@ -269,14 +290,37 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
     if output.is_some_and(|out| out.canonicalize().is_ok_and(|p| p == input)) {
         return Err("Output would overwrite input".into());
     }
-    if soft {
-        let out = output.ok_or("Expected --out proof.png")?;
+    if soft || separate {
         let proof = color::Proof {
             page: options.page.unwrap_or(0),
-            ppi: options.ppi.unwrap_or(144.),
+            ppi: options.ppi.unwrap_or(if separate { 150. } else { 144. }),
             highlight,
             intent,
         };
+        if separate {
+            let out = output.ok_or("Expected --out-dir plates")?;
+            let sheets = separate::Sheets::render(
+                &proof,
+                &doc,
+                Some(base),
+                &gir,
+                options.max_tac,
+                overprint,
+            )?;
+            sheets.save(out)?;
+            if json {
+                println!("{}", sheets.report)
+            } else {
+                println!(
+                    "Peak TAC {:.2}% · {} pixels over limit · {}",
+                    sheets.report["max_tac_percent"].as_f64().unwrap(),
+                    sheets.report["tac_exceeded_pixels"],
+                    out.display()
+                );
+            }
+            return Ok(true);
+        }
+        let out = output.ok_or("Expected --out proof.png")?;
         let (bytes, report) = proof.render(&doc, Some(base), &gir)?;
         publish(out, &bytes, None, ".png")?;
         if json {

@@ -198,6 +198,7 @@
   .diag-item.warning { border-left-color: var(--warn); }
   #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
   #proofDialog::backdrop { background:#0009; }
+  #heatLegend { margin:0 0 12px; font-size:12px; }
   #proofMessage { margin:12px 0; }
   #proofImage:not([hidden]) { display:block; max-width:80vw; max-height:65vh; margin:12px auto; }
   #saveProof { margin-left:16px; color:var(--text); }
@@ -302,7 +303,15 @@
 <dialog id="proofDialog" aria-labelledby="proofTitle">
   <form method="dialog"><button style="float:right">Close</button></form>
   <h3 id="proofTitle">Soft proof</h3>
+  <label>View <select id="proofView">
+    <option value="proof">Soft proof</option>
+    <option value="composite">Ink composite</option>
+    <option value="tac">Total ink coverage</option>
+    <optgroup id="proofPlates" label="Separations"></optgroup>
+  </select></label>
+  <label hidden id="overprintControl"><input type="checkbox" id="simulateOverprint" checked> Simulate overprint</label>
   <p id="proofMessage" role="status"></p>
+  <p hidden id="heatLegend">White · no process ink &nbsp; Teal · below 80% of limit &nbsp; Amber · near limit &nbsp; Red · over limit</p>
   <img hidden id="proofImage" alt="Simulated print colors on white paper">
   <label><input type="checkbox" id="gamutWarning"> Highlight large color shifts in magenta</label>
   <a hidden id="saveProof" download="proof.png">Save PNG</a>
@@ -740,9 +749,16 @@ const pdfExport = document.getElementById("btnPdf");
 const proofButton = document.getElementById("btnProof");
 const proofDialog = document.getElementById("proofDialog");
 const gamutWarning = document.getElementById("gamutWarning");
+const proofView = document.getElementById("proofView");
+const proofPlates = document.getElementById("proofPlates");
+const simulateOverprint = document.getElementById("simulateOverprint");
 let proofRevision = 0;
 async function refreshProof() {
   const request = ++proofRevision;
+  const view = proofView.value;
+  gamutWarning.parentElement.hidden = view !== "proof";
+  document.getElementById("overprintControl").hidden = view === "proof";
+  document.getElementById("heatLegend").hidden = view !== "tac";
   const message = document.getElementById("proofMessage");
   const image = document.getElementById("proofImage");
   const save = document.getElementById("saveProof");
@@ -752,25 +768,46 @@ async function refreshProof() {
     const response = await fetch("/api/proof", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({source: editor.value, variant: variantInput.value.trim(),
-        time: Number(timeInput.value), page: Number(pageInput.value), highlight: gamutWarning.checked})
+        time: Number(timeInput.value), page: Number(pageInput.value), highlight: gamutWarning.checked,
+        view, overprint: simulateOverprint.checked})
     });
     const result = await response.json();
     if (request !== proofRevision || !proofDialog.open) return;
     if (!response.ok) throw new Error(result.error);
     image.src = save.href = "data:image/png;base64," + result.png;
     image.hidden = save.hidden = false;
-    message.textContent = result.profile + " · " + result.out_of_gamut_percent.toFixed(2) +
-      "% of pixels shifted by more than 5 ΔE76";
+    const names = result.plate_names || Object.keys(result.plates);
+    proofPlates.replaceChildren(...names.map(name => new Option(name, "plate:" + name)));
+    proofView.value = view;
+    save.download = view + ".png";
+    if (view === "proof") {
+      message.textContent = result.profile + " · " + result.out_of_gamut_percent.toFixed(2) +
+        "% of pixels shifted by more than 5 ΔE76";
+    } else {
+      if (view.startsWith("plate:")) {
+        const plate = result.plates[view.slice(6)];
+        save.download = plate.file;
+        message.textContent = plate.coverage_percent.toFixed(2) + "% average ink coverage · Black indicates full ink";
+      } else {
+        message.textContent = result.max_tac_percent.toFixed(1) + "% peak CMYK · " +
+          result.tac_exceeded_pixels.toLocaleString() + " pixels above " + result.tac_limit_percent + "%";
+      }
+    }
   } catch (err) {
     if (request === proofRevision) message.textContent = err.message;
   }
 }
 proofButton.addEventListener("click", () => {
   stopPlayback();
+  proofView.value = "proof";
+  proofPlates.replaceChildren();
+  simulateOverprint.checked = true;
   proofDialog.showModal();
   refreshProof();
 });
-gamutWarning.addEventListener("change", refreshProof);
+for (const control of [proofView, gamutWarning, simulateOverprint]) {
+  control.addEventListener("change", refreshProof);
+}
 let printRevision = 0;
 async function printRequest(exportPdf) {
   stopPlayback();

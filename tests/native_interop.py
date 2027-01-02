@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from PIL import Image
+from PIL import Image, ImageChops
 from pypdf import PdfReader
 
 from gsl.exporters.pdf_exporter import export_pdf
@@ -34,6 +34,55 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_overprint_tac_and_knockout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            job = Path(folder) / "stack.gsl"
+            job.write_text("""@version 0.8;
+                document stack {size:25.4mm 12.7mm; page front {
+                  rect base {size:25.4mm 12.7mm;fill:cmyk(100%,0%,0%,0%);}
+                  rect top {size:12.7mm 12.7mm;fill:cmyk(0%,100%,0%,0%);overprint:true;}
+                } output press {maximum-ink-coverage:150%;}}""")
+            out = Path(folder) / "plates"
+            args = ("--out-dir", out, "--ppi", "100", "--page", "front", "--json")
+            report = json.loads(native("separate", job, *args))
+            self.assertEqual(report, json.loads((out / "separations.json").read_text()))
+            self.assertEqual(report["max_tac_percent"], 200)
+            self.assertEqual(report["tac_exceeded_pixels"], 2500)
+            self.assertEqual(report["plates"]["Cyan"]["coverage_percent"], 100)
+            with Image.open(out / "tac_heatmap.png") as heat:
+                self.assertEqual(heat.getpixel((10, 10)), (230, 35, 40))
+                self.assertNotEqual(heat.getpixel((90, 10)), (230, 35, 40))
+            with Image.open(out / "composite.png") as composite:
+                overlap = composite.getpixel((10, 10))
+            gir = job.with_suffix(".gir")
+            gir.write_text(native("gir", job))
+            ko = json.loads(native("separate", gir, *args, "--no-overprint"))
+            self.assertEqual(ko["max_tac_percent"], 100)
+            self.assertEqual(ko["tac_exceeded_pixels"], 0)
+            self.assertEqual(ko["plates"]["Cyan"]["coverage_percent"], 50)
+            with Image.open(out / "composite.png") as composite:
+                self.assertNotEqual(overlap, composite.getpixel((10, 10)))
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("separate", job, *args, "--tac-limit", "401")
+            self.assertEqual(ko, json.loads((out / "separations.json").read_text()))
+
+    def test_native_plate_images_and_spot_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            job = Path(folder) / "patch.gsl"
+            Image.new("RGBA", (30, 30), (255, 0, 0, 128)).save(job.with_suffix(".png"))
+            job.write_text("""@version 0.8; document d {size:25.4mm 12.7mm;page p {
+                rect a {size:12.7mm 12.7mm;fill:spot("A/B",100%,#aaaaaa);}
+                rect b {at:12.7mm 0mm;size:12.7mm 12.7mm;fill:spot("A B",100%,#aaaaaa);}
+                image patch {at:12.7mm 0mm;size:12.7mm 12.7mm;src:asset("patch.png");}
+            }}""")
+            report = json.loads(native("separate", job, "--out-dir", folder, "--ppi", "100", "--json"))
+            files = [p["file"] for p in report["plates"].values()]
+            self.assertEqual(len(set(files)), 6)
+            for name, expected in {"A/B": (0, 255), "A B": (255, 128), "Magenta": (255, 127)}.items():
+                with Image.open(Path(folder) / report["plates"][name]["file"]) as plate:
+                    for x, value in zip((25, 75), expected):
+                        self.assertAlmostEqual(plate.getpixel((x, 25)), value, delta=1)
+
     def test_native_soft_proof_and_gamut_overlay(self):
         from PIL import ImageCms
         with tempfile.TemporaryDirectory() as folder:
@@ -128,11 +177,16 @@ class NativeInterop(unittest.TestCase):
             native("pdf", ROOT / "examples/adaptive/inks.gsl", "--out", pdf)
             subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=tiffsep",
                             "-r254", "-sOutputFile=ink-%d.tif", pdf], cwd=folder, check=True)
+            report = json.loads(native("separate", ROOT / "examples/adaptive/inks.gsl",
+                                       "--out-dir", folder, "--ppi", "254", "--json"))
+            self.assertEqual(report["max_tac_percent"], 100)
             # At 10 px/mm sample background, overprinted tint, stroke and knockout fill.
             for name, expected in {"Cyan": [0, 0, 255, 255], "Magenta": [255, 255, 255, 0],
                                    "Foil Gold": [255, 128, 0, 255], "Black": [255] * 4,
                                    "Yellow": [255] * 4}.items():
                 with Image.open(Path(folder) / f"ink-1({name}).tif") as plate:
+                    with Image.open(Path(folder) / report["plates"][name]["file"]) as preview:
+                        self.assertLessEqual(ImageChops.difference(plate, preview).getextrema()[1], 1)
                     for x, value in zip([50, 150, 400, 475], expected):
                         self.assertAlmostEqual(plate.getpixel((x, 150)), value, delta=1, msg=name)
 
@@ -347,6 +401,12 @@ class NativeInterop(unittest.TestCase):
                 self.assertTrue(proof["highlighted"])
                 with Image.open(BytesIO(base64.b64decode(proof["png"]))) as image:
                     self.assertEqual(image.size, (340, 227))
+                inks = {"source": (ROOT / "examples/adaptive/inks.gsl").read_text()}
+                self.assertIn("Foil Gold", json.loads(request("/api/proof", inks))["plate_names"])
+                for view in ("plate:Foil Gold", "composite", "tac"):
+                    result = json.loads(request("/api/proof", dict(inks, view=view)))
+                    self.assertEqual(result["max_tac_percent"], 100)
+                    self.assertTrue(base64.b64decode(result["png"]).startswith(b"\x89PNG"))
                 low_res = json.loads(request("/api/preflight", payload))
                 self.assertEqual(low_res["errors"][0]["code"], "GSL-PRE-011")
                 with self.assertRaises(HTTPError):

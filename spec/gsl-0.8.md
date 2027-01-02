@@ -207,4 +207,22 @@ Use `gsl-cli proof artwork.gsl --page 0 --ppi 144 --out proof.png --json` to sim
 
 The proof compares the composite RGB preview sent directly to sRGB with the same preview transformed through the CMYK printer profile to sRGB. The JSON report counts pixels whose CIELAB D65 distance (ΔE76) exceeds 5. Add `--gamut-warning` to highlight those pixels in magenta. Studio's **Soft proof** shows the current page, variant and time at 144 ppi and offers the same overlay and a PNG download.
 
-This is an estimate of visible shifts. Colors inside the gamut can also shift. The composite uses preview colors for existing CMYK and spot inks and cannot simulate overprinting, physical plates or paper texture. Check separations on the exported PDF before production.
+This is an estimate of visible shifts. Colors inside the gamut can also shift. The RGB soft proof uses preview colors for existing CMYK and spot inks and cannot simulate overprinting, physical plates or paper texture. Check separations on the exported PDF before production.
+
+### Ink separations and overprint
+
+Run these commands from the repository root to compare the same page with and without overprint.
+
+```sh
+rust-core/target/debug/gsl-cli separate examples/adaptive/inks.gsl --out-dir plates --json
+rust-core/target/debug/gsl-cli separate examples/adaptive/inks.gsl --out-dir knockout --no-overprint
+```
+
+The command accepts GSL or GIR, selects the first page at 150 ppi by default and renders the trim area. Use `--page` with a name or zero-based index, `--ppi` for resolution and `--intent` for ICC conversion. GSL source also accepts `--variant` and `--time`. The combined limit is 50 million pixels across all plates. Lower the resolution for larger jobs.
+
+- Each `plate_*.png` is grayscale. White represents paper and black represents 100% of that ink. The exporter preserves solid CMYK values and named tints, converts RGB paints and images as in `pdf --convert-cmyk`, and applies image alpha. The managed PDF restrictions on effects apply.
+- `composite.png` combines process plates with the CMYK alternates of spot inks and uses the printer profile to simulate display color. Overprint mode 1 preserves untouched plates and zero process channels. With `--no-overprint`, each paint knocks out underlying inks. These previews cannot predict metallic reflection, opaque white or physical finishing.
+- `tac_heatmap.png` sums the four process channels after compositing. Spot plates are excluded. White means no process ink, teal means below 80% of the limit, amber means 80% through 100% of the limit, and red means above the limit. Set `--tac-limit` in percent (above zero through 400) to override the press profile or the 300% default. Exceeding the threshold is reported and still produces the heatmap.
+- `separations.json` maps ink names to filenames and reports average ink strength across the page, peak total area coverage (TAC) and the count of pixels above the limit. `--json` also prints this report. Use the manifest when reusing an output folder, since unrelated files remain in place.
+
+In Rust Studio, open **Soft proof** and choose **Ink composite**, **Total ink coverage** or an individual separation. Toggle **Simulate overprint** to compare with knockout. **Save PNG** downloads the current view. Measurements are estimates at the selected resolution with 8-bit channels. Check the final PDF on the intended RIP before production.
