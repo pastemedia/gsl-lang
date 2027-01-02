@@ -28,6 +28,7 @@ from .ast_nodes import (
 from .color import GSLColor
 from .barcodes import validate_payload
 from .diagnostics import Diagnostic, ExitCode, GSLError, SourceSpan
+from .image_orientation import display_size
 from .text_layout import layout_text
 from .gir import (
     GIRBox,
@@ -316,7 +317,7 @@ class SemanticCompiler:
             return
         try:
             with Image.open(img_path) as im:
-                px_w, px_h = im.size
+                px_w, px_h = display_size(im)
             node.source_px_size = (px_w, px_h)
             if node.w_mm > 0 and node.h_mm > 0:
                 w_in = node.w_mm / 25.4

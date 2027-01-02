@@ -1,6 +1,9 @@
 use super::{interchange, prop_val, NodeAst};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use image::{imageops, ImageFormat, ImageReader, RgbaImage};
+use image::{
+    imageops, metadata::Orientation, DynamicImage, ImageDecoder, ImageFormat, ImageReader,
+    RgbaImage,
+};
 use std::{io::Cursor, path::Path};
 
 const PX_PER_MM: f64 = 150. / 25.4;
@@ -55,25 +58,46 @@ pub(super) fn embed(
     }
 
     let effects = Effects::parse(node).map_err(|e| fail(&e))?;
-    let (bytes, mime, aspect) = if effects.active() {
+    let names = ["Min", "Mid", "Max"];
+    let aspect = if mode == "none" {
+        "none".into()
+    } else {
+        format!("x{}Y{} {mode}", names[ax], names[ay])
+    };
+    let mut decoder = ImageReader::new(Cursor::new(bytes.as_slice()))
+        .with_guessed_format()
+        .map_err(|e| fail(&e.to_string()))?
+        .into_decoder()
+        .map_err(|e| fail(&e.to_string()))?;
+    let orientation = decoder.orientation().map_err(|e| fail(&e.to_string()))?;
+    let (bytes, mime, aspect) = if effects.active() || orientation != Orientation::NoTransforms {
+        let (sw, sh) = decoder.dimensions();
+        check_size(sw, sh).map_err(|e| fail(&e))?;
         let size = (
             (width * PX_PER_MM).round_ties_even().max(1.) as u32,
             (height * PX_PER_MM).round_ties_even().max(1.) as u32,
         );
-        let mut frame = fitted(&bytes, size, fit, (ax, ay)).map_err(|e| fail(&e))?;
-        effects.apply(&mut frame);
+        if effects.active() {
+            check_size(size.0, size.1).map_err(|e| fail(&e))?;
+        }
+        let mut source = DynamicImage::from_decoder(decoder).map_err(|e| fail(&e.to_string()))?;
+        source.apply_orientation(orientation);
+        let (frame, aspect) = if effects.active() {
+            let mut frame =
+                fitted(source.into_rgba8(), size, fit, (ax, ay)).map_err(|e| fail(&e))?;
+            effects.apply(&mut frame);
+            (frame, "none".into())
+        } else {
+            // Normalize EXIF once at source resolution. SVG still handles fitting.
+            (source.into_rgba8(), aspect)
+        };
         let mut png = Cursor::new(Vec::new());
         frame
             .write_to(&mut png, ImageFormat::Png)
             .map_err(|e| fail(&e.to_string()))?;
-        (png.into_inner(), "png", "none".into())
+        (png.into_inner(), "png", aspect)
     } else {
-        let names = ["Min", "Mid", "Max"];
-        let aspect = if mode == "none" {
-            "none".into()
-        } else {
-            format!("x{}Y{} {mode}", names[ax], names[ay])
-        };
+        drop(decoder);
         (bytes, mime, aspect)
     };
     Ok((
@@ -90,19 +114,12 @@ fn check_size(w: u32, h: u32) -> Result<(), String> {
 }
 
 fn fitted(
-    bytes: &[u8],
+    source: RgbaImage,
     (w, h): (u32, u32),
     fit: &str,
     (ax, ay): (usize, usize),
 ) -> Result<RgbaImage, String> {
-    check_size(w, h)?;
-    let reader = || {
-        ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|e| e.to_string())
-    };
-    let (sw, sh) = reader()?.into_dimensions().map_err(|e| e.to_string())?;
-    check_size(sw, sh)?;
+    let (sw, sh) = source.dimensions();
     let offset =
         |space: u32, anchor: usize| (space as f64 * anchor as f64 / 2.).round_ties_even() as u32;
     let sx = w as f64 / sw as f64;
@@ -130,7 +147,6 @@ fn fitted(
         _ => (sw, sh, w, h),
     };
     check_size(cw, dh)?; // Vertical sampling pass.
-    let source = reader()?.decode().map_err(|e| e.to_string())?.into_rgba8();
     let mut pixels = if (sw, sh) == (cw, ch) {
         source
     } else {

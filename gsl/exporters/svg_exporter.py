@@ -17,6 +17,7 @@ from typing import List
 
 from ..display import display_list, rotation_center
 from ..barcodes import symbol_rects
+from ..image_orientation import oriented_asset
 from ..gir import GIRDocument, GIRNode, GIRPage
 from ..units import Length
 
@@ -29,8 +30,14 @@ def _embedded_image(base_dir: str, node: GIRNode) -> tuple[str, str]:
         # The frame already includes cropping and transparent padding.
         data, mime, aspect = buf.getvalue(), "image/png", "none"
     else:
-        data = path.read_bytes()
-        mime = mimetypes.guess_type(str(path))[0] or "image/jpeg"
+        display = oriented_asset(path)
+        if display is None:
+            data = path.read_bytes()
+            mime = mimetypes.guess_type(str(path))[0] or "image/jpeg"
+        else:
+            buf = BytesIO()
+            display.convert("RGBA").save(buf, format="PNG")
+            data, mime = buf.getvalue(), "image/png"
         aspect = svg_aspect_ratio(node.fit, node.crop_anchor)
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}", aspect
 

@@ -29,6 +29,43 @@ def native(command, source):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_camera_orientation(self):
+        def decode(element):
+            return Image.open(BytesIO(base64.b64decode(element.get("href").split(",")[1])))
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "art.gsl"
+            source = Image.new("RGB", (60, 30), "red")
+            source.paste("blue", (30, 0, 60, 30))
+            source.paste("lime", (0, 0, 30, 15))
+            for tag in range(1, 9):
+                with self.subTest(orientation=tag):
+                    exif = Image.Exif()
+                    exif[274] = tag
+                    asset = path.with_name("photo.jpg" if tag == 6 else "photo.png")
+                    source.save(asset, exif=exif)
+                    path.write_text('document d { size: 50mm 40mm; page p { image photo { '
+                                    f'src: asset("{asset.name}"); size: 25.4mm 25.4mm; fit: cover; '
+                                    'crop-anchor: bottom; } } }')
+                    job = GSLProject.open(path)
+                    svg = ET.parse(job.export_svg(path.with_suffix(".svg")))
+                    expected = svg.find(".//{*}image")
+                    actual = ET.fromstring(native("svg", path)).find(".//{*}image")
+                    self.assertEqual(actual.get("preserveAspectRatio"), "xMidYMax slice")
+                    with decode(expected) as reference, decode(actual) as result:
+                        self.assertEqual(result.size, reference.size)
+                        self.assertEqual(result.getexif().get(274, 1), 1)
+                        for point in ((6, 6), (6, result.height - 6), (result.width - 6, 6)):
+                            for a, b in zip(reference.getpixel(point), result.getpixel(point)):
+                                self.assertAlmostEqual(a, b, delta=2)
+                    if tag == 6:
+                        path.write_text(path.read_text().replace("fit: cover;", "fit: cover; brightness: 50%;"))
+                        gir = path.with_suffix(".gir")
+                        gir.write_text(GSLProject.open(path).gir.to_json())
+                        with decode(ET.fromstring(native("svg", gir)).find(".//{*}image")) as result:
+                            self.assertEqual(result.size, (150, 150))
+                            self.assertAlmostEqual(result.getpixel((75, 75))[2], 127, delta=2)
+
     def test_native_adjusted_svg_pixels(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "art.gsl"

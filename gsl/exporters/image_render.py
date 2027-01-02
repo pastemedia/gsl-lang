@@ -4,6 +4,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from ..diagnostics import Diagnostic, ExitCode, GSLError
+from ..image_orientation import oriented_copy
 from ..gir import GIRNode
 from ..units import mm_to_px_float
 from .image_layout import alignment, placement
@@ -95,5 +96,6 @@ def render_image(path: Path, node: GIRNode, ppi: float = EFFECT_PPI) -> Image.Im
             ExitCode.RESOURCE_ERROR,
         )
     with Image.open(path) as source:
-        frame = _crop_and_resize(source.convert("RGBA"), width, height, node.fit, node.crop_anchor)
+        display = oriented_copy(source) or source
+        frame = _crop_and_resize(display.convert("RGBA"), width, height, node.fit, node.crop_anchor)
     return _apply_image_adjustments(frame, node, ppi) if has_image_filters(node) else frame

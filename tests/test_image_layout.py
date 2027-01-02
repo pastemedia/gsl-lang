@@ -99,3 +99,40 @@ class ImagePlacement(unittest.TestCase):
             for export in (job.export_svg, job.render_png, job.export_pdf):
                 with self.subTest(export=export.__name__), self.assertRaises(GSLError):
                     export(root / "out")
+
+    def test_camera_orientation_before_preflight_and_fitting(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = Image.new("RGB", (300, 150), "red")
+            source.paste("blue", (150, 0, 300, 150))
+            exif = Image.Exif()
+            exif[274] = 6  # Quarter turn clockwise
+            source.save(root / "photo.jpg", exif=exif, quality=98)
+            path = root / "art.gsl"
+            path.write_text('''document d { size: 50.8mm 50.8mm; page p {
+                image portrait { size: 25.4mm 50.8mm; src: asset("photo.jpg"); fit: cover; }
+                image crop { at: 25.4mm 0mm; size: 25.4mm 25.4mm; src: asset("photo.jpg");
+                    fit: cover; crop-anchor: bottom; brightness: 50%; }
+            } }''')
+            job = GSLProject.open(path)
+            portrait = job.gir.pages[0].layers[0].nodes[0]
+            self.assertEqual(portrait.source_px_size, (150, 300))
+            self.assertAlmostEqual(portrait.effective_ppi, 150)
+            svg = ET.parse(job.export_svg(root / "art.svg"))
+            for element in svg.findall(".//{*}image"):
+                with Image.open(BytesIO(base64.b64decode(element.get("href").split(",")[1]))) as image:
+                    self.assertEqual(image.getexif().get(274, 1), 1)
+                    if element.get("id") == "portrait":
+                        self.assertEqual(image.size, (150, 300))
+                        self.assertGreater(image.getpixel((75, 75))[0], 250)
+                    else:
+                        self.assertAlmostEqual(image.getpixel((75, 75))[2], 127, delta=2)
+            job.render_png(root / "render.png", ppi=150)
+            pdf = job.export_pdf(root / "art.pdf", crop_marks=False)
+            subprocess.run(["pdftoppm", "-singlefile", "-png", "-r", "150", str(pdf),
+                            str(root / "proof")], check=True)
+            for name in ("render.png", "proof.png"):
+                with self.subTest(name=name), Image.open(root / name) as image:
+                    self.assertGreater(image.getpixel((75, 75))[0], 250)
+                    self.assertGreater(image.getpixel((75, 225))[2], 250)
+                    self.assertAlmostEqual(image.getpixel((225, 75))[2], 127, delta=2)

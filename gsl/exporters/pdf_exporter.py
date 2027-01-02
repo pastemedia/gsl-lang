@@ -34,6 +34,7 @@ from ..display import display_list, rotation_center
 from ..barcodes import symbol_rects
 from ..color import GSLColor
 from ..diagnostics import Diagnostic, ExitCode, GSLError
+from ..image_orientation import oriented_asset
 from ..gir import GIRDocument, GIRNode, GIRPage, GIRPlate
 from ..units import mm_to_pt
 from .raster_exporter import _PATH_TOKEN_RE
@@ -386,7 +387,7 @@ def _draw_node_pdf(
             reader = ImageReader(render_image(img_path, node))
             c.drawImage(reader, x_pt, y_top_pt - h_pt, width=w_pt, height=h_pt, mask="auto")
         else:
-            reader = ImageReader(str(img_path))
+            reader = ImageReader(oriented_asset(img_path) or str(img_path))
             left, top, dw, dh = placement(reader.getSize(), w_pt, h_pt, node.fit, node.crop_anchor)
             if node.fit == "cover":
                 frame = c.beginPath()
