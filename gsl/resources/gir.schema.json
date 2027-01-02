@@ -500,6 +500,9 @@
           }
         },
         "paragraph_direction": {"enum": ["ltr", "rtl"]},
+        "writing_mode": {"enum": ["vertical-rl", "vertical-lr"]},
+        "ruby_id": {"type": "string", "minLength": 1},
+        "ruby_role": {"enum": ["RB", "RT"]},
         "inline_direction": {"enum": ["ltr", "rtl"]},
         "reading_text": {"type": "string"},
         "discretionary_hyphen": {"type": "boolean"},

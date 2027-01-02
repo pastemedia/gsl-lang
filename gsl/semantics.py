@@ -737,7 +737,14 @@ class SemanticCompiler:
             kashida = keyword(decls, "text-justify", "inter-word", ("inter-word", "kashida")) == "kashida"
             if kashida and gn.text_align != "justify":
                 reject(gn, "Kashida requires text-align: justify")
-            use_inline = balanced or optical or kashida
+            mode = keyword(decls, "writing-mode", "horizontal-tb",
+                           ("horizontal-tb", "vertical-rl", "vertical-lr"))
+            vertical = mode != "horizontal-tb"
+            if inline_run and "writing-mode" in decls:
+                reject(gn, "Set writing-mode on the frame")
+            if "ruby" in decls and not inline_run:
+                reject(gn, "Set ruby on a vertical span")
+            use_inline = balanced or optical or kashida or vertical
             if use_inline and (inline_run or self.gsl_version != "0.8" or "auto-height" in decls):
                 reject(gn, "Use a fixed GSL 0.8 text frame")
             if (balanced or optical) and "wrap-around" in decls:
@@ -783,6 +790,7 @@ class SemanticCompiler:
                     if "content" not in decls:
                         reject(gn, "Composed text needs content or spans")
                     run = GIRNode(id=gn.id + "__body", kind="text", content=gn.content, fill=gn.fill,
+                                  font_features=gn.font_features,
                                   font_family=gn.font_family, font_size_pt=gn.font_size_pt,
                                   font_variations=gn.font_variations, font_optical_sizing=gn.font_optical_sizing,
                                   font_weight=gn.font_weight, line_height=gn.line_height,
@@ -798,9 +806,15 @@ class SemanticCompiler:
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), span_style, local_vars,
                                                      inline_run=True)
-                    mark_span(run, self)
+                    if not vertical and "ruby" in self.layout_fields[id(run)]:
+                        reject(run, "Ruby requires vertical writing")
+                    if not vertical:
+                        mark_span(run, self)
                     runs.append(run)
-                if {"wrap-around", "wrap-gap"} & decls.keys():
+                if vertical:
+                    from .vertical import compose_vertical
+                    compose_vertical(gn, runs, self, mode)
+                elif {"wrap-around", "wrap-gap"} & decls.keys():
                     if gn.rotate_deg or gn.content:
                         reject(gn, "Use an unrotated styled frame without content")
                     self.wrap_spans[id(gn)] = runs
@@ -808,7 +822,7 @@ class SemanticCompiler:
                     if not gn.id or gn.content or "auto-height" in decls or keyword(decls, "paginate", "false", ("true", "false")) == "true":
                         reject(gn, "Use a named fixed linked frame without content or pagination")
                     self.linked_spans[id(gn)] = runs
-                elif id(gn) not in self.wrap_spans:
+                elif not vertical and id(gn) not in self.wrap_spans:
                     inline(gn, runs, self)
             elif gn.text_columns > 1 and self.gsl_version == "0.8":
                 columns(gn, self)

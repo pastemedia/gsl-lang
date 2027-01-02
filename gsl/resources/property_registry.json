@@ -986,6 +986,21 @@
       "description": "Local frame length or sibling frame reference",
       "inherited": false
     },
+    "writing-mode": {
+      "type": "enum",
+      "applies_to": ["text"],
+      "values": ["horizontal-tb", "vertical-rl", "vertical-lr"],
+      "default": "horizontal-tb",
+      "description": "Upright text with rightward or leftward column progression",
+      "inherited": false
+    },
+    "ruby": {
+      "type": "string",
+      "applies_to": ["span"],
+      "default": null,
+      "description": "Phonetic reading beside a vertical span",
+      "inherited": false
+    },
     "font-kerning": {
       "type": "enum",
       "applies_to": [

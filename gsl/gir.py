@@ -149,6 +149,9 @@ class GIRNode:
     alt: Optional[str] = None
     cell: Optional[Tuple[int, int, int, int]] = None
     shape_context: Optional[Dict[str, Any]] = None
+    writing_mode: Optional[str] = None
+    ruby_id: Optional[str] = None
+    ruby_role: Optional[str] = None
     inline_direction: Optional[str] = None
     paragraph_direction: Optional[str] = None
     discretionary_hyphen: bool = False
@@ -181,7 +184,7 @@ class GIRNode:
             "visible": self.visible,
             "overprint": self.overprint,
         }
-        for key in ("alt", "cell", "shape_context", "inline_direction", "paragraph_direction", "reading_text", "language", "reading_order"):
+        for key in ("alt", "cell", "shape_context", "writing_mode", "ruby_id", "ruby_role", "inline_direction", "paragraph_direction", "reading_text", "language", "reading_order"):
             value = getattr(self, key)
             if value is not None:
                 d[key] = list(value) if key == "cell" else value
@@ -299,6 +302,9 @@ class GIRNode:
             alt=d.get("alt"),
             cell=tuple(d["cell"]) if "cell" in d else None,
             shape_context=d.get("shape_context"),
+            writing_mode=d.get("writing_mode"),
+            ruby_id=d.get("ruby_id"),
+            ruby_role=d.get("ruby_role"),
             inline_direction=d.get("inline_direction"),
             paragraph_direction=d.get("paragraph_direction"),
             discretionary_hyphen=d.get("discretionary_hyphen") is True,

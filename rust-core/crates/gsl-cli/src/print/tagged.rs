@@ -61,6 +61,7 @@ struct Element {
     children: Vec<Ref>,
     language: Option<String>,
     rtl: bool,
+    vertical: bool,
     rank: Option<u64>,
     source: String,
     mcid: Option<i32>,
@@ -84,7 +85,9 @@ impl Element {
                 .pair(Name(b"O"), Name(b"Layout"))
                 .pair(
                     Name(b"WritingMode"),
-                    if self.rtl {
+                    if self.vertical {
+                        Name(b"TbRl")
+                    } else if self.rtl {
                         Name(b"RlTb")
                     } else {
                         Name(b"LrTb")
@@ -224,7 +227,11 @@ fn selectable(node: &mut NodeAst) {
         && !node.props.iter().any(|p| {
             matches!(
                 p.key.as_str(),
-                "font-features" | "font-variations" | "font-optical-sizing" | "letter-spacing" | "direction"
+                "font-features"
+                    | "font-variations"
+                    | "font-optical-sizing"
+                    | "letter-spacing"
+                    | "direction"
             )
         })
     {
@@ -244,6 +251,7 @@ struct Tags {
     annotations: std::vec::IntoIter<Ref>,
     table: Option<(String, usize, i64, usize)>,
     paragraph: Option<(String, usize)>,
+    ruby: Option<(String, usize, usize)>,
 }
 
 impl Tags {
@@ -275,11 +283,17 @@ impl Tags {
                 return Err(format!("Invalid text language on page {page} in {}", e.source).into());
             }
             if e.role == "P" && !e.children.is_empty() {
-                let text: String = e
-                    .children
-                    .iter()
-                    .filter_map(|id| by_id[id].text.as_deref())
-                    .collect();
+                // Ruby nests span text two levels below the paragraph.
+                let mut text = String::new();
+                let mut stack: Vec<_> = e.children.iter().rev().collect();
+                while let Some(id) = stack.pop() {
+                    let node = by_id[id];
+                    if let Some(value) = &node.text {
+                        text.push_str(value);
+                    } else {
+                        stack.extend(node.children.iter().rev());
+                    }
+                }
                 if !balanced(&text) {
                     return Err(
                         format!("Unbalanced bidi controls on page {page} in {}", e.source).into(),
@@ -339,6 +353,7 @@ impl Tags {
             rank: None,
             language: None,
             rtl: false,
+            vertical: false,
             source: String::new(),
             children: vec![],
             mcid: None,
@@ -377,6 +392,8 @@ impl Tags {
                 let item = &mut self.elements[idx];
                 item.rank = group["reading_order"].as_u64();
                 item.source = id.into();
+                self.ruby = None;
+                item.vertical = group["writing_mode"] == "vertical-rl";
                 item.rtl = base.map_or(group["inline_direction"] == "rtl", |d| d == "rtl");
                 item.language = group["language"].as_str().map(str::to_owned);
                 self.paragraph = Some((id.into(), idx));
@@ -397,6 +414,30 @@ impl Tags {
                 {
                     paragraph.language = None;
                 }
+            }
+            if let Some(id) = v["ruby_id"].as_str() {
+                let role = match v["ruby_role"].as_str() {
+                    Some(role @ ("RB" | "RT")) => role,
+                    _ => return Err("Invalid ruby role".into()),
+                };
+                let (ruby, part) = match &self.ruby {
+                    Some((key, ruby, part)) if key == id => {
+                        let (ruby, part) = (*ruby, *part);
+                        if self.elements[part].role == role {
+                            (ruby, part)
+                        } else {
+                            (ruby, self.child(alloc, ruby, role))
+                        }
+                    }
+                    _ => {
+                        let ruby = self.child(alloc, parent, "Ruby");
+                        (ruby, self.child(alloc, ruby, role))
+                    }
+                };
+                self.ruby = Some((id.into(), ruby, part));
+                parent = part;
+            } else {
+                self.ruby = None;
             }
             "Span".into()
         } else if let Some((table, rank)) = paint.table {
@@ -445,6 +486,9 @@ impl Tags {
             .as_str()
             .or_else(|| v["children"][0]["text"]["direction"].as_str())
             .unwrap_or("auto");
+        elem.vertical = paint
+            .inline
+            .is_some_and(|g| g["writing_mode"] == "vertical-rl");
         elem.rtl = gsl_syntax::is_rtl(direction, text.unwrap_or_default());
         elem.language = v["language"].as_str().map(str::to_owned);
         elem.rank = v["reading_order"].as_u64();
@@ -629,6 +673,7 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
                 rank: None,
                 language: None,
                 rtl: false,
+                vertical: false,
                 source: String::new(),
                 children: vec![],
                 mcid: None,
@@ -639,6 +684,7 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
             parents: vec![],
             annotations: links.clone().into_iter(),
             paragraph: None,
+            ruby: None,
             table: None,
         };
         let mut paints = vec![];

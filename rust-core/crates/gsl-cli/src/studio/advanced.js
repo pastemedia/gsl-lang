@@ -476,6 +476,7 @@ const advanced = (() => {
         ...fontFields(b),
         ["optical-margin", "Optical margins", ["", "none", "auto"], raw(b, "optical-margin")],
         ["text-justify", "Justification method", ["", "inter-word", "kashida"], raw(b, "text-justify")],
+        ["writing-mode", "Writing mode", ["", "horizontal-tb", "vertical-rl", "vertical-lr"], raw(b, "writing-mode")],
         ["text-wrap", "Line wrapping", ["", "normal", "balance"], raw(b, "text-wrap")],
         ["hyphens", "Hyphenation", ["", "manual", "auto"], raw(b, "hyphens")],
         ["alignment", "Paragraph alignment", ["", "start", "end", "left", "right", "center", "justify"], raw(b, "text-align")],
@@ -513,6 +514,7 @@ const advanced = (() => {
           ["font-kerning", v["font-kerning"] || null],
           ["optical-margin", v["optical-margin"] || null],
           ["text-justify", v["text-justify"] || null],
+          ["writing-mode", v["writing-mode"] || null],
           ["text-wrap", v["text-wrap"] || null],
           ["hyphens", v.hyphens || null],
           ["text-align", v.alignment || null],
@@ -688,6 +690,7 @@ const advanced = (() => {
           if (v.replacement) edits.push(prop(b, "content", quote(middle)));
           continue;
         }
+        requireThat(!b.props.ruby || (!before && !after), "Select the entire ruby base to style it.");
         const pieces = [before, middle, after].map((value, i) => ({value, active: i === 1})).filter(p => p.value);
         // A trailing space or hard break can become a separate span.
         // Keep the note on the last piece that still contains a word.
@@ -1083,6 +1086,7 @@ const advanced = (() => {
   function spanSettings(b) {
     requireThat(b && !locked(b), "Unlock this span before editing.");
     const fields = [
+      ["ruby", "Ruby reading (vertical text)", "text", raw(b, "ruby").slice(1, -1)],
       ["footnote", "Footnote (requires a footnotes frame, blank removes)", "text", raw(b, "footnote").slice(1, -1)],
       ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],
       ["direction", "Direction", ["", "auto", "ltr", "rtl"], raw(b, "direction")],

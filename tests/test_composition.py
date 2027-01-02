@@ -19,6 +19,19 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_vertical_columns_and_limits(self):
+        frame = 'text t {size:40mm 15mm; font-size:5mm; writing-mode:vertical-lr; content:"がきく。";}'
+        group = project(frame).compile(True).pages[0].layers[0].nodes[0]
+        self.assertEqual([g.content for g in group.children], ["が", "き", "く", "。"])
+        self.assertEqual([g.x_mm for g in group.children], [0, 0, 6.25, 6.25])
+        self.assertEqual(group.children[2].y_mm, 0)
+        annotated = frame.replace('content:"がきく。";', 'span word {content:"東京"; ruby:"とうきょう";}')
+        for bad in (frame.replace("40mm", "5mm"), annotated.replace("15mm", "10mm"),
+                    annotated.replace("vertical-lr", "horizontal-tb"), annotated.replace("とうきょう", ""),
+                    annotated.replace("ruby:", "footnote:"), frame.replace("content:", "columns:2; content:")):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                project(bad).compile(True)
+
     def test_generated_footnote_frame_only_on_pages_with_notes(self):
         story = ('text t {size:90mm 8mm; baseline-grid:8mm; paginate:true; '
                  'span a {language:"en";hyphens:auto;content:"First\u2028Middle\u2028Last";footnote:"Final.";}}')

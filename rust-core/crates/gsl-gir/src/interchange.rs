@@ -149,6 +149,15 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     if get("@discretionary-hyphen") == Some("true") {
         result["discretionary_hyphen"] = json!(true);
     }
+    for (prop, key) in [
+        ("@vertical", "writing_mode"),
+        ("@ruby-id", "ruby_id"),
+        ("@ruby-role", "ruby_role"),
+    ] {
+        if let Some(value) = get(prop) {
+            result[key] = json!(value);
+        }
+    }
     if let Some(direction) = get("@inline") {
         result["inline_direction"] = json!(direction);
     }
@@ -208,7 +217,10 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
               "direction":get("direction").unwrap_or("auto"),"font_features":get("font-features").unwrap_or("").trim_matches('"'),
               "line_height":number(get("line-height"),1.25),"overflow":get("overflow").unwrap_or("visible"),
               "text_align":get("text-align").unwrap_or("left"),"text_decoration":get("text-decoration").unwrap_or("none")});
-            for (key, field) in [("font-variations", "font_variations"), ("font-optical-sizing", "font_optical_sizing")] {
+            for (key, field) in [
+                ("font-variations", "font_variations"),
+                ("font-optical-sizing", "font_optical_sizing"),
+            ] {
                 if let Some(value) = get(key) {
                     result["text"][field] = json!(value.trim_matches('"'));
                 }

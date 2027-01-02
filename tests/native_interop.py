@@ -232,6 +232,45 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len({c.id for c in fragments}), len(fragments))
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
+    def test_vertical_ruby(self):
+        src = ROOT / "examples/adaptive/vertical.gsl"
+        positions = []
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "vertical.pdf"
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "ja", "--out", str(pdf))
+                else:
+                    doc = GIRDocument.from_json(GSLProject.open(src).gir.to_json())
+                    export_pdf(doc, pdf, tagged=True, language="ja", pdf_ua=bool(validator), ua_validator=validator)
+                frame = doc.pages[0].layers[0].nodes[1]
+                self.assertEqual(frame.writing_mode, "vertical-rl")
+                positions.append([(g.content, round(g.x_mm, 4), round(g.y_mm, 4)) for g in frame.children])
+                self.assertEqual([g.ruby_role for g in frame.children[:7]], ["RB"]*2 + ["RT"]*5)
+                tree = PdfReader(pdf).trailer["/Root"]["/StructTreeRoot"]
+
+                def elements(obj):
+                    if hasattr(obj, "get_object"):
+                        obj = obj.get_object()
+                    if isinstance(obj, list):
+                        for item in obj:
+                            yield from elements(item)
+                    elif isinstance(obj, dict):
+                        yield obj
+                        yield from elements(obj.get("/K"))
+
+                nodes = list(elements(tree))
+                rubies = [n for n in nodes if n.get("/S") == "/Ruby"]
+                self.assertEqual(len(rubies), 2)
+                self.assertEqual([r.get_object()["/S"] for r in rubies[0]["/K"]], ["/RB", "/RT"])
+                self.assertEqual("".join(n.get("/ActualText", "") for n in elements(rubies[0])), "東京とうきょう")
+                paragraph = next(n for n in nodes if n.get("/S") == "/P")
+                self.assertEqual(paragraph["/A"]["/WritingMode"], "/TbRl")
+            self.assertEqual(*positions)
+
     def test_optical_margins_and_arabic_justification(self):
         src = ROOT / "examples/adaptive/margins.gsl"
         expected = "الشمس تشرق على المدينة والناس في الشوارع يمشون في ضوء الصباح"

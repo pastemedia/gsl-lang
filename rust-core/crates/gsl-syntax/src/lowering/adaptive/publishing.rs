@@ -8,6 +8,7 @@ mod inline;
 pub(super) mod navigation;
 pub(super) mod notes;
 mod tables;
+mod vertical;
 
 /// Expand fixed tables into semantic cells when preparing a native reader PDF.
 pub fn expand_reader_tables(doc: &mut DocumentAst) -> Result<(), String> {
@@ -326,7 +327,23 @@ impl Composer {
         if kashida && get(&n.props, "text-align") != Some("justify") {
             return Err("Kashida requires text-align: justify".into());
         }
-        if balance || optical || kashida {
+        let mode = get(&n.props, "writing-mode")
+            .unwrap_or("horizontal-tb")
+            .to_owned();
+        let vertical = match mode.as_str() {
+            "horizontal-tb" => false,
+            "vertical-rl" | "vertical-lr" => true,
+            _ => return Err("Invalid writing mode".into()),
+        };
+        if get(&n.props, "ruby").is_some()
+            || n.children.iter().any(|s| {
+                get(&s.props, "writing-mode").is_some()
+                    || (!vertical && get(&s.props, "ruby").is_some())
+            })
+        {
+            return Err("Set writing-mode on the frame and ruby on a vertical span".into());
+        }
+        if balance || optical || kashida || vertical {
             if auto(n) || ((balance || optical) && get(&n.props, "wrap-around").is_some()) {
                 return Err(
                     "Use a fixed frame without shape exclusions for balancing or optical margins"
@@ -349,6 +366,9 @@ impl Composer {
                 n.props.retain(|p| p.key != "content");
                 n.children.push(span);
             }
+        }
+        if vertical {
+            return vertical::compose(n, &mode);
         }
         if n.children.is_empty() {
             apply_kerning(n)?;

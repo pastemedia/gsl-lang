@@ -184,7 +184,7 @@ def attach(writer, records, language, title, pdf_ua=False):
         parents = Array()
         numbers.extend([Num(index), parents])
         annotations = iter(page.get("/Annots", []))
-        table_id = row_id = inline_parent = None
+        table_id = row_id = inline_parent = ruby_id = None
         ordered = []
         for mcid, (role, node, parent) in enumerate(entries):
             container = section
@@ -224,6 +224,9 @@ def attach(writer, records, language, title, pdf_ua=False):
                     inline_parent = parent
                     base = node.paragraph_direction or parent.inline_direction
                     mode = "/RlTb" if base == "rtl" else "/LrTb"
+                    if parent.writing_mode == "vertical-rl":
+                        mode = "/TbRl"
+                    ruby_id = None
                     paragraph = child(section, "P", Pg=pg, A=dictionary(O=Name("/Layout"), WritingMode=Name(mode)))
                     if parent.language:
                         paragraph.get_object()[Name("/Lang")] = Text(parent.language)
@@ -237,6 +240,19 @@ def attach(writer, records, language, title, pdf_ua=False):
                     elif elem.get("/Lang", "").lower() != (node.language or "").lower():
                         elem.pop("/Lang", None)
                 container = paragraph
+                if parent.writing_mode == "vertical-rl":
+                    attrs["A"][Name("/WritingMode")] = Name("/TbRl")
+                if node.ruby_id:
+                    if node.ruby_role not in ("RB", "RT"):
+                        fail("Invalid ruby role", node.id)
+                    if node.ruby_id != ruby_id:
+                        ruby = child(paragraph, "Ruby", Pg=pg)
+                        ruby_role = None
+                    if ruby_role != node.ruby_role:
+                        ruby_role = node.ruby_role
+                        ruby_part = child(ruby, ruby_role, Pg=pg)
+                    container = ruby_part
+                ruby_id = node.ruby_id
             if node.cell:
                 r, _, rs, cs = node.cell
                 if table_id is not parent or table_id is None:
