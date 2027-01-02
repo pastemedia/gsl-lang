@@ -158,9 +158,20 @@ The output contains the selected `design.gsl`, checked `design.pdf`, reusable `c
 
 ## Coordinated collision repair
 
-For existing artwork run `gsl review draft.gsl --auto-layout`. A painted collision can now include `overlap.joint_plans`, a list of alternatives, each containing the complete set of local translations in millimetres. Apply each set as a unit. The planner considers connected collisions in one sibling scope and tries to preserve the original horizontal or vertical order. It minimises squared displacement along each axis while reserving a gutter.
+For existing artwork, run `gsl review draft.gsl --auto-layout`. A painted collision can include `overlap.joint_plans`, a list of alternatives. Each alternative contains a complete set of local translations in millimetres. Apply each set as a unit.
 
-`gsl repair draft.gsl --auto-layout --out fixed.gsl` tries coordinated moves for crowded chains or when no independent translation is available. The solver checks safe areas, panels, masks, other objects and parent frames. It excludes layout-managed children, locked participants, preserved motifs and machine-readable codes. All moved elements need editable literal millimetre positions. A fresh review must strictly reduce the set of errors before accepting the set. Accepted moves have the reason `joint-overlap`. This bounded row and column search can leave problems unresolved when a design needs two-dimensional rearrangement or resizing.
+The planner compares ordered rows and columns with two-dimensional placements. For a connected cluster of three to ten siblings in a bounded scope, it tries separating a conflicting pair by placing one above, below, left or right of the other. It propagates the available space through the cluster, sharing the displacement between movable objects. It first tries the nearest separating edges together, then prioritises candidates by total squared displacement, examining at most 128 states and returning up to three two-dimensional alternatives per cluster.
+
+Locked objects, preserved motifs and machine-readable codes can act as stationary obstacles. Groups move as units. The search checks safe areas, containing panels, masks, other objects and parent frames. Grid and flex children use container reflow. Every moved item must have an editable literal millimetre position. A fresh review must strictly reduce the set of errors before GSL accepts a coordinated change with reason `joint-overlap`. A bounded search may miss feasible arrangements, especially around irregular shapes. It keeps the frame sizes unchanged.
+
+Try the [workshop programme](../examples/briefs/programme.gsl). The first review reports overlaps and exits with status 5. Check that the four sessions are readable in the corrected proof.
+
+```bash
+cd examples/briefs
+gsl review programme.gsl --auto-layout --previews before
+gsl repair programme.gsl --auto-layout --out arranged.gsl
+gsl review arranged.gsl --auto-layout --previews after
+```
 
 ## Identify and move covering artwork
 

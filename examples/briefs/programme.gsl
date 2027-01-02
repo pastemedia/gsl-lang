@@ -1,0 +1,33 @@
+// Crowded programme for gsl repair --auto-layout.
+@version 0.8;
+document programme {
+ size:100mm 80mm;
+ safe-inset:4mm;
+ page front {
+  rect paper {at:0mm 0mm; size:100mm 80mm; fill:#f9f2e3;}
+  group ink {at:14mm 12mm; size:43mm 33mm;
+   rect ink_panel {at:0mm 0mm; size:43mm 33mm; fill:#163635;}
+   text ink_time {at:4mm 4mm; size:28mm 6mm; content:"10 AM"; font-family:"DejaVu Sans"; font-size:10pt; fill:#f9f2e3;}
+   circle ink_dot {at:37mm 6mm; radius:2mm; fill:#f9f2e3;}
+   text ink_name {at:4mm 14mm; size:36mm 14mm; content:"INK"; font-family:"DejaVu Sans"; font-size:29pt; font-weight:700; fill:#f9f2e3;}
+  }
+  group type {at:40mm 12mm; size:43mm 33mm;
+   rect type_panel {at:0mm 0mm; size:43mm 33mm; fill:#ffad60;}
+   text type_time {at:4mm 4mm; size:28mm 6mm; content:"11 AM"; font-family:"DejaVu Sans"; font-size:10pt; fill:#163635;}
+   circle type_dot {at:37mm 6mm; radius:2mm; fill:#163635;}
+   text type_name {at:4mm 14mm; size:36mm 14mm; content:"TYPE"; font-family:"DejaVu Sans"; font-size:29pt; font-weight:700; fill:#163635;}
+  }
+  group fold {at:14mm 34mm; size:43mm 33mm;
+   rect fold_panel {at:0mm 0mm; size:43mm 33mm; fill:#b3d4cb;}
+   text fold_time {at:4mm 4mm; size:28mm 6mm; content:"02 PM"; font-family:"DejaVu Sans"; font-size:10pt; fill:#163635;}
+   circle fold_dot {at:37mm 6mm; radius:2mm; fill:#163635;}
+   text fold_name {at:4mm 14mm; size:36mm 14mm; content:"FOLD"; font-family:"DejaVu Sans"; font-size:29pt; font-weight:700; fill:#163635;}
+  }
+  group bind {at:40mm 34mm; size:43mm 33mm;
+   rect bind_panel {at:0mm 0mm; size:43mm 33mm; fill:#893729;}
+   text bind_time {at:4mm 4mm; size:28mm 6mm; content:"04 PM"; font-family:"DejaVu Sans"; font-size:10pt; fill:#f9f2e3;}
+   circle bind_dot {at:37mm 6mm; radius:2mm; fill:#f9f2e3;}
+   text bind_name {at:4mm 14mm; size:36mm 14mm; content:"BIND"; font-family:"DejaVu Sans"; font-size:29pt; font-weight:700; fill:#f9f2e3;}
+  }
+ }
+}

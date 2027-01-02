@@ -7,6 +7,7 @@ import numpy as np
 from .clip_layout import contains_frame, inspect_label, nearby_moves
 from .display import node_frames
 from .exporters.raster_exporter import page_image
+from .packing import pack
 from .spacing import Frame
 from .visual import _isolated_page
 
@@ -137,7 +138,7 @@ def _placements(index, boxes, panels, safe, gap):
 
 
 def _joint_plans(collisions, objects, boxes, panels, fixed, limits, parents, safe, gap):
-    """Project each collision component onto a non-overlapping row or column."""
+    """Compare two-dimensional placements and ordered rows or columns."""
     adjacency = {}
     for i, j, _ in collisions:
         adjacency.setdefault(i, set()).add(j)
@@ -153,8 +154,11 @@ def _joint_plans(collisions, objects, boxes, panels, fixed, limits, parents, saf
                 component.add(current)
                 stack.extend(adjacency[current])
         visited.update(component)
-        if any(i in fixed or objects[i][2] or objects[i][0].kind in {"barcode", "qrcode"}
-               for i in component):
+        anchors = {i for i in component if i in fixed or objects[i][2]
+                   or objects[i][0].kind in {"barcode", "qrcode"}}
+        for plan in pack(component, boxes, panels, anchors, limits, gap, lambda box: _fits(box, parents, safe)):
+            yield seed, [{"node_id": objects[i][0].id, "move_mm": [dx, dy]} for i, dx, dy in plan]
+        if anchors:
             continue
         for axis in (0, 1):
             def edges(b):
@@ -296,7 +300,9 @@ def _scope_check(page, base_dir, inset, parents, objects, allowed, preserved):
     joint = {}
     if not managed:
         for seed, moves in _joint_plans(collisions, objects, boxes, panels, fixed, limits, parents, safe, gap):
-            joint.setdefault(seed, []).append(moves)
+            plans = joint.setdefault(seed, [])
+            if moves not in plans:
+                plans.append(moves)
     proposals = {}
     for i, j, pixels in collisions:
         first, second = objects[i][0], objects[j][0]

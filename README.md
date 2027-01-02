@@ -41,6 +41,8 @@ gsl repair draft.gsl --auto-layout --out corrected.gsl
 gsl review corrected.gsl --auto-layout --previews proof
 ```
 
+[Repair crowded artwork in two dimensions](spec/gsl-0.9.md#coordinated-collision-repair) when a single row or column cannot fit. Try the [workshop programme](examples/briefs/programme.gsl) to see four overlapping groups move together while retaining their internal artwork.
+
 [Try grid, flex and mask repair](spec/ai-design.md#reflow-grids-and-flex-containers-and-repair-masked-labels) on the [Open Studio draft](examples/briefs/reflow.gsl). Auto-layout can change container tracks, wrapping and spacing, and reposition clipped text inside a vector mask.
 
 [Repair nested layouts, overflowing copy and image crops](spec/ai-design.md#repair-nested-layouts-overflowing-copy-and-cover-crops) with the same command. Review reports include suggested cover anchors. An explicit `crop-anchor` keeps your chosen framing. With the optional vision extra, [protect faces, products and logos](spec/ai-design.md#protect-faces-products-and-logos) in the brief and verify their framing and [visibility under masks and overlapping artwork](spec/ai-design.md#inspect-subjects-under-masks-and-overlapping-artwork) before PDF export.

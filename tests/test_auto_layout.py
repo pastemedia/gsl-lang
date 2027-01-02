@@ -122,3 +122,73 @@ class AutoLayout(unittest.TestCase):
             fixed, result = art.repair(auto_layout=True)
             self.assertIsNone(fixed)
             self.assertFalse(result["attempted_changes"])
+
+    def test_two_dimensional_programme_keeps_tile_contents(self):
+        source = CARD.parents[1] / "briefs/programme.gsl"
+        draft = GSLProject.open(source)
+        overlaps = [d["overlap"] for d in draft.review(auto_layout=True)["diagnostics"] if "overlap" in d]
+        self.assertTrue(overlaps)
+        self.assertFalse(any(o["options"] for o in overlaps))
+        plan = overlaps[0]["joint_plans"][0]
+        self.assertEqual({m["node_id"] for m in plan}, {"ink", "type", "fold", "bind"})
+        self.assertTrue(all(all(m["move_mm"]) for m in plan))
+        fixed, report = draft.repair(auto_layout=True)
+        self.assertTrue(report["passed"], report)
+        self.assertEqual(report["passes"], 1)
+        self.assertEqual([m["reason"] for m in report["attempted_changes"]], ["joint-overlap"] * 4)
+        self.assertTrue(fixed.review(auto_layout=True)["passed"])
+        self.assertEqual(fixed.source, draft.repair(auto_layout=True)[0].source)
+        for line in draft.source.splitlines():
+            if not line.startswith("  group "):
+                self.assertIn(line, fixed.source)
+        self.assertEqual(fixed.source, fixed.repair(auto_layout=True)[0].source)
+
+    def test_pack_around_locked_tile(self):
+        anchor = "layer frozen {locked:true;" + rect("a", 5, 5, 43, 33) + "}"
+        moving = rect("b", 40, 12, 43, 33) + rect("c", 14, 34, 43, 33) + rect("e", 40, 34, 43, 33)
+        art = project(anchor + "layer free {" + moving + "}")
+        fixed, report = art.repair(auto_layout=True)
+        self.assertTrue(report["passed"], report)
+        self.assertIn(anchor, fixed.source)
+        self.assertEqual({m["node_id"] for m in report["attempted_changes"]}, {"b", "c", "e"})
+        self.assertEqual(report["passes"], 1)
+
+    def test_nested_pack_respects_panel_and_parent(self):
+        tiles = "".join(rect(name, x, y, 36, 25) for name, x, y in
+                        (("a", 9, 8), ("b", 35, 8), ("c", 9, 25), ("e", 35, 25)))
+        def nested(width):
+            return project("group board {at:8mm 8mm; size:84mm 64mm;" +
+                           rect("panel", 4, 4, width, 54) + tiles + "}")
+        fixed, report = nested(76).repair(auto_layout=True)
+        self.assertTrue(report["passed"], report)
+        for move in report["attempted_changes"]:
+            self.assertEqual(move["group_path"], ["board"])
+            self.assertNotEqual(move["node_id"], "panel")
+        self.assertTrue(fixed.review(auto_layout=True)["passed"])
+        # All four tiles start inside this narrower panel but cannot fit after separation.
+        tight = nested(68)
+        fixed, report = tight.repair(auto_layout=True)
+        self.assertIsNone(fixed)
+        self.assertEqual(report["attempted_changes"], [])
+
+    def test_two_dimensional_plan_cannot_partially_rewrite_computed_coordinates(self):
+        tiles = "".join(rect(name, x, y, 43, 33) for name, x, y in
+                        (("a", 14, 12), ("b", 40, 12), ("c", 14, 34), ("e", 40, 34)))
+        draft = project(tiles.replace("14mm", "1.4cm", 1))
+        fixed, result = draft.repair(auto_layout=True)
+        self.assertIsNone(fixed)
+        self.assertEqual(result["attempted_changes"], [])
+
+    def test_nine_tile_projection_fits_inside_safe_area(self):
+        tiles = "".join(rect(f"tile{x}{y}", 9 + x*23, 8 + y*17, 29, 22)
+                        for y in range(3) for x in range(3))
+        draft = project(tiles)
+        fixed, result = draft.repair(auto_layout=True)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["passes"], 1)
+        self.assertTrue(fixed.review(auto_layout=True)["passed"])
+        nodes = fixed.gir.pages[0].layers[0].nodes
+        for node in nodes:
+            self.assertGreaterEqual(min(node.x_mm, node.y_mm), 4)
+            self.assertLessEqual(node.x_mm + node.w_mm, 96)
+            self.assertLessEqual(node.y_mm + node.h_mm, 76)
