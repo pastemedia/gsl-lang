@@ -1,0 +1,6 @@
+@brief "Two-page field journal. Use a split-color masthead, two columns and a story continuing onto the second page." {
+  size: 120mm 100mm;
+  pages: 2;
+  safe-inset: 6mm;
+  min-font-size: 10pt;
+}

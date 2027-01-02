@@ -1,0 +1,18 @@
+@version 0.8;
+document banner {
+  size: 3000mm 1000mm;
+  safe-inset: 75mm;
+  page front {
+    rect ground { size: 3000mm 1000mm; fill: #142849; }
+    circle disc { at: 2500mm 500mm; radius: 390mm; fill: #ff552d; }
+    rect cut { at: 2050mm 500mm; size: 900mm 30mm; fill: #142849; }
+    text event {
+      at: 130mm 175mm; size: 1950mm 410mm; content: "OPEN STUDIOS";
+      font-family: "DejaVu Sans"; font-size: 630pt; font-weight: 700; fill: #fff1d9;
+    }
+    text date {
+      at: 140mm 605mm; size: 1850mm 210mm; content: "12 OCTOBER";
+      font-family: "DejaVu Sans"; font-size: 310pt; letter-spacing: 28pt; fill: #fff1d9;
+    }
+  }
+}

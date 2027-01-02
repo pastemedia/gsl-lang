@@ -143,6 +143,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_chk.add_argument("--strict", action="store_true")
     p_chk.add_argument("--json", action="store_true", dest="as_json")
 
+    review = sub.add_parser("review", help="Check artwork against a design brief and render page previews for AI review")
+    review.add_argument("input")
+    review.add_argument("--brief", type=Path)
+    review.add_argument("--previews", type=Path, help="New directory for PNG previews")
+    review.add_argument("--variant")
+    review.set_defaults(as_json=True)
+
     p_fmt = sub.add_parser("fmt", help="Format a GSL file to canonical syntax")
     p_fmt.add_argument("input")
     p_fmt.add_argument("--write", action="store_true")
@@ -309,6 +316,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             out.write_text(TEMPLATES[args.template], encoding="utf-8")
             print(f"Created {out} from template '{args.template}'")
             return int(ExitCode.SUCCESS)
+
+        if args.command == "review":
+            from .brief import review_design
+            gir, diags = _load_gir(args.input, variant=args.variant, strict=True)
+            result = review_design(gir, diags, args.brief, args.previews)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 
         if args.command == "check":
             gir, diags = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict)
@@ -568,6 +582,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return int(ExitCode.UNSUPPORTED_OUTPUT)
     except GSLError as exc:
+        if args.command == "review":
+            print(json.dumps({"passed": False, "pages": [], "diagnostics": [d.to_dict() for d in exc.diagnostics]}, ensure_ascii=False))
+            return int(exc.exit_code)
         as_json = getattr(args, "as_json", False)
         _emit_diagnostics(exc.diagnostics, as_json=as_json)
         return int(exc.exit_code)

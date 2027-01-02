@@ -1,0 +1,7 @@
+@brief "Design a modern gallery invitation with bold geometric forms, a warm paper background and a clear date. Use only the supplied copy." {
+  size: 148mm 105mm;
+  bleed: 3mm;
+  safe-inset: 8mm;
+  min-font-size: 11pt;
+  copy: "FORM / FIELD" "12 OCTOBER" "OPEN STUDIOS";
+}

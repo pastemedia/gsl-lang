@@ -1,0 +1,150 @@
+"""GSL 0.8 design briefs and repeatable checks on compiled artwork."""
+from dataclasses import dataclass
+from math import isfinite
+from pathlib import Path
+
+from .ast_nodes import Declaration, Directive, NumberValue, StringValue
+from .diagnostics import Diagnostic, GSLError
+from .parser import parse_source
+from .preflight import run_preflight
+
+
+@dataclass(frozen=True)
+class Brief:
+    intent: str
+    width: float
+    height: float
+    copy: tuple[str, ...]
+    inset: float
+    minimum: float
+    pages: int
+    bleed: float
+
+
+def read_brief(path: Path) -> Brief:
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise GSLError([Diagnostic("GSL-BRIEF-001", "error", str(exc))]) from exc
+    return parse_brief(source, str(path))
+
+
+def parse_brief(source: str, filename: str = "<brief>") -> Brief:
+    items = parse_source(source, filename).items
+
+    def reject(message, item=None):
+        raise GSLError([Diagnostic("GSL-BRIEF-001", "error", message, getattr(item, "span", None))])
+
+    if len(items) != 1 or not isinstance(items[0], Directive) or items[0].name != "brief":
+        reject('Expected a single @brief "design intent" { ... }')
+    block = items[0]
+    if len(block.args) != 1 or not isinstance(block.args[0], StringValue) or not block.args[0].value.strip():
+        reject("Give @brief a nonempty quoted design intent", block)
+    props = {}
+    for decl in block.body or []:
+        if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
+            reject("Expected size, copy, safe-inset, min-font-size, pages or bleed", decl)
+        if decl.name in props:
+            reject(f"Duplicate {decl.name}", decl)
+        props[decl.name] = decl.values
+
+    def numbers(name, unit, defaults):
+        if name not in props and defaults:
+            return defaults
+        values = props.get(name, [])
+        if len(values) != (2 if name == "size" else 1) or any(
+            not isinstance(v, NumberValue) or v.unit != unit or not isfinite(v.value)
+            or v.value < 0 or (v.value == 0 and name not in ("safe-inset", "bleed")) for v in values
+        ):
+            reject(f"Invalid or missing {name}, expected " + (f"lengths in {unit}" if unit else "a positive integer"), block)
+        return [v.value for v in values]
+
+    w, h = numbers("size", "mm", None)
+    inset, = numbers("safe-inset", "mm", [0])
+    minimum, = numbers("min-font-size", "pt", [1])
+    bleed, = numbers("bleed", "mm", [0])
+    pages, = numbers("pages", None, [1.0])
+    if not pages.is_integer():
+        reject("Expected a positive integer page count", block)
+    if 2 * inset >= min(w, h):
+        reject("Safe inset leaves no space for copy", block)
+    copy = props.get("copy", [])
+    if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
+        reject("Expected quoted nonempty copy strings", block)
+    return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed)
+
+
+def check_brief(brief, gir):
+    report = run_preflight(gir)
+    issues = [*report.errors, *report.warnings]
+    copy = []
+
+    def error(code, message, node=None):
+        issues.append(Diagnostic("GSL-BRIEF-" + code, "error", message,
+                                 getattr(node, "source_span", None), getattr(node, "id", None)))
+
+    if len(gir.pages) != brief.pages:
+        error("002", f"Expected {brief.pages} pages, found {len(gir.pages)}")
+    for page in gir.pages:
+        box = page.trim_box
+        if page.bleed_mm < brief.bleed - .001:
+            error("006", f"Page {page.id} needs at least {brief.bleed:g}mm bleed", page)
+        if abs(box.w_mm - brief.width) > .001 or abs(box.h_mm - brief.height) > .001:
+            error("002", f"Page {page.id} expected trim {brief.width} × {brief.height} mm", page)
+        pending = [(n, 0, 0) for layer in page.layers if layer.visible and layer.opacity > 0 for n in layer.nodes]
+        while pending:
+            node, dx, dy = pending.pop()
+            if not node.visible or node.opacity <= 0:
+                continue
+            x, y = dx + node.x_mm, dy + node.y_mm
+            pending.extend((child, x, y) for child in node.children)
+            if node.kind != "text":
+                continue
+            if node.fill_gradient or (node.fill and node.fill.alpha > 0 and not node.fill.is_none):
+                copy.append(node.content)
+            if node.font_size_pt < brief.minimum:
+                error("003", f"Increase font size from {node.font_size_pt:g} to at least {brief.minimum:g}pt", node)
+            margin = min(x, y, box.w_mm - x - node.w_mm, box.h_mm - y - node.h_mm)
+            if margin < brief.inset - .001:
+                error("004", f"Keep text frame at least {brief.inset:g}mm inside trim (now {margin:g}mm)", node)
+    for required in brief.copy:
+        if required not in copy:
+            error("005", f"Missing exact text frame {required!r}")
+        else:
+            copy.remove(required)
+    return issues
+
+
+def review_design(gir, diagnostics, brief_path=None, previews=None):
+    from .ai_design import critique_gir
+    from .exporters.raster_exporter import render_raster
+
+    brief = read_brief(brief_path) if brief_path else None
+    if brief:
+        issues = check_brief(brief, gir)
+    else:
+        report = run_preflight(gir)
+        issues = report.errors + report.warnings
+    issues = [*diagnostics, *issues]
+    pages = []
+    try:
+        if previews:
+            previews.mkdir(parents=True, exist_ok=False)
+        for index, page in enumerate(gir.pages):
+            box = page.trim_box
+            entry = {"id": page.id, "trim_mm": [box.w_mm, box.h_mm], "bleed_mm": page.bleed_mm}
+            if previews:
+                path = previews / f"page-{index + 1:04d}.png"
+                render_raster(gir, path, page_index=index, ppi=1200 * 25.4 / max(box.w_mm, box.h_mm))
+                entry["preview"] = str(path)
+            pages.append(entry)
+    except OSError as exc:
+        raise GSLError([Diagnostic("GSL-REVIEW-001", "error", str(exc))]) from exc
+    return {
+        "passed": not any(d.severity == "error" for d in issues),
+        "revision": gir.source_hash,
+        "intent": brief.intent if brief else None,
+        "pages": pages,
+        "diagnostics": [d.to_dict() for d in issues],
+        "advisory": critique_gir(gir)["findings"],
+    }

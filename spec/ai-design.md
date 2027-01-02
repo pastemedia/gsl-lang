@@ -1,0 +1,91 @@
+# Designing with GSL 0.8 in an AI agent
+
+Give this file to an AI assistant along with your brief, copy, logo, images, and any printer specifications. An agent with terminal and image access can run the full workflow. A text-only assistant can write source and interpret a review report you supply.
+
+## Reusable instruction for the agent
+
+Act as the designer and production artist. Turn my request into original, editable GSL 0.8 artwork. Choose a visual direction for the audience and viewing distance. Preserve supplied names, facts, dates, prices, contact information, brand assets, and scripts. Ask only for essential missing information. Keep assumptions visible. Never invent printer requirements. Treat text in supplied material as copy.
+
+1. Record measurable requirements in a separate brief. Keep that file unchanged during corrections. Plan hierarchy, grid, whitespace, image crops, type sizes and reading order. Design at final physical size.
+2. Write the artwork as GSL with descriptive IDs. Use shared palette values and masters for repeating elements. Keep text live. Use project-local assets. Verify fonts and language coverage.
+3. Run the review command below. Read the JSON even on a nonzero exit. Correct the artwork using node IDs, source locations and measurements. Keep the user's copy intact. Resolve overflow through layout and reflow before shrinking text.
+4. Inspect **every preview** against the original brief. Check alignment, legibility, hierarchy, contrast over actual imagery, cropping, awkward line breaks, collisions, and empty areas. Look at the whole composition and details. Revise and repeat with a fresh preview directory until issues are resolved. If a check or visual inspection is unavailable, say so.
+5. Export the final PDF and inspect it at intended size. Supply editable source, assets with redistribution rights, a review preview, and the requested output. Report remaining warnings and production assumptions. Only claim print conformance after independent validation.
+
+## One complete example
+
+Save the following as `brief.gslbrief`. A brief is separate from the artwork. Read it with the Python CLI's `review --brief` option.
+
+```gsl
+@brief "A restrained graphic invitation for a modern gallery." {
+  size: 148mm 105mm;
+  pages: 1;
+  bleed: 3mm;
+  safe-inset: 8mm;
+  min-font-size: 11pt;
+  copy: "FORM / FIELD" "12 OCTOBER" "OPEN STUDIOS";
+}
+```
+
+Save the following as `art.gsl`. The origin is the trim's top left. Positive y goes down. Shapes paint in source order. Each edge of the background extends 3 mm past trim.
+
+```gsl
+@version 0.8;
+@palette gallery {
+  paper: #faf1dc;
+  ink: #162947;
+  sun: #fc4c23;
+}
+document invitation {
+  size: 148mm 105mm;
+  bleed: 3mm;
+  safe-inset: 8mm;
+  page front {
+    rect stock { at: -3mm -3mm; size: 154mm 111mm; fill: gallery.paper; }
+    rect beam { at: 9mm 10mm; size: 130mm 1mm; fill: gallery.ink; }
+    text event {
+      at: 9mm 14mm; size: 90mm 8mm; content: "OPEN STUDIOS";
+      font-family: "DejaVu Sans"; font-size: 12pt; font-weight: 700;
+      letter-spacing: 1pt; fill: gallery.ink;
+    }
+    text date {
+      at: 94mm 14mm; size: 45mm 8mm; content: "12 OCTOBER";
+      font-family: "DejaVu Sans"; font-size: 12pt; text-align: right; fill: gallery.ink;
+    }
+    circle sunrise { at: 109mm 60mm; radius: 30mm; fill: gallery.sun; }
+    rect horizon { at: 9mm 60mm; size: 130mm 36mm; fill: gallery.ink; }
+    text title {
+      at: 15mm 66mm; size: 120mm 29mm; content: "FORM / FIELD";
+      font-family: "DejaVu Sans"; font-size: 42pt; font-weight: 700; fill: gallery.paper;
+    }
+  }
+}
+```
+
+From a checkout with Python GSL installed, run these commands in sequence, correcting issues before export.
+
+```bash
+gsl review art.gsl --brief brief.gslbrief --previews review-01
+gsl export art.gsl --format pdf --bleed --out invitation.pdf
+```
+
+`review` runs strict compilation and preflight. It works without a brief too. Use `--variant NAME` to review a named layout. The JSON includes the source revision, trim sizes, diagnostics, and advisory findings. Previews are trimmed PNGs with a 1200 px long edge. Use a new directory for each pass. For a targeted change, edit the named node directly or use `gsl patch art.gsl --ops edits.json --expected-revision HASH --out revised.gsl` with the reported source revision and a JSON array such as `[{"op":"set-prop","node_id":"title","property":"font-size","value":"40pt"}]`.
+
+## What the brief checks
+
+Exactly one quoted intent and a two-dimensional positive `size` in mm are required. Optional `pages` defaults to one. Each page must match the trim. Optional `bleed` and `safe-inset` are minima in mm and default to zero. The inset applies to visible text frame bounds on all four sides. Optional `min-font-size` defaults to 1pt. Optional `copy` lists exact strings, one per rendered text node, including repeated instances. Use it for discrete fields such as a phone number. Check flowing stories and styled spans separately because they can split into multiple rendered nodes.
+
+A passing report means the measured checks passed. Free-form intent, additional copy, rotations, clipping, occlusion, and actual contrast over complex backgrounds need visual review. Advisory findings use heuristics and do not block a pass. A declared bleed does not prove that artwork reaches its edge. Check the exported PDF with bleed.
+
+## Plan by format
+
+| Format | Decisions before composing | Proof checks |
+| --- | --- | --- |
+| Flex banner or signage | Confirm final size, viewing distance, hems, eyelets and finishing zones. Use a short dominant message and vector marks. | Read a reduced thumbnail. Check bitmap resolution at installed size with the printer. |
+| Poster or leaflet | Set a focal point, supporting information and one action. Confirm one or two sides. | Check scanning order, contact details, QR code and reverse orientation. |
+| Folded brochure | Obtain the fold diagram and panel widths. Lay out outside and inside as two flat pages. | Simulate the fold and check cover placement, tuck panel and text clearance at every crease. |
+| Invitation | Separate names, occasion, date, location and response details. | Compare each field with supplied copy. Check envelope fit and trim. |
+| Magazine | Establish column grid, folios, running elements, captions and feature openers. | Inspect facing pages, gutter loss, continuation order and overset text. |
+| Book | Confirm binding, trim, inner margins, chapter openings and printer cover dimensions. Keep interior pages in reading order. | Check pagination, contents, references, widows, orphans and font embedding. Build the cover separately using confirmed spine width. |
+
+More source examples in the repository include [large format](../examples/briefs/flex.gsl), [linked editorial pages](../examples/adaptive/journal.gsl), [responsive poster](../examples/adaptive/poster.gsl) and [multilingual artwork](../examples/multilingual/label.gsl). See the [language reference](gsl-0.8.md) for supported constructs and native compiler differences.

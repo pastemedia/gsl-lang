@@ -1,0 +1,6 @@
+@brief "Outdoor flex banner for a gallery. Give the event name priority at a distance and keep lettering clear of perimeter fixings." {
+  size: 3000mm 1000mm;
+  safe-inset: 75mm;
+  min-font-size: 180pt;
+  copy: "OPEN STUDIOS" "12 OCTOBER";
+}

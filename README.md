@@ -2,6 +2,16 @@
 
 **Standalone-first, HTML-compatible, print-native, AI-friendly graphic composition and styling language.**
 
+## Design with an AI assistant
+
+Give ChatGPT, Codex, Gemini, Antigravity or another assistant the [portable GSL design guide](spec/ai-design.md) and your brief. An agent with shell and image access can write GSL, inspect every page, correct the source and export a PDF. GSL runs locally and needs no model key. The assistant supplies the design judgment and runs the correction loop.
+
+After installation, try the Python CLI with a [gallery invitation](examples/briefs/invitation.gsl) and its [brief](examples/briefs/exhibition.gslbrief).
+
+```bash
+gsl review examples/briefs/invitation.gsl --brief examples/briefs/exhibition.gslbrief --previews review-01
+```
+
 ## GSL 0.8 reference compiler
 
 The Python compiler adds dimension-aware expressions, flex and grid placement, automatic text height, named variants and component slots. See the [0.8 guide](spec/gsl-0.8.md) and [adaptive poster](examples/adaptive/poster.gsl). The native Rust CLI compiles the adaptive examples directly to GIR or SVG, including the [two-page journal](examples/adaptive/journal.gsl) with styled spans, columns, linked frames and a vector cutout. See the [native 0.8 subset](spec/gsl-0.8.md#native-rust-source) for supported features and limits.
@@ -254,7 +264,7 @@ See the [supported interchange subset](spec/gsl-0.7.md#native-interchange) befor
 
 - **Core Compiler & Unified GIR v0.2**: Formal EBNF grammar (`grammar/gsl.ebnf`), property registry (`spec/property_registry.json`), JSON schema (`schemas/gir.schema.json`), exact rational units (`1in = 25.4mm = 72pt = 96px`), CMYK/Lab/Spot colour model, and curated print swatches (`gsl/swatches.py`).
 - **Complete Graphic Design Primitives (v0.6)**: `linear-gradient(...)` & `radial-gradient(...)` fills (SVG, Raster, and clipped PDF `/Shading`), drop `shadow`, `blend` modes (`multiply`, `screen`, `overlay`, `darken`, `lighten` in SVG, Raster, and PDF `/ExtGState /BM`), `rotate` (`deg`/`rad`), `stroke-dasharray`/`linecap`/`linejoin`, Bézier `path` parity, `polygon`, `star`, `table`, `letter-spacing`/`text-transform`/`text-decoration`, multi-column `columns`, and vector `qrcode` + `barcode` (Code 128B) nodes.
-- **AI Design Engine & Critique (`gsl design`, `gsl critique`)**: Offline prompt-to-GSL generator with 12 print/digital presets (posters, business cards, Instagram posts/stories, YouTube thumbnails, banners, packaging labels, certificates, menus & invoices with native `table` nodes) and 8 CMYK harmonies, plus WCAG 2.1 contrast, bleed, safe-margin, hierarchy, and PPI auditor outputting `gsl patch`-ready suggestions with one-click auto-fix.
+- **Offline templates and design checks (`gsl design`, `gsl critique`)**: Offline prompt-to-GSL generator with 12 print/digital presets (posters, business cards, Instagram posts/stories, YouTube thumbnails, banners, packaging labels, certificates, menus & invoices with native `table` nodes) and 8 CMYK harmonies, plus WCAG 2.1 contrast, bleed, safe-margin, hierarchy, and PPI auditor outputting `gsl patch`-ready suggestions with one-click auto-fix.
 - **Multi-Page, Templates & VDP**: `@master` pages with `{{page_number}}`, `@template`/`use` components, `@var` interpolation, `flow: vertical | horizontal | grid` layout, and `gsl batch` CSV/JSON Variable-Data Printing.
 - **Industrial Press Imposition & CAD (`gsl impose`, `gsl import-dxf`)**: Step-and-Repeat N-Up (`--duplex` front/back mirrored sheets with shop offsets), Saddle-Stitch spreads with creep compensation, and DXF-lite dieline importer.
 - **Colour Proofing & Separations (`gsl proof`, `gsl separate`)**: Little CMS ICC transforms, coated/uncoated press stock soft-proofing with out-of-gamut overlay, per-plate `C`/`M`/`Y`/`K` + named `Spot`/`@plate` separations, and TAC heatmap.
