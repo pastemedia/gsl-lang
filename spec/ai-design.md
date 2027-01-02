@@ -23,6 +23,8 @@ Save the following as `brief.gslbrief`. A brief is separate from the artwork. Re
   bleed: 3mm;
   safe-inset: 8mm;
   min-font-size: 11pt;
+  left-of: front event date 5mm;
+  above: beam event 3mm;
   copy: "FORM / FIELD" "12 OCTOBER" "OPEN STUDIOS";
 }
 ```
@@ -44,7 +46,7 @@ document invitation {
     rect stock { at: -3mm -3mm; size: 154mm 111mm; fill: gallery.paper; }
     rect beam { at: 9mm 10mm; size: 130mm 1mm; fill: gallery.ink; }
     text event {
-      at: 9mm 14mm; size: 90mm 8mm; content: "OPEN STUDIOS";
+      at: 9mm 14mm; size: 80mm 8mm; content: "OPEN STUDIOS";
       font-family: "DejaVu Sans"; font-size: 12pt; font-weight: 700;
       letter-spacing: 1pt; fill: gallery.ink;
     }
@@ -76,6 +78,20 @@ gsl export art.gsl --format pdf --bleed --out invitation.pdf
 Exactly one quoted intent and a two-dimensional positive `size` in mm are required. Optional `pages` defaults to one. Each page must match the trim. Optional `bleed` and `safe-inset` are minima in mm and default to zero. The inset applies to visible text frame bounds on all four sides. Optional `min-font-size` defaults to 1pt. Optional `copy` lists exact strings, one per rendered text node, including repeated instances. Use it for discrete fields such as a phone number. Check flowing stories and styled spans separately because they can split into multiple rendered nodes.
 
 A passing report means the measured checks passed. Free-form intent, additional copy, rotations, clipping, occlusion, and actual contrast over complex backgrounds need visual review. Advisory findings use heuristics and do not block a pass. A declared bleed does not prove that artwork reaches its edge. Check the exported PDF with bleed.
+
+## Specify spacing that the agent must preserve
+
+Add any number of these rules inside a brief. The Python review command measures the named frames after layout, including nested group translations and rotations. Use a page ID before the pair to restrict the rule to one page. Without it, the two visible IDs must occur together on exactly one page.
+
+| Rule | Requirement |
+| --- | --- |
+| `above: headline photo 4mm;` | The headline's bottom edge stays at least 4 mm above the photo's top edge. |
+| `left-of: front event date 5mm;` | On page `front`, the event frame ends at least 5 mm before the date starts horizontally. |
+| `clearance: logo caption 0mm;` | The frames may touch but must not overlap. A positive gap requires that much shortest edge distance, including diagonal separation. |
+
+Use rendered IDs of sized text, image, group, rectangle, ellipse, QR or barcode frames. For a styled headline, name its enclosing frame. Measurements use rectangular bounds, including empty space within them. Check actual ink, clipping, effects and QR quiet zones separately. Pairs without a rule can overlap intentionally.
+
+A missing, ambiguous or unsupported pair produces `GSL-BRIEF-007`. A spacing failure produces `GSL-BRIEF-008` with a `spacing` object. A negative `signed_gap_mm` indicates overlap or reversed order along the measured direction. The `move_second_mm` array gives a suggested x and y displacement in **page** coordinates. For example, with a 2 mm overlap and a 5 mm required horizontal gap, the suggestion can be `[7, 0]`. Adjust the controlling grid, local coordinates or frame dimensions as appropriate. Rerun review after each change because a suggestion resolves one pair in isolation.
 
 ## Sketch a layout with names
 

@@ -12,7 +12,7 @@ document invitation {
     rect stock { at: -3mm -3mm; size: 154mm 111mm; fill: gallery.paper; }
     rect beam { at: 9mm 10mm; size: 130mm 1mm; fill: gallery.ink; }
     text event {
-      at: 9mm 14mm; size: 90mm 8mm; content: "OPEN STUDIOS";
+      at: 9mm 14mm; size: 80mm 8mm; content: "OPEN STUDIOS";
       font-family: "DejaVu Sans"; font-size: 12pt; font-weight: 700;
       letter-spacing: 1pt; fill: gallery.ink;
     }

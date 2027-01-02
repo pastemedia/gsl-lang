@@ -3,5 +3,7 @@
   bleed: 3mm;
   safe-inset: 8mm;
   min-font-size: 11pt;
+  left-of: front event date 5mm;
+  above: beam event 3mm;
   copy: "FORM / FIELD" "12 OCTOBER" "OPEN STUDIOS";
 }

@@ -7,7 +7,7 @@ document banner {
     circle disc { at: 2500mm 500mm; radius: 390mm; fill: #ff552d; }
     rect cut { at: 2050mm 500mm; size: 900mm 30mm; fill: #142849; }
     text event {
-      at: 130mm 175mm; size: 1950mm 410mm; content: "OPEN STUDIOS";
+      at: 130mm 175mm; size: 1900mm 410mm; content: "OPEN STUDIOS";
       font-family: "DejaVu Sans"; font-size: 630pt; font-weight: 700; fill: #fff1d9;
     }
     text date {

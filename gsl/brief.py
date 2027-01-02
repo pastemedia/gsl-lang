@@ -3,8 +3,10 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
-from .ast_nodes import Declaration, Directive, NumberValue, StringValue
+from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .diagnostics import Diagnostic, GSLError
+from .display import node_frames
+from .spacing import Frame, Spacing, spacing_issues
 from .parser import parse_source
 from .preflight import run_preflight
 
@@ -19,6 +21,7 @@ class Brief:
     minimum: float
     pages: int
     bleed: float
+    spacing: tuple[Spacing, ...] = ()
 
 
 def read_brief(path: Path) -> Brief:
@@ -41,9 +44,22 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     if len(block.args) != 1 or not isinstance(block.args[0], StringValue) or not block.args[0].value.strip():
         reject("Give @brief a nonempty quoted design intent", block)
     props = {}
+    rules = []
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name in {"clearance", "above", "left-of"}:
+            values = decl.values
+            if (len(values) not in (3, 4) or not all(isinstance(v, IdentValue) for v in values[:-1])
+                    or not isinstance(values[-1], NumberValue) or values[-1].unit != "mm"
+                    or not isfinite(values[-1].value) or values[-1].value < 0):
+                reject(f"Expected {decl.name} with an optional page ID, two node IDs and a nonnegative mm gap", decl)
+            first, second, gap = values[-3:]
+            if first.name == second.name:
+                reject("Use different IDs for spacing", decl)
+            rules.append(Spacing(decl.name, values[0].name if len(values) == 4 else None,
+                                 first.name, second.name, gap.value, decl.span))
+            continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages or bleed", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values
@@ -71,13 +87,15 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     copy = props.get("copy", [])
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
-    return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed)
+    return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed, tuple(rules))
 
 
 def check_brief(brief, gir):
     report = run_preflight(gir)
     issues = [*report.errors, *report.warnings]
     copy = []
+    targets = {name for rule in brief.spacing for name in (rule.first, rule.second)}
+    pages = []
 
     def error(code, message, node=None):
         issues.append(Diagnostic("GSL-BRIEF-" + code, "error", message,
@@ -91,22 +109,24 @@ def check_brief(brief, gir):
             error("006", f"Page {page.id} needs at least {brief.bleed:g}mm bleed", page)
         if abs(box.w_mm - brief.width) > .001 or abs(box.h_mm - brief.height) > .001:
             error("002", f"Page {page.id} expected trim {brief.width} × {brief.height} mm", page)
-        pending = [(n, 0, 0) for layer in page.layers if layer.visible and layer.opacity > 0 for n in layer.nodes]
-        while pending:
-            node, dx, dy = pending.pop()
-            if not node.visible or node.opacity <= 0:
-                continue
-            x, y = dx + node.x_mm, dy + node.y_mm
-            pending.extend((child, x, y) for child in node.children)
+        frames = {}
+        pages.append((page.id, frames))
+        visible = [n for layer in page.layers if layer.visible and layer.opacity > 0 for n in layer.nodes]
+        for node, corner, axis in node_frames(visible):
+            frame = Frame(node, corner, axis)
+            if node.id in targets:
+                frames[node.id] = frame
             if node.kind != "text":
                 continue
             if node.fill_gradient or (node.fill and node.fill.alpha > 0 and not node.fill.is_none):
                 copy.append(node.content)
             if node.font_size_pt < brief.minimum:
                 error("003", f"Increase font size from {node.font_size_pt:g} to at least {brief.minimum:g}pt", node)
-            margin = min(x, y, box.w_mm - x - node.w_mm, box.h_mm - y - node.h_mm)
+            margin = min(min(p.real, p.imag, box.w_mm - p.real, box.h_mm - p.imag)
+                         for p in frame.corners())
             if margin < brief.inset - .001:
                 error("004", f"Keep text frame at least {brief.inset:g}mm inside trim (now {margin:g}mm)", node)
+    issues.extend(spacing_issues(brief.spacing, pages))
     for required in brief.copy:
         if required not in copy:
             error("005", f"Missing exact text frame {required!r}")
