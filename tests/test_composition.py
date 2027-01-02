@@ -146,6 +146,23 @@ class CompositionTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(GSLError):
                 project(bad).compile(True)
 
+    def test_styled_sideways_phrase(self):
+        story = """text t {size:5mm 35mm; font-size:5mm; font-family:"DejaVu Sans";
+            writing-mode:vertical-lr; text-orientation:sideways-phrase; paginate:true;
+            span first {content:"سل";}
+            span second {content:"ام ";fill:#234567;}
+            span code {content:"GSL 42 A ";}
+            span end {content:"שלום";}}"""
+        pages = project(story).compile(True).pages
+        first, second = [p.layers[0].nodes[0].children for p in pages]
+        self.assertEqual([g.rotate_deg for g in first], [-90] * 4)
+        self.assertEqual([g.rotate_deg for g in second], [90] * 2)
+        self.assertEqual([g.shape_context["text"] for g in first[:2]], ["سلام"] * 2)
+        self.assertEqual("".join(g.reading_text for g in first + second), "سلام GSL 42\u2028A שלום")
+        self.assertEqual([first[3].id, second[0].id], ["code__3", "code__4"])
+        with self.assertRaises(GSLError):
+            project(story.replace("35mm", "22mm")).compile(True)
+
     def test_sideways_phrase_pagination(self):
         story = """text t {size:5mm 42mm; font-size:5mm; font-family:"DejaVu Sans";
             writing-mode:vertical-rl; text-orientation:sideways-phrase; paginate:true;

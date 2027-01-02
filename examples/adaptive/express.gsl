@@ -1,0 +1,21 @@
+@version 0.8;
+document express {
+  size: 92mm 104mm;
+  page station {
+    rect paper { at: 0mm 0mm; size: 92mm 104mm; fill: #f8f4eb; }
+    rect line { at: 78mm 12mm; size: 1mm 80mm; fill: #b44029; }
+    text story {
+      at: 10mm 12mm; size: 62mm 80mm;
+      font-family: "DejaVu Sans"; font-size: 7mm; line-height: 2;
+      writing-mode: vertical-rl; text-orientation: sideways-phrase;
+      fill: #193d51;
+      span title { content: "出発案内 "; language:"ja"; font-family:"Noto Sans CJK JP"; text-orientation: upright; }
+      span train { content: "قطار "; language: "ar"; }
+      span code { content: "GSL 42"; language:"en"; fill:#a63c25; font-weight:700; }
+      span destination { content: " إلى دبي "; language:"ar"; }
+      span rail { content: "רכבת "; language:"he"; }
+      span number { content: "GSL 42"; language:"en"; fill:#a63c25; font-weight:700; }
+      span city { content: " לדובאי"; language:"he"; }
+    }
+  }
+}

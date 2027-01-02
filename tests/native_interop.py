@@ -240,6 +240,7 @@ class NativeInterop(unittest.TestCase):
             paged.write_text((examples / "ruby.gsl").read_text().replace("102mm 56mm;", "102mm 16mm; paginate:true;"))
             pdf = Path(tmp) / "reader.pdf"
             for src, expected in (
+                (examples / "express.gsl", ["出発案内\u2028قطار GSL 42 إلى دبي\u2028רכבת GSL 42 לדובאי"]),
                 (examples / "platform.gsl", ["出発案内 قطار GSL 42 إلى دبي Train GSL 42 to دبي רכבת GSL 42 לדובאי"]),
                 (examples / "greetings.gsl", ["世界せかいの言葉で挨拶する。 アラビア語ではمَرْحَبًا、 ヘブライ語ではשָׁלוֹם、 英語ではHello。"]),
                 (examples / "transit.gsl", ["東京とうきょう駅を08:30に出発。Hikariの窓から見える富士山は、まだ雪をかぶっている。次は京都きょうと。"]),
@@ -265,6 +266,9 @@ class NativeInterop(unittest.TestCase):
                     rotated = {
                         "transit.gsl": [("08:30", "ja"), ("Hikari", "en")],
                         "greetings.gsl": [("مَرْحَبًا", "ar"), ("שָׁלוֹם", "he"), ("Hello", "en")],
+                        "express.gsl": [("قطار", "ar"), ("GSL", "en"), ("42", "en"), ("إلى", "ar"),
+                                        ("دبي", "ar"), ("רכבת", "he"), ("GSL", "en"), ("42", "en"),
+                                        ("לדובאי", "he")],
                         "platform.gsl": [("قطار GSL 42 إلى دبي", "ar"), ("Train GSL 42 to دبي", "en"),
                                          ("רכבת GSL 42 לדובאי", "he")],
                     }.get(src.name, [])
@@ -274,7 +278,12 @@ class NativeInterop(unittest.TestCase):
                         self.assertEqual([(g.content, g.language or frames[0].language) for g in sideways], rotated)
                         for g in sideways:
                             rtl = modes[g.content] == "/RlTb"
-                            self.assertEqual((g.rotate_deg, g.direction), (-90, "rtl") if rtl else (90, "ltr"))
+                            self.assertEqual(g.direction, "rtl" if rtl else "ltr")
+                            self.assertEqual(g.rotate_deg, -90 if rtl or src.name == "express.gsl" else 90)
+                        if src.name == "express.gsl":
+                            # Looking along the counterclockwise phrase, GSL precedes 42.
+                            for i in (1, 6):
+                                self.assertGreater(sideways[i].y_mm, sideways[i+1].y_mm)
                         if shutil.which("pdftotext"):
                             result = ET.fromstring(subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"]))
                             words = {w.text.strip(): w.attrib for w in result.iter() if w.tag.endswith("}word")}
@@ -307,7 +316,14 @@ class NativeInterop(unittest.TestCase):
 
                     collect(reader.trailer["/Root"]["/StructTreeRoot"])
                     self.assertEqual([v.strip() for v in readings.values()], expected)
-                if src.name == "waves.gsl":
+                if src.name == "express.gsl":
+                    # Pango rounds individual glyph advances at 128px per em.
+                    self.assertEqual(len(layouts[0]), len(layouts[1]))
+                    for (a, x, y), (b, u, v) in zip(*layouts):
+                        self.assertEqual(a, b)
+                        self.assertAlmostEqual(x, u, delta=.1)
+                        self.assertAlmostEqual(y, v, delta=.1)
+                elif src.name == "waves.gsl":
                     # Kurbo and Python flatten cubics independently. Compare
                     # the projected boundary within the 0.01 mm path tolerance.
                     self.assertEqual(len(layouts[0]), len(layouts[1]))

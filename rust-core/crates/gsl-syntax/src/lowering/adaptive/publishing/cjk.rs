@@ -3,6 +3,9 @@ use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
 struct Sideways {
+    phrase: bool,
+    parts: Vec<NodeAst>,
+    extent: f64,
     cells: usize,
     rtl: bool,
 }
@@ -92,6 +95,59 @@ fn sideways_end(base: &[String], start: usize, orientation: &str) -> Option<usiz
         return None;
     }
     Some(i)
+}
+
+// Compose adjacent phrase spans as a single unwrapped horizontal line. Hard
+// breaks, upright characters and other orientations always end the group.
+fn phrases(
+    composer: &mut Composer,
+    frame: &NodeAst,
+    units: Vec<Unit>,
+    em: f64,
+) -> Result<Vec<Unit>, String> {
+    let phrase = |u: &Unit| u.sideways.as_ref().is_some_and(|s| s.phrase);
+    let mut input = units.into_iter().peekable();
+    let mut result = Vec::new();
+    while let Some(mut first) = input.next() {
+        if phrase(&first) && input.peek().is_some_and(phrase) {
+            let mut line = fragment(frame, String::new());
+            line.props.retain(|p| p.key != "text-transform");
+            resize(&mut line, 0., 0.);
+            set(&mut line.props, "text-align", "left".into());
+            set(&mut line.props, "direction", "auto".into());
+            set(&mut line.props, "line-height", "1".into());
+            let mut text = String::new();
+            let mut add = |unit: &Unit| {
+                let mut span = frame.children[unit.run].clone();
+                span.props.retain(|p| p.key != "text-transform");
+                set(&mut span.props, "content", format!("\"{}\"", unit.base[0]));
+                set(&mut span.props, "line-height", "1".into());
+                text.push_str(&unit.base[0]);
+                line.children.push(span);
+            };
+            add(&first);
+            while let Some(unit) = input.next_if(phrase) {
+                add(&unit);
+            }
+            composer.inline(&mut line, &mut [])?;
+            if line.children.is_empty() && !text.trim().is_empty() {
+                return Err("A styled sideways phrase needs visible text".into());
+            }
+            let mut extent = if line.children.is_empty() { em } else { 0_f64 };
+            for part in &line.children {
+                let [x, _] = pair(&part.props, "at")?.unwrap();
+                extent = extent.max(x + dimensions(part)?[0]);
+            }
+            first.base[0] = text;
+            let style = first.sideways.as_mut().unwrap();
+            style.rtl = get(&line.props, "@inline") == Some("rtl");
+            style.cells = (extent / em * 2. - 1e-8).ceil().max(1.) as usize;
+            style.extent = extent;
+            style.parts = line.children;
+        }
+        result.push(first);
+    }
+    Ok(result)
 }
 
 struct Line {
@@ -396,6 +452,9 @@ fn compose(
                     (
                         word,
                         Some(Sideways {
+                            phrase: orient == "sideways-phrase",
+                            parts: vec![],
+                            extent: width,
                             cells: (width / em * 2. - 1e-8).ceil().max(1.) as usize,
                             rtl,
                         }),
@@ -417,6 +476,7 @@ fn compose(
         }
         runs.push(run);
     }
+    let units = phrases(composer, n, units, em)?;
     let thickness = if units.iter().any(|u| !u.reading.is_empty()) {
         1.6 * em
     } else {
@@ -454,6 +514,39 @@ fn compose(
             for unit in row {
                 let run = &runs[unit.run];
                 let advance = unit.advance(em);
+                if let Some(style) = unit.sideways.as_ref().filter(|s| !s.parts.is_empty()) {
+                    let sign = if style.rtl { -1. } else { 1. };
+                    for original in &style.parts {
+                        let mut part = original.clone();
+                        let [x, y] = pair(&part.props, "at")?.unwrap();
+                        let width = dimensions(&part)?[0];
+                        let offset = x + (width - style.extent) / 2.;
+                        let px = base_axis + (em - width) / 2. - sign * y;
+                        let py = cursor + (advance - em) / 2. + sign * offset;
+                        part.id = format!(
+                            "{}__{}",
+                            part.id.rsplit_once("__").unwrap().0,
+                            children.len()
+                        );
+                        resize(&mut part, width, em);
+                        set(&mut part.props, "at", format!("{px}mm {py}mm"));
+                        set(
+                            &mut part.props,
+                            "rotate",
+                            if style.rtl { "-90deg" } else { "90deg" }.into(),
+                        );
+                        pending.push_str(get(&part.props, "@reading").unwrap_or_default());
+                        set(&mut part.props, "@reading", std::mem::take(&mut pending));
+                        part.props.retain(|p| p.key != "@paragraph-direction");
+                        if paragraph {
+                            set(&mut part.props, "@paragraph-direction", "ltr".into());
+                            paragraph = false;
+                        }
+                        children.push(part);
+                    }
+                    cursor += advance;
+                    continue;
+                }
                 for (role, glyphs, size, axis) in [
                     ("RB", &unit.base, em, base_axis),
                     ("RT", &unit.reading, em / 2., ruby_axis),
@@ -828,6 +921,43 @@ mod tests {
         ] {
             assert!(compile(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn styled_sideways_phrase() {
+        let story = r#"@version 0.8; document d {page p {
+            text t {size:5mm 35mm; font-size:5mm; font-family:"DejaVu Sans";
+            writing-mode:vertical-lr; text-orientation:sideways-phrase; paginate:true;
+            span first {content:"سل";}
+            span second {content:"ام ";fill:#234567;}
+            span code {content:"GSL 42 A ";}
+            span end {content:"שלום";}}
+        }}"#;
+        let doc = crate::parse_document(story).unwrap();
+        assert_eq!(doc.pages.len(), 2);
+        let first = &doc.pages[0].layers[0].nodes[0].children;
+        let second = &doc.pages[1].layers[0].nodes[0].children;
+        assert_eq!((first.len(), second.len()), (4, 2));
+        assert!(first
+            .iter()
+            .all(|part| get(&part.props, "rotate") == Some("-90deg")));
+        assert!(second
+            .iter()
+            .all(|part| get(&part.props, "rotate") == Some("90deg")));
+        for part in &first[..2] {
+            assert_eq!(get(&part.props, "@shape-text"), Some("سلام"));
+        }
+        assert_eq!(first[3].id, "code__3");
+        assert_eq!(second[0].id, "code__4");
+        assert_eq!(
+            first
+                .iter()
+                .chain(second)
+                .map(|p| get(&p.props, "@reading").unwrap())
+                .collect::<String>(),
+            "سلام GSL 42\u{2028}A שלום"
+        );
+        assert!(crate::parse_document(&story.replace("35mm", "22mm")).is_err());
     }
 
     #[test]

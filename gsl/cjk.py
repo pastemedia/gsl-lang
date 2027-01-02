@@ -1,13 +1,14 @@
 """CJK grid. Measure atomic groups in half-em units."""
 import math
 import unicodedata
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import regex
 
 from .ast_nodes import StringValue
+from .gir import GIRNode
 from .layout import keyword
-from .publishing import paragraph_limits, reject
+from .publishing import inline, paragraph_limits, reject
 from .typography import is_rtl, layout
 
 _OPEN = "「『（［【〈《〔"
@@ -22,6 +23,17 @@ _BREAK = _PARAGRAPH | {"\u2028"}
 
 
 _ORIENTATIONS = ("upright", "mixed", "sideways", "sideways-phrase")
+
+
+@dataclass
+class _Unit:
+    run: GIRNode
+    base: list[str]
+    reading: list[str]
+    cells: int
+    rotation: int = 0
+    phrase: bool = False
+    parts: list[GIRNode] | None = None
 
 
 def _word_direction(g):
@@ -60,16 +72,50 @@ def _groups(base, orientation):
         yield "".join(base[start:i]), True
 
 
+def _phrases(frame, units, compiler, em):
+    """Use the horizontal compositor for adjacent phrase spans, keeping source order."""
+    start = 0
+    while start < len(units):
+        end = start + 1
+        if units[start].phrase:
+            while end < len(units) and units[end].phrase:
+                end += 1
+        if end == start + 1:
+            yield units[start]
+        else:
+            group = units[start:end]
+            runs = [replace(u.run, content=u.base[0], line_height=1) for u in group]
+            line = replace(frame, children=[], w_mm=0., h_mm=0., text_align="left",
+                           direction="auto", writing_mode=None, line_height=1)
+            compiler.layout_fields[id(line)] = {}
+            for run, unit in zip(runs, group):
+                compiler.layout_fields[id(run)] = compiler.layout_fields[id(unit.run)]
+            try:
+                inline(line, runs, compiler)
+            finally:
+                del compiler.layout_fields[id(line)]
+                for run in runs:
+                    del compiler.layout_fields[id(run)]
+            text = "".join(r.content for r in runs)
+            if not line.children and not text.isspace():
+                reject(frame, "A styled sideways phrase needs visible text")
+            extent = max((g.x_mm + g.w_mm for g in line.children), default=em)
+            cells = max(1, math.ceil(extent * 2 / em - 1e-8))
+            rotation = -90 if line.inline_direction == "rtl" else 90
+            yield _Unit(group[0].run, [text], [], cells, rotation, phrase=True, parts=line.children)
+        start = end
+
+
 def _can_break(units, pos):
-    return units[pos][1][0][0] not in _CLOSE and units[pos-1][1][-1][-1] not in _OPEN
+    return units[pos].base[0][0] not in _CLOSE and units[pos-1].base[-1][-1] not in _OPEN
 
 
 def _line(units, start, measure, em, *, lookahead=False):
     """Return the exclusive text end and the position after any hard break."""
     used = 0
     end = start
-    while end < len(units) and units[end][1][0] not in _BREAK:
-        used += units[end][3]
+    while end < len(units) and units[end].base[0] not in _BREAK:
+        used += units[end].cells
         if used * em / 2 > measure + 1e-8:
             while end > start and not _can_break(units, end):
                 end -= 1
@@ -77,7 +123,7 @@ def _line(units, start, measure, em, *, lookahead=False):
                 return end, end
             # Count a group too large for this frame as one future line.
             end += 1
-            while end < len(units) and units[end][1][0] not in _BREAK:
+            while end < len(units) and units[end].base[0] not in _BREAK:
                 if _can_break(units, end):
                     return end, end
                 end += 1
@@ -113,7 +159,7 @@ def _rows(units, start, measure, extent, em, thickness, step, limits, frame, exc
             break
         rows.append((end, after, origin, inset, available))
         pos = after
-        if after > end and units[end][1][0] in _PARAGRAPH:
+        if after > end and units[end].base[0] in _PARAGRAPH:
             first = len(rows)
     if pos < len(units) and first < len(rows):
         need = limits.get("widows", 1)
@@ -121,7 +167,7 @@ def _rows(units, start, measure, extent, em, thickness, step, limits, frame, exc
             end, after = _line(units, pos, measure, em, lookahead=True)
             need -= 1
             pos = after
-            if after > end and units[end][1][0] in _PARAGRAPH:
+            if after > end and units[end].base[0] in _PARAGRAPH:
                 break
         keep = len(rows) - first - need
         del rows[first + (keep if keep >= limits.get("orphans", 1) else 0):]
@@ -181,7 +227,7 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
                 reject(run, "Use one quoted ruby reading and base without whitespace")
             reading = regex.findall(r"\X", values[0].value)
             count += len(reading)
-            units.append((run, base, reading, max(2 * len(base), len(reading)), 0))
+            units.append(_Unit(run, base, reading, max(2 * len(base), len(reading))))
             annotated = True
         else:
             for word, sideways in _groups(base, orientation):
@@ -193,10 +239,11 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
                     shaped = replace(run, direction="rtl" if rtl else "ltr", font_features=run.font_features or "kern=1")
                     width = layout(shaped, word)[1].get_size()[0] / 131072
                     cells = max(1, math.ceil(width * 2 - 1e-8))
-                units.append((run, [word], [], cells, rotation))
+                units.append(_Unit(run, [word], [], cells, rotation, phrase=sideways and orientation == "sideways-phrase"))
         if count > 10000:
             reject(frame, "Too many CJK glyphs")
 
+    units = list(_phrases(frame, units, compiler, em))
     thickness = em * (1.6 if annotated else 1)
     step = max(thickness, em * frame.line_height)
     start = region = 0
@@ -214,9 +261,27 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
             ruby_axis = origin if horizontal else origin + 1.1 * em
             # Recompute after backtracking over prohibited punctuation breaks.
             row = units[start:end]
-            cursor = inset + (available - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
-            for run, base, reading, cells, rotation in row:
-                advance = cells * em / 2
+            cursor = inset + (available - sum(u.cells for u in row) * em / 2) * align[frame.text_align]
+            for unit in row:
+                run, base, reading = unit.run, unit.base, unit.reading
+                rotation, parts = unit.rotation, unit.parts
+                advance = unit.cells * em / 2
+                if parts:
+                    # Rotate each fragment center about the center of the shared line.
+                    sign = rotation / 90
+                    extent = max(g.x_mm + g.w_mm for g in parts)
+                    for part in parts:
+                        part.id = f"{part.id.rsplit('__', 1)[0]}__{len(children)}"
+                        offset = part.x_mm + (part.w_mm - extent) / 2
+                        part.x_mm = base_axis + (em - part.w_mm) / 2 - sign * part.y_mm
+                        part.y_mm = cursor + (advance - em) / 2 + sign * offset
+                        part.h_mm, part.rotate_deg = em, rotation
+                        part.reading_text = pending + part.reading_text
+                        part.paragraph_direction = "ltr" if paragraph else None
+                        children.append(part)
+                        pending, paragraph = "", False
+                    cursor += advance
+                    continue
                 features = (run.font_features or "kern=1") if horizontal or rotation else (run.font_features + ",vert=1,vrt2=1").strip(",")
                 for role, glyphs, size, axis in (("RB", base, em, base_axis), ("RT", reading, em / 2, ruby_axis)):
                     first = cursor + (advance - len(glyphs) * size) / 2
@@ -243,8 +308,8 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
                         paragraph = False
                 cursor += advance
             if after > end:
-                pending += units[end][1][0]
-                paragraph = paragraph or units[end][1][0] in _PARAGRAPH
+                pending += units[end].base[0]
+                paragraph = paragraph or units[end].base[0] in _PARAGRAPH
             start = after
         if start < len(units):
             if region + 1 < len(regions):

@@ -110,6 +110,8 @@ Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual h
 
 Open [Thread](examples/adaptive/thread.gsl) to see styled Arabic and English text flow between linked frames of different widths across two pages.
 
+Open [Express](examples/adaptive/express.gsl) in Studio to edit the bold train number inside Arabic and Hebrew phrases. The whole phrase rotates and moves between vertical columns together.
+
 Try [Platform](examples/adaptive/platform.gsl) for mixed-direction train signs. Use `text-orientation: sideways-phrase` to keep a route name and number together in a vertical column.
 
 Open [Greetings](examples/adaptive/greetings.gsl) in Studio to see Arabic and Hebrew words alongside Japanese ruby and English in vertical columns.

@@ -133,7 +133,7 @@ text departure {
 - `upright` is the default. Each character stays upright, including Latin letters and numbers.
 - `mixed` groups basic Latin letters, letters in U+00C0–U+024F and digits (ASCII, Arabic-Indic and Persian) into clockwise words. Letters with Unicode bidi class R or AL, including Hebrew and Arabic letters, form separate counterclockwise words. Combining marks stay with their letters. Internal connectors such as hyphens, apostrophes, colons, Hebrew maqaf and Arabic decimal separators stay within a word. Other characters and annotated ruby groups stay upright.
 - `sideways` treats each whitespace-delimited token as a single word. Put a ruby annotation in a separate upright or mixed span.
-- `sideways-phrase` shapes the text up to the next hard break or span boundary as one horizontal line, then rotates the whole line. Use it for mixed-direction labels that include spaces, numbers or punctuation. The horizontal shaper resolves bidirectional order within the phrase. Use `sideways` if the label should break at spaces. Keep ruby in a separate upright or mixed span.
+- `sideways-phrase` shapes adjacent spans with this orientation as one horizontal line up to the next hard break or change of orientation, then rotates the whole line. Use it for mixed-direction labels that include spaces, numbers or punctuation. The horizontal shaper resolves bidirectional order within the phrase. Use `sideways` if the label should break at spaces. Keep ruby in a separate upright or mixed span.
 
 In the [Platform example](../examples/adaptive/platform.gsl), the Arabic phrase rotates counterclockwise. The embedded train identifier reads left to right when you turn the page to read the phrase.
 
@@ -146,9 +146,20 @@ span arabic {
 }
 ```
 
-By default, the first strong character determines each word’s or phrase’s direction. Words without a strong character use left-to-right direction. Left-to-right words rotate 90 degrees clockwise and right-to-left words rotate 90 degrees counterclockwise so both read from the top of the column. Use `direction: rtl` or `direction: ltr` on a span with mixed, sideways or sideways-phrase orientation and no ruby to override detection. Keep the frame direction automatic. Words and phrases remain in source order down the column. Direction resolution and cursive joining stop at span boundaries. See [Greetings](../examples/adaptive/greetings.gsl) for Arabic and Hebrew with vowel marks.
+The [Express example](../examples/adaptive/express.gsl) styles the train identifier separately. Set `text-orientation: sideways-phrase` on the frame so all three spans share a line.
 
-These controls apply to `vertical-rl` and `vertical-lr`. Each word or phrase is shaped within its span, measured and centered in a slot rounded up to the next half em. It moves as a unit across columns, frames and pages. If a word or phrase cannot fit anywhere, shorten it, enlarge the frame or split it into spans at an acceptable break. The resulting GIR uses rotated text boxes. Tagged PDF keeps text in source order with its original spelling and language.
+```gsl
+span train { content: "قطار "; language: "ar"; }
+span code { content: "GSL 42"; language: "en"; fill: #a63c25; font-weight: 700; }
+span destination { content: " إلى دبي"; language: "ar"; }
+```
+
+The first strong character sets the default rotation. Left-to-right phrases rotate 90 degrees clockwise and right-to-left phrases rotate 90 degrees counterclockwise. Text without a strong character defaults to clockwise. Keep the frame direction automatic.
+
+- In a phrase spanning multiple styles, all fragments share the phrase rotation. A span’s explicit `direction` isolates its contents for bidirectional layout. The horizontal compositor preserves contextual shaping across style boundaries, including color changes inside an Arabic word. The PDF structure follows source order and retains language and direction per fragment.
+- For a single phrase span or an individual word in mixed or sideways orientation, `direction: rtl` or `direction: ltr` on the span overrides automatic rotation. See [Greetings](../examples/adaptive/greetings.gsl) for Arabic and Hebrew with vowel marks.
+
+These controls apply to `vertical-rl` and `vertical-lr`. Each word or phrase is measured and centered in a slot rounded up to the next half em. It moves as a unit across columns, frames and pages. If a word or phrase cannot fit anywhere, shorten it, enlarge the frame or use a hard line break or switch to word-level orientation. The resulting GIR uses rotated text boxes. Tagged PDF keeps text in source order with its original spelling and language.
 
 ### Wrapping CJK text around artwork
 
