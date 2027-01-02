@@ -353,6 +353,16 @@ def table_parts(frame, limit):
 def paginate(pages, compiler):
     result = []
     used = {page.id for page in pages}
+
+    def continuation(page, layer, node, suffix):
+        if page.id + suffix in used:
+            reject(node, "Duplicate generated page ID")
+        used.add(page.id + suffix)
+        name = layer.id if layer.id == "default" else layer.id + suffix
+        layers = [replace(layer, id=name, nodes=[node])]
+        repeat_numbers(page, layers, suffix, compiler)
+        result.append(replace(page, id=page.id + suffix, master=None, layers=layers))
+
     for page in pages:
         result.append(page)
         found = False
@@ -368,13 +378,7 @@ def paginate(pages, compiler):
                     frame.children, frame.h_mm = first.children, first.h_mm
                     for number, node in enumerate(parts, 2):
                         suffix = f"__p{number}"
-                        if page.id + suffix in used:
-                            reject(frame, "Duplicate generated page ID")
-                        used.add(page.id + suffix)
-                        name = layer.id if layer.id == "default" else layer.id + suffix
-                        layers = [replace(layer, id=name, nodes=[node])]
-                        repeat_numbers(page, layers, suffix, compiler)
-                        result.append(replace(page, id=page.id + suffix, layers=layers, master=None))
+                        continuation(page, layer, node, suffix)
                     continue
                 if keyword(fields, "paginate", "false", ("true", "false")) != "true":
                     continue
@@ -385,6 +389,19 @@ def paginate(pages, compiler):
                     continue
                 if fields.keys() & NAVIGATION_FIELDS:
                     reject(frame, "Generated fields cannot paginate")
+                if id(frame) in compiler.inline_breaks:
+                    parts = frame.children
+                    starts = compiler.inline_breaks[id(frame)]
+                    for number, (start, end) in enumerate(zip(starts, starts[1:] + [len(parts)]), 1):
+                        if number == 1:
+                            frame.children = parts[start:end]
+                            continue
+                        suffix = f"__p{number}"
+                        node = replace(frame, id=frame.id + suffix, children=parts[start:end])
+                        if "index-term" in fields:
+                            compiler.layout_fields[id(node)] = {"index-term": fields["index-term"]}
+                        continuation(page, layer, node, suffix)
+                    continue
                 if (frame.kind != "text" or not frame.id or "next-frame" in fields
                         or "columns" in fields or frame.w_mm <= 0 or line_mm(frame) <= 0):
                     reject(frame, "Use one fixed plain paginated text frame per page")
@@ -409,14 +426,8 @@ def paginate(pages, compiler):
                     node = frame
                     if number > 1:
                         suffix = f"__p{number}"
-                        if page.id + suffix in used:
-                            reject(frame, "Duplicate generated page ID")
-                        used.add(page.id + suffix)
                         node = replace(frame, id=frame.id + suffix)
-                        layer_id = layer.id if layer.id == "default" else layer.id + suffix
-                        layers = [replace(layer, id=layer_id, nodes=[node])]
-                        repeat_numbers(page, layers, suffix, compiler)
-                        result.append(replace(page, id=page.id + suffix, master=None, layers=layers))
+                        continuation(page, layer, node, suffix)
                     if number > 1 and "index-term" in fields:
                         compiler.layout_fields[id(node)] = {"index-term": fields["index-term"]}
                     node.content = part
@@ -710,9 +721,9 @@ def _context_width(run, whole, start, end, direction):
     return abs(a - b), dict(text=whole, offset_mm=max(0., min(a, b)), width_mm=total), anchors
 
 
-def _column_starts(steps, paragraphs, gap, count, orphans=1, widows=1):
+def _column_starts(steps, paragraphs, gap, count, orphans=1, widows=1, page_height=None):
     """Find the smallest height that can pack legal line ranges into count columns."""
-    if count == 1:
+    if count == 1 and page_height is None:
         return [0]
     ends = [0.]
     legal = []
@@ -728,7 +739,7 @@ def _column_starts(steps, paragraphs, gap, count, orphans=1, widows=1):
     def pack(height):
         starts = []
         start = 0
-        for _ in range(count):
+        for _ in range(count if page_height is None else len(steps)):
             starts.append(start)
             limit = ends[start] + (gap if start in paragraphs else 0.) + height
             cut = bisect_right(legal, limit + 1e-9, key=ends.__getitem__)
@@ -744,6 +755,8 @@ def _column_starts(steps, paragraphs, gap, count, orphans=1, widows=1):
             start = end
         return None
 
+    if page_height is not None:
+        return pack(page_height)
     low, high = max(steps), ends[-1]
     for _ in range(48):
         mid = (low + high) / 2
@@ -881,14 +894,26 @@ def inline(node, runs, compiler):
             pending = ""
     node.kind, node.fill = "group", None
     steps = [grid or max((line_mm(r) for r, *_ in line), default=line_mm(node)) for line in lines]
-    starts = set(_column_starts(steps, paragraph_lines, paragraph_gap, count, **paragraph_limits(node, compiler)))
+    paginated = keyword(fields, "paginate", "false", ("true", "false")) == "true"
+    if paginated and (not node.id or measure <= 0 or node.h_mm <= 0 or "auto-height" in fields):
+        reject(node, "Pagination requires a named fixed text frame")
+    starts = _column_starts(steps, paragraph_lines, paragraph_gap, count,
+                            page_height=node.h_mm if paginated else None, **paragraph_limits(node, compiler))
+    if not starts:
+        reject(node, "Line height or paragraph minima prevent pagination")
+    starts = set(starts)
+    if paginated:
+        compiler.inline_breaks[id(node)] = [0]
     column = -1
     y = used_height = 0.
     paragraph_start = None
     for i, line in enumerate(lines):
         if i in starts:
             y = 0.
-            column += 1
+            column = (column + 1) % count
+            if i and column == 0:
+                compiler.inline_breaks[id(node)].append(len(node.children))
+                paragraph_start = "rtl" if rtl else "ltr"
             offset_x = (count - 1 - column if paragraph_lines[0] else column) * (measure + gutter)
         if i in paragraph_lines:
             if i not in starts:

@@ -105,8 +105,9 @@ fn column_starts(
     gap: f64,
     count: usize,
     [orphans, widows]: [usize; 2],
+    page_height: Option<f64>,
 ) -> Vec<usize> {
-    if count == 1 {
+    if count == 1 && page_height.is_none() {
         return vec![0];
     }
     let mut ends = vec![0.];
@@ -125,7 +126,12 @@ fn column_starts(
     let pack = |height: f64| {
         let mut starts = Vec::new();
         let mut start = 0;
-        for _ in 0..count {
+        let max_columns = if page_height.is_some() {
+            steps.len()
+        } else {
+            count
+        };
+        for _ in 0..max_columns {
             starts.push(start);
             let limit = ends[start]
                 + height
@@ -148,6 +154,9 @@ fn column_starts(
         }
         None
     };
+    if let Some(height) = page_height {
+        return pack(height).unwrap_or_default();
+    }
     let mut low = steps.iter().copied().fold(0., f64::max);
     let mut high = ends[steps.len()];
     for _ in 0..48 {
@@ -175,7 +184,12 @@ impl Composer {
         if count > 1 && w <= 0. {
             return Err("Invalid column width or gap".into());
         }
+        let paginate = get(&n.props, "paginate") == Some("true");
+        if paginate && (w <= 0. || h <= 0.) {
+            return Err("Pagination requires a fixed text frame".into());
+        }
         if count == 1
+            && !paginate
             && ["widows", "orphans"]
                 .iter()
                 .any(|k| get(&n.props, k).is_some())
@@ -457,7 +471,18 @@ impl Composer {
                 })
             })
             .collect();
-        let starts = column_starts(&steps, &paragraphs, paragraph_gap, count, limits);
+        let starts = column_starts(
+            &steps,
+            &paragraphs,
+            paragraph_gap,
+            count,
+            limits,
+            paginate.then_some(h),
+        );
+        if starts.is_empty() {
+            return Err("Line height or paragraph minima prevent pagination".into());
+        }
+        let mut page_ends = Vec::new();
         let mut used_height = 0_f64;
         let mut offset_x = 0.;
         let mut rtl = paragraphs[&0];
@@ -468,6 +493,11 @@ impl Composer {
             let new_column = starts.binary_search(&i);
             if let Ok(column) = new_column {
                 y = 0.;
+                let column = column % count;
+                if i > 0 && column == 0 {
+                    page_ends.push(n.children.len());
+                    paragraph_start = Some(if rtl { "rtl" } else { "ltr" });
+                }
                 let physical = if paragraphs[&0] {
                     count - 1 - column
                 } else {
@@ -536,6 +566,10 @@ impl Composer {
             );
             set(&mut last.props, "@reading", text);
         }
+        if paginate {
+            page_ends.push(n.children.len());
+            self.inline_breaks.insert(n.id.clone(), page_ends);
+        }
         check_height(n, h, used_height)?;
         n.props.retain(|p| {
             !matches!(
@@ -564,15 +598,18 @@ mod tests {
     #[test]
     fn balanced_columns_respect_paragraph_limits_and_heights() {
         let one = HashMap::from([(0, false)]);
-        assert_eq!(column_starts(&[1.; 5], &one, 0., 2, [2, 3]), [0, 2]);
-        assert_eq!(column_starts(&[1.; 5], &one, 0., 2, [3, 3]), [0]);
-        assert_eq!(column_starts(&[1.; 7], &one, 0., 3, [2, 2]), [0, 3, 5]);
+        assert_eq!(column_starts(&[1.; 5], &one, 0., 2, [2, 3], None), [0, 2]);
+        assert_eq!(column_starts(&[1.; 5], &one, 0., 2, [3, 3], None), [0]);
         assert_eq!(
-            column_starts(&[6., 2., 2., 2.], &one, 0., 2, [1, 1]),
+            column_starts(&[1.; 7], &one, 0., 3, [2, 2], None),
+            [0, 3, 5]
+        );
+        assert_eq!(
+            column_starts(&[6., 2., 2., 2.], &one, 0., 2, [1, 1], None),
             [0, 1]
         );
         let two = HashMap::from([(0, true), (2, false)]);
-        assert_eq!(column_starts(&[1.; 5], &two, 9., 2, [2, 2]), [0, 2]);
+        assert_eq!(column_starts(&[1.; 5], &two, 9., 2, [2, 2], None), [0, 2]);
     }
 
     #[test]

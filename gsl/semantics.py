@@ -80,6 +80,7 @@ class SemanticCompiler:
         self.rules: List[Rule] = []
         self.layout_fields = {}
         self.table_breaks = {}
+        self.inline_breaks = {}
         self.gsl_version: str = "0.2"
 
     def _error(self, code: str, message: str, span: Optional[SourceSpan] = None, node_id: Optional[str] = None) -> None:
@@ -727,15 +728,15 @@ class SemanticCompiler:
             if "column-gap" in decls:
                 gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
             spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
-            incompatible = {"paginate", "next-frame", "auto-height", "heading-level", "footnote",
+            incompatible = {"next-frame", "auto-height", "heading-level", "footnote",
                             "endnote", "cite", "toc", "index-list", "bibliography"}
             if not spans:
-                incompatible.add("columns")
+                incompatible.update(("columns", "paginate"))
             if composed and incompatible & decls.keys():
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
             if spans:
-                if {"hyphens", "wrap-around", "wrap-gap", "next-frame", "paginate"} & decls.keys():
-                    reject(gn, "Spans cannot use hyphenation, shape wrapping or threaded flow")
+                if {"hyphens", "wrap-around", "wrap-gap", "next-frame"} & decls.keys():
+                    reject(gn, "Spans cannot use hyphenation, shape wrapping or next-frame")
                 runs = []
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars)

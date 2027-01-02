@@ -35,6 +35,38 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_styled_pagination(self):
+        base = (ROOT / "examples/adaptive/columns.gsl").read_text()
+        story = base.replace("128mm 48mm;", "128mm 18mm; paginate:true;").replace(
+            "page schedule {", "page schedule { text folio {at:10mm 50mm; size:100mm 10mm; page-number:both;}")
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "story.gsl", Path(tmp) / "story.pdf"
+            expected = "".join(c.reading_text for c in GSLProject(base).gir.pages[0].layers[0].nodes[0].children)
+            for columns in (1, 2):
+                src.write_text(story.replace("columns: 2", f"columns: {columns}"))
+                for engine in ("rust", "python"):
+                    if engine == "rust":
+                        doc = GIRDocument.from_json(native("gir", src))
+                        flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                        native("pdf", src, *flags, "--language", "ar", "--out", str(out))
+                    else:
+                        doc = GSLProject.open(src).gir
+                        export_pdf(doc, out, language="ar", tagged=True, pdf_ua=bool(validator), ua_validator=validator)
+                    self.assertEqual(len(doc.pages), 4 // columns)
+                    self.assertEqual(len(PdfReader(out).pages), len(doc.pages))
+                    fragments = []
+                    for i, page in enumerate(doc.pages, 1):
+                        nodes = [node for layer in page.layers for node in layer.nodes]
+                        frame = next(n for n in nodes if n.id.startswith("programme"))
+                        folio = next(n for n in nodes if n.id.startswith("folio"))
+                        self.assertIn(str(i), folio.content)
+                        self.assertEqual(frame.children[0].paragraph_direction, "rtl" if i <= 2 // columns else "ltr")
+                        self.assertEqual({c.y_mm for c in frame.children}, {0, 9})
+                        fragments.extend(frame.children)
+                    self.assertEqual(len({c.id for c in fragments}), len(fragments))
+                    self.assertEqual("".join(c.reading_text for c in fragments), expected)
+
     def test_styled_columns_reading_order(self):
         src = ROOT / "examples/adaptive/columns.gsl"
         validator = os.environ.get("GSL_VERAPDF")

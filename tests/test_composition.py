@@ -19,6 +19,15 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_styled_pagination_limits(self):
+        story = ('text t { size:60mm 18mm; baseline-grid:9mm; paginate:true; '
+                 'orphans:2; widows:2; span lead {content:"One\u2028Two\u2028Three";} }')
+        with self.assertRaisesRegex(GSLError, "minima"):
+            project(story).compile(True)
+        pages = project(story.replace("Three", "Three\u2028Four")).compile(True).pages
+        self.assertEqual(len(pages), 2)
+        self.assertEqual([part.content for part in pages[1].layers[0].nodes[0].children], ["Three", "Four"])
+
     def test_styled_column_limits(self):
         from gsl.publishing import _column_starts
         self.assertEqual(_column_starts([1]*5, {0: False}, 0, 2, 2, 3), [0, 2])

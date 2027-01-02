@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added automatic pagination to styled stories with one or more columns, including direction and indent continuity across pages.
 - Balanced multilingual styled spans across columns in Rust and Python. Studio now edits the count and gap while preserving widow and orphan limits.
 - Matched ambiguous cursive strokes across adjacent glyphs in Rust and Python and added direction-aware `hanging-indent` for plain and styled text.
 - Added `link-description` for tagged PDF annotations, Studio fixes for generic links and strict checks for invisible or unbalanced descriptions.

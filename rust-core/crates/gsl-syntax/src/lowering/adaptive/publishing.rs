@@ -33,7 +33,10 @@ use cosmic_text::{
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
-pub(crate) struct Composer(Option<FontSystem>);
+pub(crate) struct Composer {
+    fonts: Option<FontSystem>,
+    inline_breaks: HashMap<String, Vec<usize>>,
+}
 
 fn content(n: &NodeAst) -> &str {
     crate::string_content(get(&n.props, "content").unwrap_or(""))
@@ -179,7 +182,7 @@ impl Composer {
         let system = if cfg!(target_arch = "wasm32") {
             None
         } else {
-            Some(self.0.get_or_insert_with(FontSystem::new))
+            Some(self.fonts.get_or_insert_with(FontSystem::new))
         };
         if let Some(fonts) = system.filter(|s| s.db().faces().next().is_some()) {
             let family = names
@@ -364,19 +367,21 @@ impl Composer {
         }
         let columns = get(&n.props, "columns");
         if (linked || paginate)
-            && (auto(n) || columns.is_some() || !n.children.is_empty() || n.id.is_empty())
+            && (auto(n)
+                || n.id.is_empty()
+                || (n.children.is_empty() && columns.is_some())
+                || (linked && !n.children.is_empty()))
         {
             return Err("Links require named, fixed plain text frames".into());
         }
         if !n.children.is_empty() {
             if !content(n).is_empty()
                 || linked
-                || paginate
                 || n.props
                     .iter()
                     .any(|p| matches!(p.key.as_str(), "hyphens" | "wrap-around" | "wrap-gap"))
             {
-                return Err("Use spans in a single plain frame without content".into());
+                return Err("Cannot combine spans with content, linked frames, hyphenation or shape wrapping".into());
             }
             return self.inline(n);
         }
@@ -490,7 +495,8 @@ impl Composer {
                     if get(&n.props, "paginate") != Some("true") {
                         continue;
                     }
-                    if found || n.kind != "text" || layer.is_plate {
+                    let styled = get(&n.props, "@inline").is_some();
+                    if found || (!styled && n.kind != "text") || layer.is_plate {
                         return Err(
                             "Use one top-level paginated text frame per page outside plates".into(),
                         );
@@ -500,6 +506,29 @@ impl Composer {
                         continue;
                     }
                     n.props.retain(|p| p.key != "paginate");
+                    if styled {
+                        let breaks = self
+                            .inline_breaks
+                            .remove(&n.id)
+                            .ok_or("Missing styled page breaks")?;
+                        let mut children = std::mem::take(&mut n.children).into_iter();
+                        let template = n.clone();
+                        let mut start = 0;
+                        for (i, end) in breaks.into_iter().enumerate() {
+                            let parts = children.by_ref().take(end - start).collect();
+                            if i == 0 {
+                                n.children = parts;
+                            } else {
+                                let suffix = format!("__p{}", i + 1);
+                                let mut node = template.clone();
+                                node.id.push_str(&suffix);
+                                node.children = parts;
+                                extra.push(continuation(node, &suffix));
+                            }
+                            start = end;
+                        }
+                        continue;
+                    }
                     let [w, h] = dimensions(n)?;
                     let capacity = (h / metrics(n)?.1 + 1e-8) as usize;
                     if capacity == 0 || w <= 0. {
@@ -720,6 +749,20 @@ mod tests {
             "@version 0.8; document d {{ page p {{ {body} }} }}"
         ))
     }
+    #[test]
+    fn styled_pagination_respects_minima() {
+        let story = r#"text story {size:60mm 18mm; baseline-grid:9mm; paginate:true;
+            orphans:2;widows:2;span lead {content:"One Two Three";}}"#;
+        assert!(compile(story).unwrap_err().contains("minima"));
+        let doc = compile(&story.replace("Three", "Three\u{2028}Four")).unwrap();
+        assert_eq!(doc.pages.len(), 2);
+        let runs = &doc.pages[1].layers[0].nodes[0].children;
+        assert_eq!(
+            runs.iter().map(content).collect::<Vec<_>>(),
+            ["Three", "Four"]
+        );
+    }
+
     #[test]
     fn paginate_preserves_unicode_and_rejects_impossible_frames() {
         let doc = compile(
