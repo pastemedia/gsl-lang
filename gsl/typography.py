@@ -53,6 +53,9 @@ def layout(node, text):
     font.weight = node.font_weight
     font.set_absolute_size(1024 * 128)
     line.font_description = font
+    if node.language:
+        lang = p.pango.pango_language_from_string(node.language.encode())
+        p.pango.pango_context_set_language(line.context.pointer, lang)
     if node.direction != "auto":
         p.pango.pango_layout_set_auto_dir(line.pointer, False)
         p.pango.pango_context_set_base_dir(line.context.pointer, int(node.direction == "rtl"))

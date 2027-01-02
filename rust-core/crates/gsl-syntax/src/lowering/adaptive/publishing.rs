@@ -3,6 +3,7 @@
 mod composition;
 mod contents;
 mod hyphenation;
+mod inline;
 pub(super) mod navigation;
 mod notes;
 mod tables;
@@ -270,19 +271,18 @@ impl Composer {
         ) {
             return Err("Invalid text alignment".into());
         }
-        let composed = align == "justify"
-            || n.props.iter().any(|p| {
-                matches!(
-                    p.key.as_str(),
-                    "hyphens"
-                        | "baseline-grid"
-                        | "paragraph-gap"
-                        | "first-line-indent"
-                        | "wrap-around"
-                        | "wrap-gap"
-                )
-            });
-        if !composed {
+        let composition_fields = n.props.iter().any(|p| {
+            matches!(
+                p.key.as_str(),
+                "hyphens"
+                    | "baseline-grid"
+                    | "paragraph-gap"
+                    | "first-line-indent"
+                    | "wrap-around"
+                    | "wrap-gap"
+            )
+        });
+        if align != "justify" && !composition_fields && n.children.is_empty() {
             if matches!(align, "start" | "end") && (rtl || get(&n.props, "text-align").is_some()) {
                 let right = (align == "start") == rtl;
                 set(
@@ -321,9 +321,11 @@ impl Composer {
         if !n.children.is_empty() {
             if !content(n).is_empty()
                 || columns.is_some()
-                || get(&n.props, "direction") == Some("rtl")
+                || linked
+                || paginate
+                || composition_fields
             {
-                return Err("Use spans in a single left-to-right frame without content".into());
+                return Err("Use spans in a single plain frame without content".into());
             }
             return self.inline(n);
         }
@@ -381,87 +383,6 @@ impl Composer {
         }
         set(&mut n.props, "@reading", text);
         finish_group(n, w, h, per as f64 * step);
-        Ok(())
-    }
-
-    fn inline(&mut self, n: &mut NodeAst) -> Result<(), String> {
-        let [w, h] = dimensions(n)?;
-        let mut lines = vec![Vec::new()];
-        let (mut used, mut space) = (0., 0.);
-        let mut index = 0;
-        for span in std::mem::take(&mut n.children) {
-            if span.kind != "span" || span.id.is_empty() || !span.children.is_empty() {
-                return Err("Expected named text spans".into());
-            }
-            let mut run = fragment(n, span.id);
-            for p in span.props {
-                set(&mut run.props, &p.key, p.value)
-            }
-            let (size, step) = metrics(&run)?;
-            let text = transformed(&run);
-            let mut rest = text.as_str();
-            while let Some(c) = rest.chars().next() {
-                if c == '\n' {
-                    lines.push(vec![]);
-                    used = 0.;
-                    space = 0.;
-                    rest = &rest[1..];
-                    continue;
-                }
-                let end = rest
-                    .find(|v: char| v == '\n' || v.is_whitespace() != c.is_whitespace())
-                    .unwrap_or(rest.len());
-                let word = &rest[..end];
-                rest = &rest[end..];
-                let width = self.layout(&run, word, 0.)?.width;
-                if c.is_whitespace() {
-                    space += width;
-                    continue;
-                }
-                if w > 0. && used > 0. && used + space + width > w {
-                    lines.push(vec![]);
-                    used = 0.;
-                    space = 0.
-                }
-                let mut part = fragment(&run, format!("{}__{index}", run.id));
-                index += 1;
-                set(&mut part.props, "content", format!("\"{word}\""));
-                set(&mut part.props, "text-align", "left".into());
-                resize(&mut part, width, step);
-                lines
-                    .last_mut()
-                    .unwrap()
-                    .push((part, used + space, width, size, step));
-                used += space + width;
-                space = 0.;
-            }
-        }
-        let align = match get(&n.props, "text-align") {
-            Some("center") => 0.5,
-            Some("right") => 1.,
-            _ => 0.,
-        };
-        let mut y = 0.;
-        for line in lines {
-            let max = line.iter().map(|r| r.3).fold(0., f64::max);
-            let height = line
-                .iter()
-                .map(|r| r.4)
-                .reduce(f64::max)
-                .unwrap_or(metrics(n)?.1);
-            let shift = (w - line.last().map_or(0., |r| r.1 + r.2)).max(0.) * align;
-            for (mut part, x, _, size, _) in line {
-                set(
-                    &mut part.props,
-                    "at",
-                    format!("{}mm {}mm", x + shift, y + (max - size) * 0.85),
-                );
-                n.children.push(part);
-            }
-            y += height;
-        }
-        check_height(n, h, y)?;
-        finish_group(n, w, h, y);
         Ok(())
     }
 

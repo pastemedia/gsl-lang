@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added bidirectional styled spans, mixed-direction justification, nonbreaking spaces and language-aware PDF span tags in Rust and Python.
+- Added native Studio span editing and accessibility fixes for contrast, language, descriptions, reading positions and table headers.
 - Added direction-relative alignment, bidirectional paragraph justification, RTL columns and native Studio direction controls.
 - Added a page accessibility review with contrast estimates, selectable findings, PDF writing modes, RTL viewer preferences and strict checks for unbalanced direction controls and undetermined language tags.
 - Added offline British English, Spanish, French, Italian, Hindi and Bengali hyphenation patterns and per-text PDF language tags.

@@ -143,6 +143,9 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     if let Some(alt) = get("alt") {
         result["alt"] = json!(gsl_syntax::string_content(alt));
     }
+    if let Some(direction) = get("@inline") {
+        result["inline_direction"] = json!(direction);
+    }
     if let Some(text) = get("@reading") {
         result["reading_text"] = json!(text);
     }

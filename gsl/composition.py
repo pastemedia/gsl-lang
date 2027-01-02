@@ -218,6 +218,8 @@ def compose_pages(pages, compiler, doc, document):
     def visit(nodes):
         siblings = {n.id: n for n in nodes}
         for n in nodes:
+            if n.inline_direction:
+                continue
             fields = compiler.layout_fields.get(id(n), {})
             if ({"hyphens", "first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
                     & fields.keys() or n.text_align == "justify"):

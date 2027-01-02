@@ -24,6 +24,7 @@ const advanced = (() => {
     <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
     <button type="button" id="properties">More options</button>
     <button type="button" id="readingOrder">Reading order</button>
+    <select id="spanEdit" aria-label="Edit styled span" hidden></select>
     <button type="button" id="accessibility">Accessibility</button>
     <output id="toolMessage" role="status"></output>`;
   const message = (text) => (byId("toolMessage").textContent = text);
@@ -789,7 +790,10 @@ const advanced = (() => {
       return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
     }, 0);
     const l = luminance(fg), r = luminance(bg);
-    return (Math.max(l, r) + .05) / (Math.min(l, r) + .05);
+    return {
+      ratio: (Math.max(l, r) + .05) / (Math.min(l, r) + .05),
+      fill: (r + .05) / .05 >= 1.05 / (r + .05) ? "#000000" : "#ffffff",
+    };
   }
   function balancedBidi(text) {
     const ends = [];
@@ -801,9 +805,65 @@ const advanced = (() => {
     }
     return !ends.length;
   }
+  function languageValue(tag) {
+    requireThat(/^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i.test(tag) && !/^und(-|$)/i.test(tag),
+      "Enter a defined language tag such as ar, he or en-GB.");
+    return quote(tag);
+  }
+  function spanSettings(b) {
+    requireThat(b && !locked(b), "Unlock this span before editing.");
+    const fields = [
+      ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],
+      ["direction", "Direction", ["", "auto", "ltr", "rtl"], raw(b, "direction")],
+      ["font-features", "OpenType features", "text", raw(b, "font-features").slice(1, -1)],
+      ["font-family", "Font family", "text", raw(b, "font-family").slice(1, -1)],
+    ];
+    const snapshot = source;
+    options("Style span " + b.id, fields, v => {
+      requireThat(snapshot === source, "Preview changed. Reopen span settings.");
+      const edits = [];
+      for (const [key, , , old] of fields) {
+        const value = v[key].trim();
+        if (value === old) continue;
+        const literal = key === "direction" ? value : key === "language" && value ? languageValue(value) : quote(value);
+        edits.push(prop(b, key, value ? literal : null));
+      }
+      if (edits.length) return commit(edits, [parent(b).id]);
+    });
+  }
+  byId("spanEdit").onchange = e => {
+    const b = blocks[Number(e.target.value)];
+    e.target.value = "";
+    run(() => spanSettings(b));
+  };
+  function fixFinding(b, fix) {
+    requireThat(b && !locked(b), "Unlock the object before editing.");
+    if (fix === "order") return byId("readingOrder").click();
+    if (fix === "table") return properties(b);
+    const snapshot = source;
+    const save = (key, value) => {
+      requireThat(snapshot === source, "Page changed. Reopen accessibility review.");
+      return commit([prop(b, key, value)], [b.kind === "span" ? parent(b).id : b.id]);
+    };
+    if (fix === "alt") return options("Describe " + b.id, [
+      ["purpose", "Purpose", ["Informative", "Decorative"], "Informative"],
+      ["alt", "Alternative text", "textarea", ""],
+    ], v => {
+      const alt = v.alt.trim();
+      requireThat(v.purpose === "Decorative" || alt, "Describe the object or select Decorative.");
+      requireThat(v.purpose !== "Decorative" || !alt, "Clear the description to mark decorative.");
+      return save("alt", quote(alt));
+    });
+    if (fix === "language") return options("Language of " + b.id, [
+      ["language", "Language tag", "text", ""],
+    ], v => save("language", languageValue(v.language.trim())));
+    return options("Improve contrast of " + b.id, [
+      ["fill", "Suggested text colour", "color", fix],
+    ], v => save("fill", v.fill));
+  }
   function accessibility(pages, page) {
     const issues = [], behind = [], ranks = new Set();
-    const add = (n, text) => issues.push({ id: n.id, text });
+    const add = (n, text, fix, block = index.get(n.id)) => issues.push({ id: n.id, text, fix, block });
     const visible = (n) => n.visible !== false && n.opacity !== 0 && !n.is_plate;
     const nodes = (p) => p.layers.filter(visible).flatMap(l => l.nodes.filter(visible));
     let heading = 0;
@@ -818,13 +878,15 @@ const advanced = (() => {
         if (level && i === page && level > heading + 1) add(n, "Skipped heading level before H" + level);
         if (level) heading = level;
         if (i !== page) continue;
-        if (n.reading_order && ranks.has(n.reading_order)) add(n, "Duplicate reading position " + n.reading_order);
+        if (n.reading_order && ranks.has(n.reading_order)) add(n, "Duplicate reading position " + n.reading_order, "order");
         ranks.add(n.reading_order);
         if (["image", "barcode", "qrcode"].includes(n.kind) && n.alt == null)
-          add(n, "Add a description or mark decorative with empty alt text.");
+          add(n, "Add a description or mark decorative with empty alt text.", "alt");
         if (n.children?.some(c => c.cell?.[0] === 1 && !c.text?.content.trim()))
-          add(n, "Provide a label for each table header.");
-        if (!balancedBidi(n.reading_text ?? n.text?.content ?? n.alt ?? ""))
+          add(n, "Provide a label for each table header.", "table");
+        const reading = n.inline_direction ? n.children.map(c => c.reading_text).join("") :
+          n.reading_text ?? n.text?.content ?? n.alt ?? "";
+        if (!balancedBidi(reading))
           add(n, "Close unmatched bidi controls within the paragraph.");
         const run = n.text || n.children?.[0]?.text;
         if (!run) continue;
@@ -832,20 +894,45 @@ const advanced = (() => {
           add(n, "Provide a readable heading or link label.");
         if (run.missing_glyphs || n.children?.some(c => c.text?.missing_glyphs))
           add(n, "Choose a font covering every character.");
-        if (/^und(-|$)/i.test(n.language)) add(n, "Set a defined text language.");
-        if (run.direction === "rtl" && !n.language) add(n, "Check that the document language matches this RTL text.");
+        if (/^und(-|$)/i.test(n.language)) add(n, "Set a defined text language.", "language");
+        if (run.direction === "rtl" && !n.language) add(n, "Check that the document language matches this RTL text.", "language");
       }
     }
     for (const layer of pages[page].layers.filter(visible)) {
       for (const n of layer.nodes.filter(visible)) {
         const t = n.text || (n.reading_text && n.children?.[0]?.text);
         if (t?.content.trim()) {
-          const ratio = contrast(n.text ? n : { ...n, fill: n.children[0].fill }, behind);
+          const result = contrast(n.text ? n : { ...n, fill: n.children[0].fill }, behind);
           const size = Math.round(t.font_size_pt * 1000) / 1000;
           const minimum = size >= 18 || (t.font_weight >= 700 && size >= 14) ? 3 : 4.5;
-          if (!ratio || layer.opacity < 1 || layer.blend !== "normal")
+          if (!result || layer.opacity < 1 || layer.blend !== "normal")
             add(n, "Check contrast manually on this background.");
-          else if (ratio < minimum) add(n, "Contrast " + ratio.toFixed(2) + "∶1 is below " + minimum + "∶1.");
+          else if (result.ratio < minimum) add(n, "Contrast " + result.ratio.toFixed(2) + "∶1 is below " + minimum + "∶1.", result.fill);
+        }
+        if (n.inline_direction) {
+          const frame = index.get(n.id);
+          if (!frame) {
+            behind.push(n);
+            continue;
+          }
+          const authored = new Map(children(frame).filter(b => b.kind === "span").map(b => [b.id, b]));
+          const seen = new Set();
+          for (const c of n.children) {
+            const id = c.id.replace(/__\d+$/, "");
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const span = authored.get(id);
+            if (!span) continue;
+            if (/^und(-|$)/i.test(c.language) || (!c.language && c.text.direction === "rtl"))
+              add(n, "Check the language of span " + id + ".", "language", span);
+            const result = contrast({ ...n, fill: c.fill }, behind);
+            const size = Math.round(c.text.font_size_pt * 1000) / 1000;
+            const minimum = size >= 18 || (c.text.font_weight >= 700 && size >= 14) ? 3 : 4.5;
+            if (!result || layer.opacity < 1 || layer.blend !== "normal")
+              add(n, "Check contrast manually for span " + id + ".");
+            else if (result.ratio < minimum)
+              add(n, "Low contrast for span " + id + " (" + result.ratio.toFixed(2) + "∶1).", result.fill, span);
+          }
         }
         behind.push(layer.opacity < 1 || layer.blend !== "normal" ? { ...n, opacity: 0.5 } : n);
       }
@@ -860,7 +947,7 @@ const advanced = (() => {
       summary.textContent = (issues.length ? "Select a finding to inspect the object. " : "No automatic findings. ") +
         "Contrast estimates assume white paper. Review reading order, backgrounds and descriptions manually.";
       body.append(summary);
-      for (const { id, text } of issues.slice(0, 200)) {
+      for (const { id, text, fix, block } of issues.slice(0, 200)) {
         const item = document.createElement("button");
         item.type = "button";
         item.textContent = id + " — " + text;
@@ -871,6 +958,18 @@ const advanced = (() => {
           el?.scrollIntoView({ block: "nearest" });
         };
         body.append(item);
+        if (fix && block && !locked(block)) {
+          const apply = document.createElement("button");
+          apply.type = "button";
+          apply.className = "accessFix";
+          apply.textContent = "Fix " + block.id + (fix.startsWith("#") ? " contrast" : " " + fix);
+          apply.onclick = () => {
+            body.removeAttribute("id");
+            dialog.close();
+            run(() => fixFinding(block, fix));
+          };
+          body.append(apply);
+        }
       }
       if (issues.length > 200) summary.textContent += " Showing the first 200 findings.";
       body.querySelector("button")?.focus();
@@ -968,6 +1067,12 @@ const advanced = (() => {
     readingItems = pages[j.page].layers
       .filter(l => l.visible !== false && l.opacity !== 0 && !l.is_plate)
       .flatMap(l => l.nodes.flatMap(readable));
+    const spans = byId("spanEdit");
+    spans.replaceChildren(new Option("Edit span", ""));
+    blocks.forEach((b, i) => {
+      if (b.kind === "span" && b.id) spans.add(new Option(parent(b).id + " / " + b.id, String(i)));
+    });
+    spans.hidden = spans.length === 1;
     accessibility(pages, j.page);
     const layers = blocks.filter((b) => b.kind === "layer" && b.id);
     const picker = byId("layerPick"),

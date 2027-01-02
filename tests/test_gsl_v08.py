@@ -200,6 +200,23 @@ class Publishing(unittest.TestCase):
         self.assertEqual(a.content + " " + b.content, story)
         self.assertLessEqual(abs(len(a.wrapped_lines) - len(b.wrapped_lines)), 1)
 
+    def test_justified_rtl_spans(self):
+        frame = compile_nodes('''text label { size:62mm 60mm; text-align:justify; direction:rtl;
+            language:"ar"; font-family:"DejaVu Sans";
+            span s {content:"مرحبا بكم في رحلة ";}
+            span t {content:"Flight 203";language:"en";direction:ltr;}
+            span u {content:" إلى القاهرة اليوم عند الساعة العاشرة صباحا.";}
+        }''')[0]
+        first = [c for c in frame.children if c.y_mm == 0]
+        self.assertAlmostEqual(min(c.x_mm for c in first), 0)
+        self.assertAlmostEqual(max(c.x_mm + c.w_mm for c in first), 62)
+        self.assertGreater(frame.children[-1].y_mm, 0)
+        self.assertEqual("".join(c.reading_text for c in frame.children),
+                         "مرحبا بكم في رحلة Flight 203 إلى القاهرة اليوم عند الساعة العاشرة صباحا.")
+        for prop in ('language:"123";', 'direction:column;'):
+            with self.assertRaises(GSLError):
+                compile_nodes('text t { span name {content:"ok";' + prop + '}}')
+
     def test_rich_spans(self):
         group = compile_nodes('''text title {width: 80mm; height: auto; font-size: 14pt;
             span intro {content: "Hello ";}

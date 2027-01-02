@@ -109,12 +109,26 @@ text gate {
 
 - Use `direction: rtl;`, `direction: ltr;` or the default `auto`. Automatic alignment uses the first strong character outside isolated runs. Ordinary frames choose a starting side for the frame. Fixed paragraph composition resolves each newline-delimited paragraph separately. Set the direction explicitly for neutral or number-only text.
 - In 0.8, `text-align: start;` is the default and aligns RTL text to the right. `end` uses the opposite side. `left`, `right` and `center` keep physical positions. First-line indentation moves inward from the starting edge. Balanced RTL columns fill from the right.
-- Justification positions whitespace-delimited words in visual order while preserving logical source and reading order. For complex nested embeddings or isolates spanning several words, prefer a whole shaped line with `start` alignment. Inspect wrapping with the intended fonts. Styled inline spans remain limited to left-to-right frames.
+- Justification positions whitespace-delimited words in visual order while preserving logical source and reading order. For complex nested embeddings or isolates spanning several words, prefer a whole shaped line with `start` alignment. Inspect wrapping with the intended fonts.
 - Native Studio exposes direction, language and paragraph alignment under **More options**. The language tag controls pronunciation and dictionary selection independently of the base direction. Leave hyphenation on manual for Arabic and Hebrew.
 
 ### Inline styling
 
-Use named spans in a left-to-right text frame for inline changes of weight, colour, font family, size, decoration or OpenType features. The compiler measures styled words with Pango, wraps at whitespace, and aligns their baselines. Spaces belong in the span content.
+Use named spans in a left-to-right or right-to-left frame to change weight, colour, font family, size, decoration, language, direction or OpenType features. Write the content in logical reading order, including spaces. A frame with `direction: auto;` resolves its starting side from the combined text. A span with an explicit direction isolates its words for visual placement. Use this for a Latin product code within an Arabic sentence.
+
+```gsl
+text flight {
+  size: 125mm 24mm; language: "ar"; direction: rtl;
+  font-family: "DejaVu Sans"; font-size: 15pt;
+  span lead { content: "رحلة "; }
+  span code { content: "GSL 204"; direction: ltr; language: "en"; font-weight: 700; }
+  span destination { content: " إلى القاهرة"; }
+}
+```
+
+In native Studio open [Inline](../examples/adaptive/inline.gsl) and use **Edit span** to change an individual span’s language, direction, font family or OpenType features. A blank language inherits the frame language. Python also passes the effective language to Pango for language-specific shaping. Font coverage and feature support depend on the selected font.
+
+The engines align mixed sizes on a shared baseline and wrap at ordinary whitespace. Within a span, nonbreaking spaces (U+00A0), narrow nonbreaking spaces (U+202F) and figure spaces (U+2007) keep a unit together. Justification expands interword gaps on soft-wrapped lines. The final line and lines ending in an explicit newline use start alignment. Keep connected letters, combining sequences and words requiring contextual shaping within one span. The engines shape individual fragments, so splitting a joined word across styles can interrupt joining. For example, this heading styles two complete words.
 
 ```gsl
 text heading {
@@ -147,7 +161,7 @@ Set `orphans: 2;` and `widows: 2;` on a frame with `next-frame` to keep at least
 
 The same widow and orphan minima apply at each automatic break. A frame that cannot advance the story under those constraints raises an error. Use separate frames for linked stories, columns, spans and automatic pagination. The [pagination example](../examples/adaptive/paginate.gsl) demonstrates a cover rule and a continuing story.
 
-For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and specify a width. GSL 0.8 distributes measured lines across columns. Earlier documents retain the legacy word-count split. Styled spans, linked stories and multi-column frames are separate composition modes. Use ordinary text frames for bidirectional paragraphs. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
+For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and specify a width. GSL 0.8 distributes measured lines across columns. Earlier documents retain the legacy word-count split. Styled spans, linked stories and multi-column frames are separate composition modes. Use plain frames for shape wrapping, dictionary hyphenation and baseline grids. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
 
 ### Contents and page references
 
@@ -258,9 +272,13 @@ Use `heading-level` for headings, and supply a meaningful `alt` string for each 
 
 Tagged exports preserve logical Unicode in `/ActualText` and assign horizontal `/WritingMode` attributes to text elements. A composed paragraph or balanced column group shares one reading item. For outlined text, an embedded space anchors the logical replacement text for extractors such as Poppler. Selection can operate at frame granularity. Extraction depends on reader support for `/ActualText`. For an RTL document language, such as `--language ar`, viewer preferences request right-to-left page progression and facing views put the cover on the left. An explicit script subtag takes precedence, so `ar-Latn` requests left-to-right progression. These preferences do not reverse the page array.
 
+A styled frame occupies one reading position. GIR records its `inline_direction` and retains the positioned text children in source order. The PDF structure contains one paragraph with a `/Span` for each rendered fragment. Each fragment retains its effective language, writing mode and replacement text including authored whitespace. Text extraction software that uses painted coordinates can report different spacing or order. Inspect the structure tree in a tag-aware reader.
+
 ### Visual accessibility review
 
 Choose **Accessibility** in native Studio to review the active page. Select a finding to inspect the object. Checks include duplicate reading positions, heading gaps, missing descriptions, missing glyphs, blank header cells, unbalanced bidi controls and local language hints. Use **Reading order** to edit logical positions.
+
+Use **Fix** beside a finding to set a language, supply an alternative description, explicitly mark a decorative image, edit table headers or reopen reading order. Low-contrast text and individual spans can take a suggested black or white fill, or a colour you choose. Apply recompiles the source and refreshes the findings. Locked objects must be unlocked before editing.
 
 For simple opaque RGB text over white paper or a solid rectangular fill, Studio estimates relative luminance contrast. It flags ratios below 4.5∶1 for ordinary text or 3∶1 for text of at least 18 pt or bold text of at least 14 pt. Complex backgrounds and uncertain geometry need manual review. The estimate covers top-level text frames and does not model overprinting, colour profiles or every compositing effect. Findings guide editing and do not certify WCAG or PDF/UA compliance.
 

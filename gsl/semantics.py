@@ -702,7 +702,7 @@ class SemanticCompiler:
                 gn.text_align = "start"
             composed = gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
                        "wrap-gap", "first-line-indent", "paragraph-gap"} & decls.keys())
-            if not composed:
+            if not composed and not any(isinstance(s, Node) and s.kind == "span" for s in ast_node.body):
                 rtl = is_rtl(gn.direction, gn.content)
                 if rtl and self.gsl_version == "0.8":
                     gn.direction = "rtl"
@@ -732,6 +732,9 @@ class SemanticCompiler:
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
             spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
             if spans:
+                if {"hyphens", "baseline-grid", "wrap-around", "wrap-gap", "first-line-indent",
+                    "paragraph-gap", "next-frame", "paginate", "columns"} & decls.keys():
+                    reject(gn, "Use spans in a single plain frame without content")
                 runs = []
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars)

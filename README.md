@@ -100,6 +100,8 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 ### Bidirectional text and accessibility
 
+Open the [Inline example](examples/adaptive/inline.gsl) in native Studio to edit styled Arabic, Hebrew and English spans. **Edit span** controls language, direction, fonts and OpenType features. **Accessibility** offers fixes for contrast, language and image descriptions. Tagged PDFs keep the spans in reading order under one paragraph per frame.
+
 Open [Bidi](examples/adaptive/bidi.gsl) in native Studio to see Arabic and Hebrew with Latin flight numbers, times and an English translation. Use **More options** on text to set direction, language and alignment. Choose **Accessibility** to inspect page findings, then select an object to edit it.
 
 ```sh

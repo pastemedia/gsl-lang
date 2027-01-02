@@ -138,15 +138,7 @@ pub(crate) fn lower_with_composer(
     composer.stories(doc)?;
     crate::validate_ids(doc)
 }
-fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<(), String> {
-    publishing::navigation::validate(n)?;
-    if let Some(raw) = get(&n.props, "reading-order") {
-        if !raw.bytes().all(|b| b.is_ascii_digit())
-            || !matches!(raw.parse::<u32>(), Ok(1..=1000000))
-        {
-            return Err("Expected integer reading-order from 1 to 1000000".into());
-        }
-    }
+fn validate_language(n: &NodeAst) -> Result<(), String> {
     if let Some(raw) = get(&n.props, "language") {
         let mut tag = crate::string_content(raw).split('-');
         let primary = tag.next().unwrap_or_default();
@@ -161,6 +153,18 @@ fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<
             return Err("Expected a quoted language tag such as fr-CA".into());
         }
     }
+    Ok(())
+}
+fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<(), String> {
+    publishing::navigation::validate(n)?;
+    if let Some(raw) = get(&n.props, "reading-order") {
+        if !raw.bytes().all(|b| b.is_ascii_digit())
+            || !matches!(raw.parse::<u32>(), Ok(1..=1000000))
+        {
+            return Err("Expected integer reading-order from 1 to 1000000".into());
+        }
+    }
+    validate_language(n)?;
     if matches!(n.kind.as_str(), "slot" | "span") {
         return Err(format!("Unexpected {}", n.kind));
     }
@@ -307,6 +311,6 @@ mod tests {
         assert!(parse_document_with_options(src, None, f64::NAN).is_err());
         assert!(parse_document("@version 0.7; @variant square {} document d {}").is_err());
         assert!(nodes("group g {combine:union; circle a {} circle b {}}").is_err());
-        assert!(nodes("text t {direction:rtl; span a {content:\"hello\";}}").is_err());
+        assert!(nodes("text t {direction:row; span a {content:\"hello\";}}").is_err());
     }
 }

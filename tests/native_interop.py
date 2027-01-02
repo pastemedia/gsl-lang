@@ -34,6 +34,61 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_style_boundary_is_not_a_word_break(self):
+        source = '''@version 0.8; document d { size:100mm 60mm; page p {
+          text label {size:25mm 40mm; font-size:12pt; font-family:"DejaVu Sans";
+            span start {content:"First GSL";} span end {content:"2026"; font-weight:700;}
+          }
+        }}'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "wrap.gsl"
+            src.write_text(source)
+            for doc in (GSLProject.open(src).compile(True), GIRDocument.from_json(native("gir", src))):
+                a, b, c = doc.pages[0].layers[0].nodes[0].children
+                self.assertGreater(b.y_mm, a.y_mm)
+                self.assertEqual(b.y_mm, c.y_mm)
+                self.assertAlmostEqual(b.x_mm + b.w_mm, c.x_mm, places=4)
+
+    def test_inline_languages_and_structure(self):
+        src = ROOT / "examples/adaptive/inline.gsl"
+        project = GSLProject.open(src)
+        expected = "رحلة GSL 204 إلى القاهرة"
+        for doc in (project.compile(True), GIRDocument.from_json(native("gir", src))):
+            arabic, hebrew, english = doc.pages[0].layers[0].nodes
+            self.assertEqual([n.inline_direction for n in (arabic, hebrew, english)], ["rtl", "rtl", "ltr"])
+            first, code, number, prep, city = arabic.children
+            self.assertGreater(first.x_mm, number.x_mm)
+            self.assertLess(code.x_mm, number.x_mm)
+            self.assertLess(city.x_mm, prep.x_mm)
+            self.assertEqual(code.font_weight, 700)
+            self.assertEqual(hebrew.children[1].content, "A\u202f12")
+            self.assertEqual("".join(c.reading_text for c in arabic.children), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "inline.pdf"
+            validator = os.environ.get("GSL_VERAPDF")
+            flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    native("pdf", src, *flags, "--language", "ar", "--out", str(out))
+                else:
+                    project.export_pdf(out, tagged=True, language="ar", pdf_ua=bool(validator),
+                                       ua_validator=validator or "verapdf")
+                tree = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]
+                doc = tree["/K"]
+                if isinstance(doc, list):
+                    doc = doc[0].get_object()
+                paragraphs = doc["/K"][0].get_object()["/K"]
+                self.assertEqual(len(paragraphs), 3)
+                paragraph = paragraphs[0].get_object()
+                self.assertEqual(paragraph["/S"], "/P")
+                self.assertEqual(paragraph["/A"]["/WritingMode"], "/RlTb")
+                spans = [r.get_object() for r in paragraph["/K"]]
+                self.assertEqual([s["/S"] for s in spans], ["/Span"] * 5)
+                self.assertEqual([s["/Lang"] for s in spans], ["ar", "en", "en", "ar", "ar"])
+                self.assertEqual("".join(s["/ActualText"] for s in spans), expected)
+                for span in spans:
+                    self.assertEqual(tree["/ParentTree"]["/Nums"][1][span["/K"][0]], span.indirect_reference)
+
     def test_bidi_reading_and_layout(self):
         src = ROOT / "examples/adaptive/bidi.gsl"
         project = GSLProject.open(src)

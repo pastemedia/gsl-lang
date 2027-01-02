@@ -538,45 +538,119 @@ def columns(node, compiler):
         node.h_mm = per_column * line_mm(node)
 
 
+def _inline_positions(node, line, rtl):
+    """Use Pango's bidi map to place both gaps and words in visual order."""
+    pieces, tokens = [], []
+    previous = None
+    offset = 0
+    close = False
+    for i, (run, word, gap, width, direction, _) in enumerate(line):
+        new = previous is not run
+        if new and close:
+            pieces.append("\u2069")
+            offset += 3
+        if gap:
+            tokens.append((offset, None, gap))
+            pieces.append(" ")
+            offset += 1
+        if new:
+            close = direction != "auto"
+            if close:
+                pieces.append("\u2067" if direction == "rtl" else "\u2066")
+                offset += 3
+        tokens.append((offset, i, width))
+        pieces.append(word)
+        offset += len(word.encode())
+        previous = run
+    if close:
+        pieces.append("\u2069")
+    ctx, shaped, p, _ = layout(replace(node, direction="rtl" if rtl else "ltr"), "".join(pieces))
+    rect = p.ffi.new("PangoRectangle *")
+
+    def visual(token):
+        p.pango.pango_layout_index_to_pos(shaped.pointer, token[0], rect)
+        return rect.x + min(0, rect.width)
+
+    positions = [0.] * len(line)
+    x = 0.
+    for _, index, width in sorted(tokens, key=visual):
+        if index is not None:
+            positions[index] = x
+        x += width
+    return positions
+
+
 def inline(node, runs, compiler):
-    """Lay out styled words on common baselines, keeping runs editable in GIR."""
-    if node.content or node.text_columns > 1 or node.direction == "rtl":
-        reject(node, "Use named spans in a single left-to-right text frame without content")
+    """Lay out styled fragments on common baselines, preserving logical order."""
+    from .typography import is_rtl
+    if node.content or node.text_columns > 1:
+        reject(node, "Use spans in a single plain frame without content")
+    rtl = is_rtl(node.direction, "".join(r.content for r in runs))
+    node.inline_direction = "rtl" if rtl else "ltr"
     lines = [[]]
     used = space = 0.
+    pending = ""
+    wrapped = set()
+    word_start = 0
     for run in runs:
         if run.font_size_pt <= 0:
             reject(run, "Span font size must be positive")
-        run.font_features = run.font_features or "kern=1"
-        for word in re.findall(r"\n|[^\S\n]+|\S+", run.content):
+        run.font_features = run.font_features or node.font_features or "kern=1"
+        run.language = run.language or node.language
+        direction = keyword(compiler.layout_fields[id(run)], "direction", "auto", ("ltr", "rtl", "auto"))
+        for word in re.findall(r"\n|[^\S\n\u00a0\u202f\u2007]+|[\S\u00a0\u202f\u2007]+", run.content):
             if word == "\n":
                 lines.append([])
                 used = space = 0.
+                pending += word
+                word_start = 0
                 continue
             width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
-            if word.isspace():
+            if word.isspace() and word[0] not in "\u00a0\u202f\u2007":
                 space += width
+                pending += word
                 continue
-            if node.w_mm and used and used + space + width > node.w_mm:
-                lines.append([])
-                used = space = 0.
-            x = used + space
-            lines[-1].append((run, word, x, width))
-            used, space = x + width, 0.
+            if space:
+                word_start = len(lines[-1])
+            if node.w_mm and word_start and used + space + width > node.w_mm:
+                # A change of style inside a word does not create a break.
+                wrapped.add(len(lines) - 1)
+                carry = lines[-1][word_start:]
+                del lines[-1][word_start:]
+                if carry:
+                    carry[0] = (*carry[0][:2], 0., *carry[0][3:])
+                lines.append(carry)
+                used = sum(part[3] for part in carry)
+                word_start = space = 0
+            lines[-1].append((run, word, space, width, direction, pending + word))
+            used, space = used + space + width, 0.
+            pending = ""
     node.kind, node.fill = "group", None
     y = 0.
-    for line in lines:
+    for i, line in enumerate(lines):
         size = max((r.font_size_pt for r, *_ in line), default=node.font_size_pt)
-        extent = sum(line[-1][2:]) if line else 0.
-        shift = max(0., node.w_mm - extent) * {"center": .5, "right": 1}.get(node.text_align, 0)
-        for run, word, x, width in line:
+        extent = sum(gap + width for _, _, gap, width, *_ in line)
+        spare = max(0., node.w_mm - extent)
+        shift = spare * {"center": .5, "right": 1, "start": rtl, "justify": rtl, "end": not rtl}.get(node.text_align, 0)
+        gaps = sum(part[2] > 0 for part in line[1:])
+        if i in wrapped and node.text_align == "justify" and gaps:
+            line = [line[0]] + [(r, word, gap + spare / gaps if gap else 0., width, direction, reading)
+                                for r, word, gap, width, direction, reading in line[1:]]
+            shift = 0.
+        positions = _inline_positions(node, line, rtl)
+        for (run, word, _, width, direction, reading), x in zip(line, positions):
+            if len(node.children) >= 50000:
+                reject(node, "Too many inline fragments")
             fragment = replace(run, id=f"{run.id}__{len(node.children)}", content=word,
                                x_mm=x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72,
-                               w_mm=0., h_mm=0., text_align="left")
+                               w_mm=0., h_mm=0., text_align="left", reading_text=reading,
+                               direction="rtl" if is_rtl(direction, word) else "ltr")
             compiler._layout_text_node(fragment)
             fragment.w_mm = width
             node.children.append(fragment)
         y += max((line_mm(r) for r, *_ in line), default=line_mm(node))
+    if node.children:
+        node.children[-1].reading_text += pending
     if node.h_mm and y > node.h_mm and node.overflow == "error":
         reject(node, "Styled text exceeds its frame")
     if not node.h_mm:

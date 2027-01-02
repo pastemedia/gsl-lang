@@ -1,0 +1,26 @@
+@version 0.8;
+document departures {
+  size: 148mm 90mm;
+  page flights {
+    text arabic {
+      at: 10mm 14mm; size: 128mm 25mm; language: "ar"; direction: rtl;
+      font-family: "DejaVu Sans"; font-size: 15pt; reading-order: 1;
+      span first { content: "رحلة "; }
+      span flight { content: "GSL 204"; language: "en"; direction: ltr; fill: #125c54; font-weight: 700; }
+      span last { content: " إلى القاهرة"; }
+    }
+    text hebrew {
+      at: 10mm 38mm; size: 128mm 20mm; language: "he"; direction: auto;
+      font-family: "DejaVu Sans"; font-size: 14pt;
+      span label { content: "שער "; }
+      span gate { content: "A 12"; language: "en"; direction: ltr; fill: #92400e; font-weight: 700; }
+      span time { content: " בשעה 09:30"; }
+    }
+    text english {
+      at: 10mm 62mm; size: 128mm 20mm; language: "en"; font-size: 13pt;
+      span prefix { content: "Destination "; }
+      span city { content: "القاهرة"; language: "ar"; direction: rtl; font-family: "DejaVu Sans"; fill: #125c54; }
+      span suffix { content: " (Cairo)"; }
+    }
+  }
+}

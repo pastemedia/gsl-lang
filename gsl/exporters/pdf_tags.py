@@ -27,7 +27,9 @@ def begin(canvas, records, node, opacity, parent):
         return False
     role = None
     if opacity > 0:
-        if node.cell:
+        if parent and parent.inline_direction:
+            role = "Span"
+        elif node.cell:
             role = "TH" if node.cell[0] == 1 else "TD"
         elif node.kind == "text" or node.reading_text is not None:
             role = f"H{node.bookmark_level}" if node.bookmark_level else "P"
@@ -159,7 +161,7 @@ def attach(writer, records, language, title, pdf_ua=False):
         parents = Array()
         numbers.extend([Num(index), parents])
         annotations = iter(page.get("/Annots", []))
-        table_id = row_id = None
+        table_id = row_id = inline_parent = None
         ordered = []
         for mcid, (role, node, parent) in enumerate(entries):
             container = section
@@ -169,7 +171,8 @@ def attach(writer, records, language, title, pdf_ua=False):
             if pdf_ua:
                 if (node.language or "").lower().split("-")[0] == "und":
                     fail("Undetermined text language", node.id)
-                _check_controls(node.alt if role == "Figure" else node.reading_text or node.content, node.id)
+                if role != "Span":
+                    _check_controls(node.alt if role == "Figure" else node.reading_text or node.content, node.id)
             if role != "Figure" and not node.cell:
                 from ..typography import is_rtl
                 direction = node.children[0].direction if node.reading_text and node.children else node.direction
@@ -177,6 +180,19 @@ def attach(writer, records, language, title, pdf_ua=False):
                 attrs["A"] = dictionary(O=Name("/Layout"), WritingMode=Name("/RlTb" if rtl else "/LrTb"))
             if pdf_ua and _missing_glyphs(node):
                 fail("Tagged text contains missing glyphs", node.id)
+            if role == "Span":
+                if inline_parent is not parent:
+                    inline_parent = parent
+                    if pdf_ua:
+                        if (parent.language or "").lower().split("-")[0] == "und":
+                            fail("Undetermined text language", parent.id)
+                        _check_controls("".join(c.reading_text or c.content for c in parent.children), parent.id)
+                    mode = "/RlTb" if parent.inline_direction == "rtl" else "/LrTb"
+                    paragraph = child(section, "P", Pg=pg, A=dictionary(O=Name("/Layout"), WritingMode=Name(mode)))
+                    if parent.language:
+                        paragraph.get_object()[Name("/Lang")] = Text(parent.language)
+                    ordered.append((parent.reading_order, paragraph, parent))
+                container = paragraph
             if node.cell:
                 r, _, rs, cs = node.cell
                 if table_id is not parent or table_id is None:
@@ -195,7 +211,7 @@ def attach(writer, records, language, title, pdf_ua=False):
             else:
                 attrs["ActualText"] = Text(node.reading_text if node.reading_text is not None else node.content)
             ref = child(container, role, **attrs)
-            if not node.cell:
+            if not node.cell and role != "Span":
                 ordered.append((node.reading_order, ref, node))
             if pdf_ua and role in ("Link", "TH") and not node.content.strip():
                 fail(f"Empty {role} label on page {index + 1}", node.id)

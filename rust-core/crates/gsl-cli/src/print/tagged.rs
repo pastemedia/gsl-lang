@@ -75,7 +75,10 @@ impl Element {
             .pair(Name(b"P"), self.parent)
             .pair(Name(b"S"), Name(self.role.as_bytes()))
             .pair(Name(b"Pg"), page);
-        if self.mcid.is_some() && self.spans.is_none() && self.role != "Figure" {
+        if (self.mcid.is_some() || self.role == "P")
+            && self.spans.is_none()
+            && self.role != "Figure"
+        {
             e.insert(Name(b"A"))
                 .dict()
                 .pair(Name(b"O"), Name(b"Layout"))
@@ -128,6 +131,7 @@ struct Paint<'a> {
     node: NodeAst,
     layer: usize,
     data: &'a Value,
+    inline: Option<&'a Value>,
     table: Option<(&'a str, Option<u64>)>,
     anchor: Option<[f32; 2]>,
 }
@@ -177,6 +181,9 @@ fn collect<'a>(
                     *x += pt(v["geometry"]["x_mm"].as_f64().unwrap_or_default());
                     *y += pt(v["geometry"]["y_mm"].as_f64().unwrap_or_default());
                 }
+                if v["inline_direction"].is_string() {
+                    paint.inline = Some(v);
+                }
                 if paint.data["cell"].is_array() && paint.table.is_none() {
                     paint.table = v["id"].as_str().map(|id| (id, v["reading_order"].as_u64()));
                 }
@@ -204,6 +211,7 @@ fn collect<'a>(
                 node,
                 layer,
                 data: v,
+                inline: None,
                 table: None,
             });
         }
@@ -235,6 +243,7 @@ struct Tags {
     parents: Vec<Ref>,
     annotations: std::vec::IntoIter<Ref>,
     table: Option<(String, usize, i64, usize)>,
+    paragraph: Option<(String, usize)>,
 }
 
 impl Tags {
@@ -259,7 +268,19 @@ impl Tags {
                     format!("Undetermined text language on page {page} in {}", e.source).into(),
                 );
             }
-            if e.text.as_deref().is_some_and(|text| !balanced(text)) {
+            if e.role == "P" && !e.children.is_empty() {
+                let text: String = e
+                    .children
+                    .iter()
+                    .filter_map(|id| by_id[id].text.as_deref())
+                    .collect();
+                if !balanced(&text) {
+                    return Err(
+                        format!("Unbalanced bidi controls on page {page} in {}", e.source).into(),
+                    );
+                }
+            }
+            if e.role != "Span" && e.text.as_deref().is_some_and(|text| !balanced(text)) {
                 return Err(
                     format!("Unbalanced bidi controls on page {page} in {}", e.source).into(),
                 );
@@ -336,7 +357,20 @@ impl Tags {
         );
         let mut parent = 0;
         let mut spans = None;
-        let role = if let Some((table, rank)) = paint.table {
+        let role = if let Some(group) = paint.inline {
+            let id = group["id"].as_str().ok_or("Missing inline frame ID")?;
+            if self.paragraph.as_ref().is_none_or(|(name, _)| name != id) {
+                let idx = self.child(alloc, 0, "P");
+                let item = &mut self.elements[idx];
+                item.rank = group["reading_order"].as_u64();
+                item.source = id.into();
+                item.rtl = group["inline_direction"] == "rtl";
+                item.language = group["language"].as_str().map(str::to_owned);
+                self.paragraph = Some((id.into(), idx));
+            }
+            parent = self.paragraph.as_ref().unwrap().1;
+            "Span".into()
+        } else if let Some((table, rank)) = paint.table {
             let cell = &v["cell"];
             let row = cell[0].as_i64().ok_or("Missing row")?;
             if self.table.as_ref().is_none_or(|(name, ..)| name != table) {
@@ -555,6 +589,7 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
             }],
             parents: vec![],
             annotations: links.clone().into_iter(),
+            paragraph: None,
             table: None,
         };
         let mut paints = vec![];

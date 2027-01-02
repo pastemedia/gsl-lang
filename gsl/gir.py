@@ -145,6 +145,7 @@ class GIRNode:
     language: Optional[str] = None
     alt: Optional[str] = None
     cell: Optional[Tuple[int, int, int, int]] = None
+    inline_direction: Optional[str] = None
     reading_text: Optional[str] = None
     bookmark_level: int = 0
     href: str = ""
@@ -173,7 +174,7 @@ class GIRNode:
             "visible": self.visible,
             "overprint": self.overprint,
         }
-        for key in ("alt", "cell", "reading_text", "language", "reading_order"):
+        for key in ("alt", "cell", "inline_direction", "reading_text", "language", "reading_order"):
             value = getattr(self, key)
             if value is not None:
                 d[key] = list(value) if key == "cell" else value
@@ -275,6 +276,7 @@ class GIRNode:
             language=d.get("language"),
             alt=d.get("alt"),
             cell=tuple(d["cell"]) if "cell" in d else None,
+            inline_direction=d.get("inline_direction"),
             reading_text=d.get("reading_text"),
             x_mm=g["x_mm"],
             y_mm=g["y_mm"],
