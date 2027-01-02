@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added native Rust print imposition in the CLI and Studio. Step-and-repeat supports mixed orientations, automatic sheet selection, exact quantities and duplex registration offsets. Saddle-stitch supports signature padding, creep and fold marks.
 - Added native Rust separation previews, overprint simulation and process ink coverage heatmaps in Studio and the `separate` CLI command.
 - Added opt-in Rust ICC conversion of RGB vector paints and images for CMYK PDF output. The native CLI and Studio now generate PNG soft proofs with optional gamut warnings.
 - Added native PDF/X-4 export with ICC-based RGB artwork, embedded CMYK output intents, XMP metadata and optional external validation before file replacement.

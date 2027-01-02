@@ -196,8 +196,16 @@
   #artboardControls input { vertical-align: middle; accent-color: var(--accent); }
   #artVariant { background: var(--bg); color: var(--text); padding: 4px; border: 1px solid var(--border); }
   .diag-item.warning { border-left-color: var(--warn); }
-  #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
-  #proofDialog::backdrop { background:#0009; }
+  #sheetDialog { width:min(720px,95vw); }
+  #sheetWorkspace { display:flex; flex-wrap:wrap; gap:20px; margin-top:16px; min-height:310px; }
+  #sheetOptions { flex:1 1 270px; }
+  #sheetOptions label { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:9px; }
+  #sheetOptions input:not([type="checkbox"]), #sheetOptions select { min-width:0; width:50%; padding:6px; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:5px; }
+  #sheetReview { flex:1 1 240px; text-align:center; }
+  #sheetCanvas { display:block; width:min(100%,260px); margin:0 auto 12px; }
+  #sheetStatus { margin:14px 0; }
+  #sheetDialog, #proofDialog { margin:auto; padding:20px; border:1px solid var(--border); border-radius:10px; background:var(--panel-2); color:var(--text); }
+  #sheetDialog::backdrop, #proofDialog::backdrop { background:#0009; }
   #heatLegend { margin:0 0 12px; font-size:12px; }
   #proofMessage { margin:12px 0; }
   #proofImage:not([hidden]) { display:block; max-width:80vw; max-height:65vh; margin:12px auto; }
@@ -220,6 +228,7 @@
     <button id="btnRedo" title="Redo">Redo</button>
     <button id="btnFormat" title="Canonical format">Format</button>
     <label class="toggle"><input type="checkbox" id="chkGuides" checked /> Guides</label>
+    <button id="btnImpose" hidden>Impose</button>
     <button id="btnProof" hidden title="Simulate print colors for the current page">Soft proof</button>
     <button id="btnPdf" hidden title="Export all pages as PDF">Export PDF</button>
     <button id="btnDownloadSvg" class="primary">Export SVG</button>
@@ -300,6 +309,36 @@
   <span>ADR-001 • 1 in = 25.4 mm = 72 pt = 96 px</span>
 </footer>
 
+<dialog id="sheetDialog" aria-labelledby="sheetTitle">
+  <form method="dialog"><button style="float:right">Close</button></form>
+  <h3 id="sheetTitle">Print imposition</h3>
+  <div id="sheetWorkspace">
+    <form id="sheetOptions">
+      <label>Layout<select name="layout">
+        <option value="simplex">Repeat current page</option>
+        <option value="duplex">Duplex · current and next</option>
+        <option value="booklet">Saddle-stitch · all pages</option>
+      </select></label>
+      <label>Sheet or WxH in mm<input name="stock" list="sheetSizes" value="auto" required></label>
+      <datalist id="sheetSizes"><option>auto</option><option>SRA3</option><option>SRA3-LANDSCAPE</option><option>A4</option><option>A3</option><option>A2</option><option>B2</option></datalist>
+      <label>Margin (mm)<input type="number" name="margin" value="12" min="0" step="any" required></label>
+      <label data-repeat>Gutter (mm)<input type="number" name="gutter" value="6" min="0" step="any" required></label>
+      <label data-repeat>Copies<input type="number" name="copies" placeholder="Fill one sheet" min="1" max="100000"></label>
+      <label data-duplex>Flip<select name="flip"><option value="long-edge">Long edge</option><option value="short-edge">Short edge</option></select></label>
+      <label data-booklet>Creep per sheet (mm)<input type="number" name="creep" value="0" step="any" required></label>
+      <label data-back>Back X (mm)<input type="number" name="dx" value="0" step="any" required></label>
+      <label data-back>Back Y (mm)<input type="number" name="dy" value="0" step="any" required></label>
+      <label>Crop marks<input name="crop" type="checkbox" checked></label>
+      <label data-repeat title="Automatic sheet selection always optimizes rotation">Optimize rotation<input name="optimize" type="checkbox" checked></label>
+    </form>
+    <div id="sheetReview">
+      <canvas id="sheetCanvas" width="520" height="560" aria-label="Sheet trim positions and source page numbers"></canvas>
+      <div><button id="sheetPrev">Previous</button> <span id="sheetSide"></span> <button id="sheetNext">Next</button></div>
+    </div>
+  </div>
+  <p id="sheetStatus" role="status"></p>
+  <button id="sheetDownload" class="primary" disabled>Download imposed PDF</button>
+</dialog>
 <dialog id="proofDialog" aria-labelledby="proofTitle">
   <form method="dialog"><button style="float:right">Close</button></form>
   <h3 id="proofTitle">Soft proof</h3>
@@ -746,6 +785,131 @@ const pageInput = document.getElementById("artPage");
 const playTime = document.getElementById("playTime");
 const svgExport = document.getElementById("btnDownloadSvg");
 const pdfExport = document.getElementById("btnPdf");
+const sheetDialog = document.getElementById("sheetDialog");
+const sheetForm = document.getElementById("sheetOptions");
+const sheetStatus = document.getElementById("sheetStatus");
+const downloadSheet = document.getElementById("sheetDownload");
+const sheetPrev = document.getElementById("sheetPrev");
+const sheetNext = document.getElementById("sheetNext");
+let sheetData, sheetBody, sheetTimer, sheetRevision = 0, sheetIndex = 0;
+function drawSheet() {
+  const [w,h] = sheetData.sheet_mm;
+  const canvas = document.getElementById("sheetCanvas");
+  const ctx = canvas.getContext("2d");
+  const scale = Math.min(canvas.width/w, canvas.height/h);
+  ctx.resetTransform();
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.translate((canvas.width-w*scale)/2, (canvas.height-h*scale)/2);
+  ctx.scale(scale,scale);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0,0,w,h);
+  ctx.lineWidth = 1.5/scale;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const slot of sheetData.sides[sheetIndex]) {
+    const [x,y,a,b] = slot.trim_mm;
+    ctx.save();
+    ctx.translate(x+a/2,h-y-b/2);
+    ctx.fillStyle = slot.page === null ? "#e2e8f0" : "#d1f3f2";
+    ctx.fillRect(-a/2,-b/2,a,b);
+    ctx.strokeStyle = "#147d81";
+    ctx.strokeRect(-a/2,-b/2,a,b);
+    ctx.rotate(-slot.rotation_deg*Math.PI/180);
+    ctx.font = "600 " + Math.min(24/scale, Math.min(a,b)/4) + "px sans-serif";
+    ctx.fillStyle = "#134e4a";
+    ctx.fillText(slot.page === null ? "Blank" : "↑ " + (slot.page+1),0,0);
+    ctx.restore();
+  }
+  const back = sheetData.duplex && sheetIndex%2;
+  document.getElementById("sheetSide").textContent =
+    (back ? "Back" : "Front") + " · " + (sheetIndex+1) + " / " + sheetData.sides.length;
+  sheetPrev.disabled = !sheetIndex;
+  sheetNext.disabled = sheetIndex+1 === sheetData.sides.length;
+}
+async function sheetRequest(path, body) {
+  const response = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body});
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response;
+}
+function planSheets() {
+  const revision = ++sheetRevision;
+  clearTimeout(sheetTimer);
+  const f = sheetForm.elements;
+  const booklet = f.layout.value === "booklet", duplex = f.layout.value === "duplex";
+  for (const [key, show] of Object.entries({booklet, duplex, repeat: !booklet, back: booklet || duplex})) {
+    for (const label of sheetForm.querySelectorAll("[data-" + key + "]")) {
+      label.hidden = !show;
+      label.querySelector("input,select").disabled = !show;
+    }
+  }
+  const automatic = f.stock.value.trim().toLowerCase() === "auto";
+  f.optimize.disabled = booklet || automatic;
+  if (automatic) f.optimize.checked = true;
+  downloadSheet.disabled = true;
+  document.getElementById("sheetReview").hidden = true;
+  if (!sheetForm.checkValidity()) {
+    sheetStatus.textContent = "Check the sheet dimensions and quantities.";
+    return;
+  }
+  const impose = {sheet:f.stock.value.trim(), margin:+f.margin.value, duplex,
+    offset: duplex || booklet ? [+f.dx.value,+f.dy.value] : [0,0]};
+  if (booklet) {
+    impose.mode = "saddle-stitch";
+    impose.creep = +f.creep.value;
+  } else {
+    impose.gutter = +f.gutter.value;
+    impose.optimize = f.optimize.checked;
+    if (f.copies.value) impose.copies = +f.copies.value;
+    if (duplex) impose.flip = f.flip.value;
+  }
+  const body = JSON.stringify({source:editor.value, time:Number(timeInput.value),
+    variant:variantInput.value.trim(), page:booklet ? undefined : Number(pageInput.value),
+    crop:f.crop.checked, impose});
+  sheetStatus.textContent = "Checking layout…";
+  sheetTimer = setTimeout(async () => {
+    try {
+      const data = await (await sheetRequest("/api/layout",body)).json();
+      if (revision !== sheetRevision || !sheetDialog.open) return;
+      sheetData = data;
+      sheetIndex = 0;
+      sheetBody = body;
+      drawSheet();
+      document.getElementById("sheetReview").hidden = false;
+      sheetStatus.textContent = data.sheet_mm.join(" × ") + " mm · " + data.items_per_sheet +
+        "-up · Sheets: " + data.physical_sheets + " · " + data.trim_utilization_percent.toFixed(1) +
+        "% full-sheet trim utilization" + (data.flip ? " · Flip " + data.flip : "");
+      downloadSheet.disabled = false;
+    } catch (err) {
+      if (revision === sheetRevision) sheetStatus.textContent = err.message;
+    }
+  },180);
+}
+sheetForm.addEventListener("input",planSheets);
+sheetForm.addEventListener("submit",e => e.preventDefault());
+sheetPrev.onclick = () => { sheetIndex--; drawSheet(); };
+sheetNext.onclick = () => { sheetIndex++; drawSheet(); };
+document.getElementById("btnImpose").onclick = () => {
+  stopPlayback();
+  sheetDialog.showModal();
+  planSheets();
+};
+downloadSheet.onclick = async () => {
+  const revision = sheetRevision;
+  downloadSheet.disabled = true;
+  try {
+    const pdf = await (await sheetRequest("/api/pdf",sheetBody)).blob();
+    if (revision !== sheetRevision) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(pdf);
+    a.download = "sheets.pdf";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href),1000);
+  } catch (err) {
+    if (revision === sheetRevision) sheetStatus.textContent = err.message;
+  } finally {
+    if (revision === sheetRevision) downloadSheet.disabled = false;
+  }
+};
 const proofButton = document.getElementById("btnProof");
 const proofDialog = document.getElementById("proofDialog");
 const gamutWarning = document.getElementById("gamutWarning");
@@ -1218,7 +1382,7 @@ async function startStudio() {
     selector.replaceChildren(...Object.keys(config.examples).map(name => new Option(name, name)));
     selector.value = initial;
     playTime.hidden = false;
-    proofButton.hidden = pdfExport.hidden = false;
+    document.getElementById("btnImpose").hidden = proofButton.hidden = pdfExport.hidden = false;
   }
   editor.value = TEMPLATES[initial];
   pushHistory(editor.value);

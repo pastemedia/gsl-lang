@@ -1,5 +1,6 @@
 //! Native multipage PDF export and print diagnostics.
 mod color;
+mod impose;
 mod managed;
 use moxcms::RenderingIntent;
 mod press;
@@ -42,6 +43,7 @@ struct Job<'a> {
     profiles: Option<&'a gsl_gir::icc::Profiles>,
     crop: bool,
     bleed: bool,
+    layout: Option<&'a impose::Plan>,
 }
 impl Job<'_> {
     fn render(&self, selected: Option<usize>) -> Result<Vec<u8>> {
@@ -59,6 +61,7 @@ impl Job<'_> {
                 pages,
                 profiles,
                 self.gir["document"]["id"].as_str().unwrap_or("GSL"),
+                self.layout,
             );
             if let Some((intent, limit)) = self.conversion {
                 registry.conversion = Some(color::Conversion::new(profiles, intent, limit)?);
@@ -71,14 +74,21 @@ impl Job<'_> {
                 registry.rgb = Some(rgb);
             }
         } else {
-            pdf.catalog(catalog).pages(pages);
+            let mut cat = pdf.catalog(catalog);
+            cat.pages(pages);
+            if let Some(plan) = self.layout {
+                plan.preferences(&mut cat, false);
+            }
         }
         let mut kids = vec![];
+        let mut forms = std::collections::BTreeMap::new();
         let mut options = usvg::Options::default();
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         let mut fonts_loaded = false;
         for i in 0..self.doc.pages.len() {
-            if selected.is_some_and(|j| i != j) {
+            if selected
+                .is_some_and(|j| i != j && !(self.layout.is_some_and(|l| l.duplex) && i == j + 1))
+            {
                 continue;
             }
             let p = &self.gir["document"]["pages"][i];
@@ -93,7 +103,11 @@ impl Job<'_> {
                 self.root,
                 bleed,
             )?;
-            let margin = if self.crop { pt(8.) } else { 0. };
+            let margin = if self.crop && self.layout.is_none() {
+                pt(8.)
+            } else {
+                0.
+            };
             let inset = margin + pt(bleed);
             let (w, h) = (pt(width) + 2. * margin, pt(height) + 2. * margin);
             if w > 14400. || h > 14400. || w <= 2. * inset || h <= 2. * inset {
@@ -116,6 +130,10 @@ impl Job<'_> {
                 pdf.extend(&chunk);
                 refs[&form]
             };
+            if self.layout.is_some() {
+                forms.insert(i, (artwork, bleed));
+                continue;
+            }
             let page_id = alloc.bump();
             let content_id = alloc.bump();
             kids.push(page_id);
@@ -138,6 +156,9 @@ impl Job<'_> {
                 marks(&mut content, w, h, margin, inset)
             }
             pdf.stream(content_id, &content.finish());
+        }
+        if let Some(layout) = self.layout {
+            kids = layout.write(&mut pdf, &mut alloc, pages, &forms);
         }
         pdf.pages(pages).count(kids.len() as i32).kids(kids);
         if self.profiles.is_some_and(|p| p.pdfx) {
@@ -184,7 +205,17 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
         report["png"] = Value::String(base64::engine::general_purpose::STANDARD.encode(png));
         return Ok(serde_json::to_vec(&report)?);
     }
-    let report = preflight::inspect(&gir, root, &Default::default())?;
+    let mut options = preflight::Options::default();
+    let layout = if let Some(settings) = payload.get("impose") {
+        let request: impose::Options = serde_json::from_value(settings.clone())?;
+        options.page = payload["page"].as_u64().map(|n| n as usize);
+        let layout = request.plan(&gir, options.page, payload["crop"] != false, true)?;
+        layout.select(&mut options);
+        Some(layout)
+    } else {
+        None
+    };
+    let report = preflight::inspect(&gir, root, &options)?;
     if route == "/api/preflight" {
         return Ok(serde_json::to_vec(&report.to_json())?);
     }
@@ -197,21 +228,29 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
         )
         .into());
     }
+    if route == "/api/layout" {
+        return Ok(serde_json::to_vec(
+            &layout.ok_or("Missing imposition settings")?.summary(),
+        )?);
+    }
     Job {
         doc: &doc,
         root,
         gir: &gir,
         crop: preflight::profile(&gir["document"])["crop_marks"] == true,
         bleed: true,
+        layout: layout.as_ref(),
         proof: false,
         conversion: None,
         profiles: report.profiles.as_ref(),
     }
-    .render(None)
+    .render(options.page)
 }
 
 pub(super) fn run(args: &[String]) -> Result<bool> {
-    let export = args[0] == "pdf";
+    let imposing = args[0] == "impose";
+    let mut sheet = impose::Options::default();
+    let export = args[0] == "pdf" || imposing;
     let soft = args[0] == "proof";
     let separate = args[0] == "separate";
     let mut overprint = true;
@@ -232,6 +271,17 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
                 .ok_or_else(|| format!("Expected value for {flag}"))
         };
         match flag.as_str() {
+            "--mode" if imposing => sheet.mode = Some(value()?.into()),
+            "--sheet" if imposing => sheet.sheet = Some(value()?.into()),
+            "--duplex" if imposing => sheet.duplex = true,
+            "--flip" if imposing => sheet.flip = Some(value()?.into()),
+            "--optimize" if imposing => sheet.optimize = true,
+            "--copies" if imposing => sheet.copies = Some(value()?.parse()?),
+            "--gutter" if imposing => sheet.gutter = Some(value()?.parse()?),
+            "--margin" if imposing => sheet.margin = Some(value()?.parse()?),
+            "--back-offset-x" if imposing => sheet.offset[0] = value()?.parse()?,
+            "--back-offset-y" if imposing => sheet.offset[1] = value()?.parse()?,
+            "--creep" if imposing => sheet.creep = value()?.parse()?,
             "--variant" => variant = Some(value()?),
             "--time" => time = Some(value()?.parse()?),
             "--page" => page = Some(value()?),
@@ -242,7 +292,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--max-tac" if !soft => options.max_tac = Some(value()?.parse()?),
             "--ppi" => options.ppi = Some(value()?.parse()?),
             "--require-cmyk" if !soft && !separate => options.require_cmyk = true,
-            "--json" if !export => json = true,
+            "--json" if !export || imposing => json = true,
             "--convert-cmyk" if export => options.convert_cmyk = true,
             "--gamut-warning" if soft => highlight = true,
             "--intent" if soft || export || separate => {
@@ -333,8 +383,15 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
         return Ok(true);
     }
+    let layout = if imposing {
+        let plan = sheet.plan(&gir, options.page, crop.unwrap_or(true), bleed)?;
+        plan.select(&mut options);
+        Some(plan)
+    } else {
+        None
+    };
     let report = preflight::inspect(&gir, Some(base), &options)?;
-    if json {
+    if json && !imposing {
         println!("{}", report.to_json())
     } else {
         for d in report.errors.iter().chain(&report.warnings) {
@@ -376,6 +433,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         doc: &doc,
         gir: &gir,
         root: Some(base),
+        layout: layout.as_ref(),
         bleed,
         proof,
         conversion: options.convert_cmyk.then(|| {
@@ -399,6 +457,13 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
     }
     let bytes = job.render(options.page)?;
     publish(out, &bytes, validator, ".pdf")?;
+    if let Some(layout) = layout {
+        if json {
+            println!("{}", layout.summary())
+        } else {
+            println!("{}", layout.description())
+        }
+    }
     Ok(true)
 }
 

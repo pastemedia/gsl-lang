@@ -16,6 +16,7 @@ pub(super) fn setup(
     pages: Ref,
     profiles: &Profiles,
     title: &str,
+    layout: Option<&super::impose::Plan>,
 ) {
     let output = profiles.output.as_ref().map(|(bytes, name)| {
         let r = alloc.bump();
@@ -62,6 +63,9 @@ pub(super) fn setup(
     });
     let mut cat = pdf.catalog(catalog);
     cat.pages(pages);
+    if let Some(plan) = layout {
+        plan.preferences(&mut cat, profiles.pdfx);
+    }
     if let Some(meta) = metadata {
         cat.metadata(meta);
     }

@@ -144,7 +144,10 @@ impl Studio<'_> {
             (&Method::Get, "/api/studio") => {
                 return send(req, 200, "application/json", &self.config)
             }
-            (&Method::Post, "/api/compile" | "/api/preflight" | "/api/pdf" | "/api/proof") => false,
+            (
+                &Method::Post,
+                "/api/compile" | "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout",
+            ) => false,
             (&Method::Post, "/api/patch") => true,
             _ => return fail(req, 404, "Unknown Studio route"),
         };
@@ -171,7 +174,10 @@ impl Studio<'_> {
         let Ok(value) = serde_json::from_slice::<Value>(&body) else {
             return fail(req, 400, "Invalid JSON");
         };
-        if matches!(req.url(), "/api/preflight" | "/api/pdf" | "/api/proof") {
+        if matches!(
+            req.url(),
+            "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout"
+        ) {
             let export = req.url() == "/api/pdf";
             if let Err(e) = edits::index(value["source"].as_str().unwrap_or("")) {
                 return fail(req, 400, &e);

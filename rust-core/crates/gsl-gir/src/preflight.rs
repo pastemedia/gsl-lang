@@ -17,6 +17,7 @@ pub struct Options {
     pub require_cmyk: bool,
     pub convert_cmyk: bool,
     pub page: Option<usize>,
+    pub include_back: bool,
 }
 
 pub struct Report {
@@ -391,12 +392,19 @@ pub fn inspect(gir: &Value, base: Option<&Path>, options: &Options) -> Result<Re
         );
     }
     let pages = items(&d["pages"]);
-    if pages.is_empty() || options.page.is_some_and(|i| i >= pages.len()) {
+    if pages.is_empty()
+        || options
+            .page
+            .is_some_and(|i| i.saturating_add(usize::from(options.include_back)) >= pages.len())
+    {
         return Err("Page not found".into());
     }
     let mut alternates = HashMap::new();
     for (i, p) in pages.iter().enumerate() {
-        if options.page.is_some_and(|j| i != j) {
+        if options
+            .page
+            .is_some_and(|j| i != j && !(options.include_back && i == j + 1))
+        {
             continue;
         }
         let [w, h] = size(&p["trim_box"]);

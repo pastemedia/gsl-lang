@@ -226,3 +226,29 @@ The command accepts GSL or GIR, selects the first page at 150 ppi by default and
 - `separations.json` maps ink names to filenames and reports average ink strength across the page, peak total area coverage (TAC) and the count of pixels above the limit. `--json` also prints this report. Use the manifest when reusing an output folder, since unrelated files remain in place.
 
 In Rust Studio, open **Soft proof** and choose **Ink composite**, **Total ink coverage** or an individual separation. Toggle **Simulate overprint** to compare with knockout. **Save PNG** downloads the current view. Measurements are estimates at the selected resolution with 8-bit channels. Check the final PDF on the intended RIP before production.
+
+### Native print imposition
+
+`gsl-cli impose` accepts GSL and GIR. It runs print preflight on the selected artwork and reuses each source page as a PDF form at its original physical size. The exporter preserves spot plates, overprint and the job's ICC and PDF/X settings. PDF export options such as `--convert-cmyk`, `--intent`, `--proof` and `--pdfx-validator` apply. Source input accepts `--variant` and `--time`.
+
+```sh
+gsl-cli impose examples/business_card/card_duplex.gsl --sheet SRA3 --optimize \
+  --duplex --flip long-edge --copies 42 --back-offset-x 0.25 --back-offset-y -0.15 \
+  --out cards.pdf --json
+gsl-cli impose booklet.gsl --mode saddle-stitch --sheet SRA3-LANDSCAPE \
+  --creep 0.1 --out spreads.pdf
+```
+
+**Step-and-repeat** is the default mode. Use `--page` with a name or zero-based index to select the front. It defaults to the first page. `--duplex` uses the immediately following page as the back. Trim sizes must match. The default fills one physical sheet. `--copies` produces the specified number of finished pieces (1 to 100,000), leaving unused positions empty on both sides of the last sheet.
+
+**Sheet selection.** The default stock is SRA3. Use `--sheet` with A4, A3, SRA3, A2, B2, any of those names followed by `-LANDSCAPE`, or a custom size such as `320x450` in millimetres. The maximum dimension is 5080 mm. The default fixed-stock layout keeps artwork upright. `--optimize` compares horizontal and vertical bands of upright and quarter-turned copies, preferring fewer rotations when counts tie. This search does not cover arbitrary nesting.
+
+`--sheet auto` searches the presets with rotation enabled. With a copy count it minimizes total sheet area for the run. Without a count it minimizes area per piece on a full sheet. For the 90 × 55 mm duplex example, 23 copies fit on three A4 sheets with 9, 9 and 5 pieces. Studio defaults to automatic stock and shows page numbers and orientation arrows in the trim diagram.
+
+**Margins and marks.** `--margin` defaults to 12 mm and `--gutter` to 6 mm. The layout reserves at least twice the largest selected bleed between trims. It also leaves space for the bleed, back offsets and 6 mm for crop marks at the sheet edges. Marks are black, 4 mm long, and begin 1 mm beyond the outer bleed. They indicate every distinct trim position in the outer waste. Mixed layouts can require separate cuts by band. The PDF page boxes describe the sheet. Use `--no-crop-marks` or `--no-bleed` to omit those features.
+
+**Duplex registration.** The CLI defaults to reflecting positions left to right. Choose `--flip long-edge` or `--flip short-edge` to match the press. Back artwork remains readable. Rotated pieces turn the opposite way on the reverse. Back offsets are millimetres in the back sheet's coordinates, positive right and up. Print at actual size and select the indicated flip in the driver. PDF 1.7 includes a duplex preference. PDF/X-4 uses PDF 1.6 and omits that preference.
+
+**Saddle-stitch** uses every page in one signature. The default sheet is SRA3 landscape. The writer pads the end with blank pages to a multiple of four, orders printer spreads from outside to inside, and clips at the vertical spine. Dashed fold marks appear with the crop marks. Positive `--creep` moves artwork toward the fold by the specified millimetres per nested sheet while trim and fold stay fixed. Keep total creep within the available bleed to avoid exposed paper. Page selection, copy count, gutter and flip overrides do not apply to this mode.
+
+**Layout report.** `--json` prints the physical sheet count, PDF side count (`sheets_generated`), full-sheet capacity, trim utilization, effective gutter, flip and placements. Each placement gives the zero-based source page or null for padding, trim rectangle in millimetres from the lower left, rotation in degrees and horizontal creep shift.

@@ -34,6 +34,116 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_duplex_sheet_optimization(self):
+        src = ROOT / "examples/business_card/card_duplex.gsl"
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "press.pdf"
+            args = ("--out", pdf, "--duplex", "--sheet", "auto", "--copies", "23",
+                    "--back-offset-x", "0.25", "--back-offset-y", "-0.15", "--json")
+            result = json.loads(native("impose", src, *args))
+            self.assertEqual(result["sheet_mm"], [210, 297])
+            self.assertEqual(result["items_per_sheet"], 9)
+            self.assertEqual(result["physical_sheets"], 3)
+            self.assertEqual(list(map(len, result["sides"])), [9, 9, 9, 9, 5, 5])
+            for front, back in zip(result["sides"][::2], result["sides"][1::2]):
+                for a, b in zip(front, back):
+                    x, y, w, h = a["trim_mm"]
+                    self.assertEqual(b["trim_mm"], [210 - x - w + 0.25, y - 0.15, w, h])
+                    self.assertEqual(a["rotation_deg"], -b["rotation_deg"])
+            reader = PdfReader(pdf, strict=True)
+            self.assertEqual(len(reader.pages), 6)
+            self.assertEqual(reader.metadata["/GTS_PDFXVersion"], "PDF/X-4")
+            self.assertIn("/OutputIntents", reader.trailer["/Root"])
+            self.assertIn(b"/Separation", pdf.read_bytes())
+            for page, placements in zip(reader.pages, result["sides"]):
+                self.assertAlmostEqual(float(page.mediabox.width) * 25.4 / 72, 210, places=3)
+                self.assertEqual(len(page["/Resources"]["/XObject"]), 1)
+                self.assertEqual(page.get_contents().get_data().count(b" Do"), len(placements))
+            self.assertEqual(reader.pages[0]["/Resources"]["/XObject"].raw_get("/Page0"),
+                             reader.pages[4]["/Resources"]["/XObject"].raw_get("/Page0"))
+
+    @unittest.skipUnless(shutil.which("gs"), "Ghostscript required for sheet rendering")
+    def test_native_imposed_pixels_and_crop_marks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "job.gsl"
+            src.write_text("""@version 0.8; document job {size:45mm 30mm;
+                page front {rect face {size:45mm 30mm;fill:#ff0000;}
+                  rect left {size:10mm 30mm;fill:#0000ff;}}
+                page back {rect rear {size:45mm 30mm;fill:#00ff00;}
+                  rect right {at:35mm 0mm;size:10mm 30mm;fill:#0000ff;}}
+            }""")
+            pdf = src.with_suffix(".pdf")
+            args = ("--sheet", "120mmx130mm", "--margin", "10", "--gutter", "0",
+                    "--out", pdf, "--json", "--duplex")
+            fixed = json.loads(native("impose", src, *args))
+            self.assertEqual(fixed["items_per_sheet"], 6)
+            gir = src.with_suffix(".gir")
+            gir.write_text(native("gir", src))
+            optimized = json.loads(native("impose", gir, *args, "--optimize", "--copies", "5"))
+            self.assertEqual(optimized["items_per_sheet"], 7)
+            self.assertEqual(optimized["sides"][0][-1]["rotation_deg"], 90)
+            self.assertEqual(PdfReader(pdf).trailer["/Root"]["/ViewerPreferences"]["/Duplex"],
+                             "/DuplexFlipLongEdge")
+            subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m",
+                            "-r254", "-sOutputFile=side-%d.png", pdf], cwd=folder, check=True)
+            with Image.open(Path(folder) / "side-1.png") as front, Image.open(Path(folder) / "side-2.png") as back:
+                self.assertEqual(front.size, (1200, 1300))
+                # The blue bar lies on the left of the front and the right of the back.
+                for x, y in [(200, 1050), (200, 540)]:
+                    self.assertEqual(front.getpixel((x, y)), (0, 0, 255))
+                    self.assertEqual(back.getpixel((1199-x, y)), (0, 0, 255))
+                self.assertEqual(front.getpixel((200, 250)), (255, 0, 0))
+                self.assertEqual(back.getpixel((999, 250)), (0, 255, 0))
+                self.assertEqual(front.getpixel((999, 250)), (255, 255, 255))
+                # Left edge of the bottom row projects into bottom waste only.
+                self.assertLess(max(front.getpixel((150, 1205))), 100)
+                self.assertEqual(front.getpixel((150, 1180)), (255, 255, 255))
+            short = json.loads(native("impose", gir, *args, "--flip", "short-edge",
+                                      "--copies", "1", "--no-crop-marks"))
+            self.assertEqual(short["sides"][1][0]["trim_mm"], [15, 80, 45, 30])
+            self.assertNotIn(b"0.35 w", PdfReader(pdf).pages[0].get_contents().get_data())
+
+    def test_native_saddle_stitch_order_and_creep(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "book.gsl"
+            pages = "".join(f"page p{i} {{rect box{i} {{size:40mm 50mm;fill:#332211;}}}}" for i in range(5))
+            src.write_text("@version 0.8; document book {size:40mm 50mm;bleed:2mm;" + pages + "}")
+            pdf = src.with_suffix(".pdf")
+            result = json.loads(native("impose", src, "--mode", "saddle-stitch", "--creep", "0.4",
+                                       "--out", pdf, "--json"))
+            self.assertEqual([[slot["page"] for slot in side] for side in result["sides"]],
+                             [[None, 0], [1, None], [None, 2], [3, 4]])
+            self.assertEqual([s["shift_x_mm"] for s in result["sides"][3]], [0.4, -0.4])
+            self.assertEqual(result["physical_sheets"], 2)
+            reader = PdfReader(pdf)
+            self.assertEqual(len(reader.pages), 4)
+            data = reader.pages[3].get_contents().get_data()
+            self.assertIn(b"[2 2] 0 d", data)
+            self.assertEqual(data.count(b"re\nW"), 2)
+            self.assertIn(b"/Page3 Do", data)
+            self.assertIn(b"/Page4 Do", data)
+
+    def test_native_imposition_preflight_and_atomicity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "job.gsl"
+            pdf = src.with_suffix(".pdf")
+            source = """@version 0.8; document job {size:40mm 20mm;
+                page front {rect f {size:20mm 20mm;}}
+                page back {image missing {size:20mm 20mm;src:asset("missing.png");}}
+            }"""
+            src.write_text(source)
+            native("impose", src, "--out", pdf, "--page", "front")
+            previous = pdf.read_bytes()
+            for flags in (("--duplex",), ("--page", "back", "--duplex"), ("--sheet", "5x5"),
+                          ("--margin", "NaN"), ("--copies", "0"), ("--duplex", "--back-offset-x", "500")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native("impose", src, "--out", pdf, *flags)
+                self.assertEqual(pdf.read_bytes(), previous)
+            src.write_text(source.replace("page back {", "page back {size:30mm 20mm;"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("impose", src, "--duplex", "--out", pdf)
+            self.assertEqual(pdf.read_bytes(), previous)
+
     def test_native_overprint_tac_and_knockout(self):
         with tempfile.TemporaryDirectory() as folder:
             job = Path(folder) / "stack.gsl"
@@ -407,6 +517,11 @@ class NativeInterop(unittest.TestCase):
                     result = json.loads(request("/api/proof", dict(inks, view=view)))
                     self.assertEqual(result["max_tac_percent"], 100)
                     self.assertTrue(base64.b64decode(result["png"]).startswith(b"\x89PNG"))
+                sheet = {"source": (ROOT / "examples/business_card/card_duplex.gsl").read_text(),
+                         "impose": {"sheet": "auto", "duplex": True, "copies": 23}}
+                layout = json.loads(request("/api/layout", sheet))
+                self.assertEqual(layout["physical_sheets"], 3)
+                self.assertEqual(len(request("/api/pdf", sheet).pages), 6)
                 low_res = json.loads(request("/api/preflight", payload))
                 self.assertEqual(low_res["errors"][0]["code"], "GSL-PRE-011")
                 with self.assertRaises(HTTPError):
