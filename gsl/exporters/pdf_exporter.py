@@ -164,7 +164,7 @@ def _draw_node_pdf(
 
     marked = False
     if tags is not None:
-        from .pdf_tags import begin
+        from .pdf_tags import begin, needs_anchor
         marked = begin(c, tags, node, eff_op, parent)
     if plates and node.plate in plates:
         plate = plates[node.plate]
@@ -188,6 +188,11 @@ def _draw_node_pdf(
         c.translate(rcx, rcy)
         c.rotate(-node.rotate_deg)
         c.translate(-rcx, -rcy)
+    if marked and eff_op > 0 and needs_anchor(node):
+        # Poppler needs a text-showing operator inside the ActualText sequence.
+        size = node.font_size_pt
+        c.addLiteral(f"q BT /GSLAnchor 1 Tf 3 Tr {max(w_pt, size):.5f} 0 0 {size:.5f} "
+                     f"{x_pt:.5f} {y_top_pt - size * .85:.5f} Tm ( ) Tj ET Q")
     if hasattr(c, "setFillAlpha"):
         c.setFillAlpha(eff_op)
         c.setStrokeAlpha(eff_op)

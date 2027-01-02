@@ -410,6 +410,8 @@
       "type": "enum",
       "values": [
         "left",
+        "start",
+        "end",
         "center",
         "right",
         "justify"
@@ -422,8 +424,8 @@
         "text"
       ],
       "inherited": true,
-      "default": "left",
-      "description": "Horizontal text alignment."
+      "default": "start",
+      "description": "Physical or direction-relative text alignment."
     },
     "overflow": {
       "type": "enum",

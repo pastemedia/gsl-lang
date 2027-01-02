@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added direction-relative alignment, bidirectional paragraph justification, RTL columns and native Studio direction controls.
+- Added a page accessibility review with contrast estimates, selectable findings, PDF writing modes, RTL viewer preferences and strict checks for unbalanced direction controls and undetermined language tags.
 - Added offline British English, Spanish, French, Italian, Hindi and Bengali hyphenation patterns and per-text PDF language tags.
 - Added page reading order controls in native Studio and strict checks for duplicate positions, heading structure, link and header labels, missing glyphs and empty documents.
 - Added native Rust tagged PDF export and staged PDF/UA-1 validation with veraPDF in Rust and Python.

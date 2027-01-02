@@ -368,7 +368,7 @@ fn type_literal(key: &str, raw: &str) -> Result<String, String> {
             .ok_or("Invalid font weight".into()),
         "line-height" => numeric(0.5, 5., ""),
         "letter-spacing" => numeric(-100., 100., "pt"),
-        "text-align" if matches!(value, "left" | "center" | "right") => Ok(value.into()),
+        "text-align" if matches!(value, "left" | "center" | "right" | "start" | "end") => Ok(value.into()),
         _ => Err(format!("Invalid {key}")),
     }
 }

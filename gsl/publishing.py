@@ -521,10 +521,13 @@ def columns(node, compiler):
     per_column = math.ceil(len(lines) / count)
     remaining = node.content
     node.kind, node.fill = "group", None
+    node.reading_text = remaining
     for index in range(count):
         if not remaining:
             break
-        column = replace(template, id=f"{node.id}_col{index+1}", x_mm=index * (width + gap))
+        position = count - index - 1 if node.direction == "rtl" else index
+        column = replace(template, id=f"{node.id}_col{index+1}", x_mm=position * (width + gap),
+                         reading_order=None)
         if index + 1 == count:
             column.content = remaining
         else:

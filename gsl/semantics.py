@@ -697,6 +697,17 @@ class SemanticCompiler:
                 gn.line_height = self.eval_number(decls["line-height"].values[0], 0.5, 5.0, ast_node.name)
             if "text-align" in decls and isinstance(decls["text-align"].values[0], IdentValue):
                 gn.text_align = decls["text-align"].values[0].name
+            from .typography import is_rtl
+            if "text-align" not in decls and self.gsl_version == "0.8":
+                gn.text_align = "start"
+            composed = gn.text_align == "justify" or bool({"hyphens", "baseline-grid", "wrap-around",
+                       "wrap-gap", "first-line-indent", "paragraph-gap"} & decls.keys())
+            if not composed:
+                rtl = is_rtl(gn.direction, gn.content)
+                if rtl and self.gsl_version == "0.8":
+                    gn.direction = "rtl"
+                if gn.text_align in ("start", "end"):
+                    gn.text_align = "right" if (gn.text_align == "start") == rtl else "left"
             if "overflow" in decls and isinstance(decls["overflow"].values[0], IdentValue):
                 gn.overflow = decls["overflow"].values[0].name
             if "letter-spacing" in decls:
@@ -715,8 +726,7 @@ class SemanticCompiler:
                 gn.text_columns = max(1, int(self.eval_number(decls["columns"].values[0], 1, 8, ast_node.name)))
             if "column-gap" in decls:
                 gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
-            if ((gn.text_align == "justify" or {"hyphens", "baseline-grid", "wrap-around", "wrap-gap",
-                    "first-line-indent", "paragraph-gap"} & decls.keys())
+            if (composed
                     and {"paginate", "next-frame", "auto-height", "columns", "heading-level", "footnote",
                          "endnote", "cite", "toc", "index-list", "bibliography"} & decls.keys()):
                 reject(gn, "Paragraph composition needs a plain fixed text frame")

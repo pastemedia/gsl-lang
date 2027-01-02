@@ -7,7 +7,7 @@ import re
 from .ast_nodes import IdentValue, StringValue
 from .publishing import line_mm, reject
 from .path_wrap import PathBands
-from .typography import layout
+from .typography import is_rtl, layout, visual_words
 
 
 def merges(node, declaration, rows, limit):
@@ -142,6 +142,7 @@ def compose(frame, compiler, fields, siblings):
     children = []
     y = 0.
     for para in frame.content.split("\n"):
+        rtl = is_rtl(frame.direction, para)
         words = [_hyphenate(w, locale) for w in para.split()] if automatic else para.split()
         start = 0
         if not words:
@@ -151,7 +152,8 @@ def compose(frame, compiler, fields, siblings):
                 reject(frame, "Composed text exceeds its frame or fragment limit")
             x, available = interval(frame, shape, y, step, gap)
             if not start:
-                x += indent
+                if not rtl:
+                    x += indent
                 available -= indent
             end = start
             used = 0.
@@ -181,17 +183,23 @@ def compose(frame, compiler, fields, siblings):
                 continue
             justify = frame.text_align == "justify" and end < len(words) and end - start > 1
             extra = (available - used) / (end - start - 1) if justify else 0.
-            x += (available - used) * {"center": .5, "right": 1}.get(frame.text_align, 0)
-            for word in (words[start:end] if justify else [" ".join(words[start:end])]):
+            shift = {"center": .5, "right": 1, "start": rtl, "justify": rtl and not justify, "end": not rtl}
+            x += (available - used) * shift.get(frame.text_align, 0)
+            runs = words[start:end] if justify else [" ".join(words[start:end])]
+            positions = [x] * len(runs)
+            if justify:
+                for index in visual_words(frame, runs, rtl):
+                    positions[index] = x
+                    x += width(runs[index]) + extra + space
+            for x, word in zip(positions, runs):
                 if len(children) >= 50000:
                     reject(frame, "Too many paragraph fragments")
                 w = width(word) if justify else used
                 child = replace(frame, id=f"{frame.id}__run{len(children)+1}", x_mm=x, y_mm=y,
                                 w_mm=w, h_mm=step, content=word, wrapped_lines=[word],
-                                text_align="left", line_height=step / em, opacity=1., blend="normal",
+                                direction="rtl" if rtl else "ltr", text_align="left", line_height=step / em, opacity=1., blend="normal",
                                 overflowed=False, overflow="visible", children=[], reading_order=None)
                 children.append(child)
-                x += w + extra + space
             start = end
             y += step
         if y > frame.h_mm + 1e-7:

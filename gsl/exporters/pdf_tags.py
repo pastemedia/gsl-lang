@@ -6,6 +6,7 @@ from pypdf.generic import (
 )
 
 from ..diagnostics import Diagnostic, GSLError
+from ..typography import shaped
 
 
 def fail(message, node=None):
@@ -41,7 +42,10 @@ def begin(canvas, records, node, opacity, parent):
         if role != "Figure":
             content = node.reading_text if node.reading_text is not None else node.content
             replacement = f" /ActualText <FEFF{content.encode('utf-16-be').hex()}>"
-        canvas.addLiteral(f"/{role} <</MCID {len(records)}{replacement}>> BDC")
+        # Poppler reads inline ActualText on Span. Preserve the semantic
+        # role on the structure element associated with this MCID.
+        tag = "Span" if replacement else role
+        canvas.addLiteral(f"/{tag} <</MCID {len(records)}{replacement}>> BDC")
         records.append((role, node, parent))
     else:
         canvas.addLiteral("/Artifact BMC")
@@ -59,8 +63,49 @@ def validate(path, checker):
         fail(f"PDF/UA-1 validation failed: {result.stdout} {result.stderr}")
 
 
+def _rtl_language(language):
+    parts = language.lower().split("-")
+    script = next((part for part in parts[1:] if len(part) == 4 and part.isalpha()), None)
+    if script:
+        return script in {"arab", "hebr", "thaa", "syrc", "nkoo", "adlm", "rohg"}
+    return parts[0] in {"ar", "he", "fa", "ur", "ps", "yi", "dv", "sd", "ug", "ckb"}
+
+
+def _check_controls(text, node):
+    stack = []
+    for c in text:
+        if c in "\u202a\u202b\u202d\u202e":
+            stack.append("\u202c")
+        elif c in "\u2066\u2067\u2068":
+            stack.append("\u2069")
+        elif c in "\u202c\u2069":
+            if not stack or stack.pop() != c:
+                fail("Unbalanced bidi controls", node)
+        elif c in "\r\n\u2029" and stack:
+            fail("Unbalanced bidi controls", node)
+    if stack:
+        fail("Unbalanced bidi controls", node)
+
+
+def needs_anchor(node):
+    return bool(node.reading_text or (node.kind == "text" and node.content and shaped(node)))
+
+
+def _anchor_font(writer):
+    """A space gives path-only ActualText a text position for PDF extractors."""
+    from pypdf.generic import DecodedStreamObject, FloatObject
+    glyph = DecodedStreamObject()
+    glyph.set_data(b"1000 0 d0")
+    matrix = Array([FloatObject(v) for v in (.001, 0, 0, .001, 0, 0)])
+    return writer._add_object(dictionary(
+        Type=Name("/Font"), Subtype=Name("/Type3"), FontMatrix=matrix,
+        FontBBox=Array(map(Num, [0, 0, 1000, 1000])), Encoding=Name("/WinAnsiEncoding"),
+        FirstChar=Num(32), LastChar=Num(32), Widths=Array([Num(1000)]),
+        CharProcs=dictionary(space=writer._add_object(glyph)), Resources=Dict()))
+
+
 def attach(writer, records, language, title, pdf_ua=False):
-    if not re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", language) or language.lower() == "und":
+    if not re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", language) or language.lower().split("-")[0] == "und":
         fail("Tagged PDF needs an explicit language such as en or fr-CA")
     from xml.sax.saxutils import escape
     from pypdf.generic import DecodedStreamObject
@@ -80,9 +125,12 @@ def attach(writer, records, language, title, pdf_ua=False):
     root = dictionary(Type=Name("/StructTreeRoot"), K=Array())
     tree = writer._add_object(root)
     catalog = writer.root_object
+    if _rtl_language(language) and catalog.get("/PageLayout") == "/TwoPageRight":
+        catalog[Name("/PageLayout")] = Name("/TwoPageLeft")
     catalog.update(dictionary(StructTreeRoot=tree, Lang=Text(language),
                               MarkInfo=dictionary(Marked=BooleanObject(True)),
-                              ViewerPreferences=dictionary(DisplayDocTitle=BooleanObject(True))))
+                              ViewerPreferences=dictionary(DisplayDocTitle=BooleanObject(True),
+                                  Direction=Name("/R2L" if _rtl_language(language) else "/L2R"))))
 
     def child(parent, role, **fields):
         elem = dictionary(Type=Name("/StructElem"), S=Name("/" + role), P=parent, K=Array(), **fields)
@@ -95,9 +143,17 @@ def attach(writer, records, language, title, pdf_ua=False):
     objects = []
     previous_heading = 0
     meaningful = False
+    anchor_font = None
     for index, entries in enumerate(records):
         page = writer.pages[index]
         pg = page.indirect_reference
+        if any(needs_anchor(n) for _, n, _ in entries):
+            if anchor_font is None:
+                anchor_font = _anchor_font(writer)
+            resources = page["/Resources"]
+            if "/Font" not in resources:
+                resources[Name("/Font")] = Dict()
+            resources["/Font"][Name("/GSLAnchor")] = anchor_font
         page.update(dictionary(StructParents=Num(index), Tabs=Name("/S")))
         section = child(doc, "Sect", Pg=pg)
         parents = Array()
@@ -110,6 +166,15 @@ def attach(writer, records, language, title, pdf_ua=False):
             attrs = {"Pg": pg}
             if node.language:
                 attrs["Lang"] = Text(node.language)
+            if pdf_ua:
+                if (node.language or "").lower().split("-")[0] == "und":
+                    fail("Undetermined text language", node.id)
+                _check_controls(node.alt if role == "Figure" else node.reading_text or node.content, node.id)
+            if role != "Figure" and not node.cell:
+                from ..typography import is_rtl
+                direction = node.children[0].direction if node.reading_text and node.children else node.direction
+                rtl = is_rtl(direction, node.reading_text or node.content)
+                attrs["A"] = dictionary(O=Name("/Layout"), WritingMode=Name("/RlTb" if rtl else "/LrTb"))
             if pdf_ua and _missing_glyphs(node):
                 fail("Tagged text contains missing glyphs", node.id)
             if node.cell:

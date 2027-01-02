@@ -1,0 +1,28 @@
+@version 0.8;
+document guide {
+  size: 156mm 116mm;
+  page arrivals {
+    text title {
+      at: 12mm 10mm; size: 132mm 16mm; language: "ar";
+      direction: rtl; text-align: start; heading-level: 1;
+      font-family: "DejaVu Sans"; font-size: 21pt; fill: #125c54;
+      content: "دليل السفر 2026";
+    }
+    text schedule {
+      at: 12mm 32mm; size: 132mm 36mm; language: "ar";
+      direction: rtl; text-align: justify; baseline-grid: 8mm; first-line-indent: 5mm;
+      font-family: "DejaVu Sans"; font-size: 13pt;
+      content: "تغادر الرحلة GSL 204 من البوابة رقم 12 في الساعة 09:30 صباحًا. يرجى الوصول قبل موعد الرحلة بساعة.";
+    }
+    text gate {
+      at: 12mm 74mm; size: 132mm 12mm; language: "he";
+      direction: auto; text-align: start; font-family: "DejaVu Sans"; font-size: 14pt;
+      content: "טיסה GSL 204 יוצאת משער 12 בשעה 09:30.";
+    }
+    text english {
+      at: 12mm 91mm; size: 132mm 12mm; language: "en";
+      direction: ltr; text-align: start; font-size: 13pt;
+      content: "Flight GSL 204 leaves gate 12 at 09:30.";
+    }
+  }
+}

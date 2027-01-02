@@ -205,6 +205,8 @@
   #studioOptions #readingList { margin-bottom:12px; height:auto; }
   #studioOptions label { display:grid; grid-template-columns:1fr 1.4fr; gap:10px; margin-bottom:12px; align-items:center; }
   #studioOptions input, #studioOptions textarea, #studioOptions select { width:100%; min-width:0; padding:6px; }
+  #studioOptions:has(#accessReview) .primary { display:none; }
+  #accessReview button { display:block; text-align:left; white-space:normal; margin:8px 0; width:100%; }
   #studioOptions footer { text-align:right; margin-top:12px; }
   .preview-wrap.zoomed { display:block; }
   .zoomed .canvas-frame { width:max-content; margin:auto; max-width:none; max-height:none; }
@@ -384,7 +386,7 @@
         <label>Weight <input data-key="font-weight" type="number" min="100" max="900" required></label>
         <label>Line height <input data-key="line-height" type="number" min="0.5" max="5" step="any" required></label>
         <label>Tracking (pt) <input data-key="letter-spacing" type="number" min="-100" max="100" step="any" required></label>
-        <label>Align <select data-key="text-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+        <label>Align <select data-key="text-align"><option value="start">Start</option><option value="end">End</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
       </div>
     </form>
     <div id="previewWrap" class="preview-wrap">

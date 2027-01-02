@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+unicode-bidi = "0.3.18"
 i_overlay = { version = "4", default-features = false }
 kurbo = { version = "0.12", features = ["std"] }
 cosmic-text = { version = "0.14.2", default-features = false, features = ["std", "fontconfig"] }

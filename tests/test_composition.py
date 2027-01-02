@@ -36,6 +36,16 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(story.children[second].x_mm, 4)
         self.assertEqual(story.children[second].y_mm - story.children[second - 1].y_mm, 12)
 
+    def test_rtl_columns_and_alignment(self):
+        from gsl.typography import is_rtl
+        doc = project('text story {size:80mm 60mm;columns:2;column-gap:4mm;direction:rtl;content:"שלום\nעולם";}'
+                      'text label {size:90mm 10mm;text-align:end;content:"123 مرحبا";}').compile(True)
+        story, label = doc.pages[0].layers[0].nodes
+        self.assertEqual([n.x_mm for n in story.children], [42, 0])
+        self.assertEqual(story.reading_text, "שלום\nעולם")
+        self.assertEqual(label.text_align, "left")
+        self.assertFalse(is_rtl("auto", "\u2067שלום\u2069 EN"))
+
     def test_multilingual_patterns(self):
         from gsl.composition import _hyphenate
         for locale, expected in [("en_US", "hy-phen-ation"), ("en_GB", "or-gan-isa-tion"),
@@ -56,6 +66,8 @@ class CompositionTests(unittest.TestCase):
                 (src, "heading-level: 1", "heading-level: 3", "skipped H3"),
                 (BOOK.read_text(), "Learn about wetland conservation", " ", "Empty Link"),
                 (BOOK.read_text(), "Site | Observations", " | Observations", "Empty TH"),
+                (src, "Our multilingual", "\u2067Our multilingual", "Unbalanced bidi controls"),
+                (src, "en-GB", "und", "Undetermined text language"),
             ]:
                 with self.assertRaisesRegex(GSLError, error):
                     GSLProject(fixture.replace(old, new)).export_pdf(

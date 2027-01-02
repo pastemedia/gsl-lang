@@ -1,5 +1,12 @@
 //! GSL lexer and recursive-descent AST parser in Rust.
 
+/// Unicode first strong character, ignoring isolated runs.
+pub fn is_rtl(direction: &str, text: &str) -> bool {
+    direction == "rtl"
+        || (direction == "auto"
+            && unicode_bidi::get_base_direction_full(text) == unicode_bidi::Direction::Rtl)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Offset,

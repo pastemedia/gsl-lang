@@ -94,6 +94,26 @@ Use `instance label { component: Badge; tint: red; slot icon { rect bar { size: 
 
 ## Publishing
 
+### Bidirectional typography
+
+Write text in logical Unicode order. For example, [Bidi](../examples/adaptive/bidi.gsl) mixes Arabic and Hebrew with Latin flight numbers and times.
+
+```gsl
+text gate {
+  at: 12mm 20mm; size: 132mm 15mm;
+  language: "he"; direction: auto; text-align: start;
+  font-family: "DejaVu Sans";
+  content: "טיסה GSL 204 יוצאת משער 12 בשעה 09:30.";
+}
+```
+
+- Use `direction: rtl;`, `direction: ltr;` or the default `auto`. Automatic alignment uses the first strong character outside isolated runs. Ordinary frames choose a starting side for the frame. Fixed paragraph composition resolves each newline-delimited paragraph separately. Set the direction explicitly for neutral or number-only text.
+- In 0.8, `text-align: start;` is the default and aligns RTL text to the right. `end` uses the opposite side. `left`, `right` and `center` keep physical positions. First-line indentation moves inward from the starting edge. Balanced RTL columns fill from the right.
+- Justification positions whitespace-delimited words in visual order while preserving logical source and reading order. For complex nested embeddings or isolates spanning several words, prefer a whole shaped line with `start` alignment. Inspect wrapping with the intended fonts. Styled inline spans remain limited to left-to-right frames.
+- Native Studio exposes direction, language and paragraph alignment under **More options**. The language tag controls pronunciation and dictionary selection independently of the base direction. Leave hyphenation on manual for Arabic and Hebrew.
+
+### Inline styling
+
 Use named spans in a left-to-right text frame for inline changes of weight, colour, font family, size, decoration or OpenType features. The compiler measures styled words with Pango, wraps at whitespace, and aligns their baselines. Spaces belong in the span content.
 
 ```gsl
@@ -205,7 +225,7 @@ Small birds trace the changing edge of the water.";
 ```
 
 - The baseline grid starts in the frame. The step must fit at least one em. Paragraph gaps round up to a whole grid step. Without a grid, line spacing comes from `line-height`.
-- Each newline starts a paragraph. The first-line indent applies to each paragraph. Justification distributes spare width across word spaces except on the last line or a single-word line. Use a Unicode soft hyphen (U+00AD) inside a word to permit a break. A visible hyphen appears only at a chosen break. These controls use whitespace-delimited words and suit left-to-right prose.
+- Each newline starts a paragraph. The first-line indent applies to each paragraph. Justification distributes spare width across word spaces except on the last line or a single-word line. Use a Unicode soft hyphen (U+00AD) inside a word to permit a break. A visible hyphen appears only at a chosen break. These controls use whitespace-delimited words.
 - Set `hyphens: auto; language: "fr-CA";` on a fixed text frame to choose offline hyphenation patterns. Both compilers include US and British English (`en-US`, `en-GB`), Spanish (`es`), French (`fr`), Italian (`it`), Hindi (`hi`) and Bengali (`bn`). Regional tags use the primary language, with British patterns for `en-GB` and US patterns for other English tags. Omitting the language selects US patterns. The exporter's document language does not affect layout.
 - Automatic mode considers words of up to 128 Unicode characters, keeps surrounding punctuation, and leaves at least two characters on each side of a break (three on the right for English). Author-supplied soft hyphens override dictionary suggestions within that word. GIR reading text omits discretionary marks. For other languages use the default `hyphens: manual;` and supply soft hyphens where appropriate. Automatic mode reports an error if the dictionary is unavailable. Choose a font that covers the script.
 - A quoted text `language` sets the tagged PDF element’s `/Lang` even in manual mode. Without a local tag the text inherits the document language. See [Languages](../examples/adaptive/languages.gsl) for a multilingual page.
@@ -236,9 +256,17 @@ In native Studio, choose **Reading order** to highlight an authored item on the 
 
 Use `heading-level` for headings, and supply a meaningful `alt` string for each informative graphic. Images and machine-readable codes require an explicit description or `alt: "";` to mark them decorative. Shapes without descriptions and crop marks are artifacts. The document includes page sections, paragraphs, headings, linked annotations, figures, table rows and cells with header scope and span attributes. The title defaults to the document ID.
 
+Tagged exports preserve logical Unicode in `/ActualText` and assign horizontal `/WritingMode` attributes to text elements. A composed paragraph or balanced column group shares one reading item. For outlined text, an embedded space anchors the logical replacement text for extractors such as Poppler. Selection can operate at frame granularity. Extraction depends on reader support for `/ActualText`. For an RTL document language, such as `--language ar`, viewer preferences request right-to-left page progression and facing views put the cover on the left. An explicit script subtag takes precedence, so `ar-Latn` requests left-to-right progression. These preferences do not reverse the page array.
+
+### Visual accessibility review
+
+Choose **Accessibility** in native Studio to review the active page. Select a finding to inspect the object. Checks include duplicate reading positions, heading gaps, missing descriptions, missing glyphs, blank header cells, unbalanced bidi controls and local language hints. Use **Reading order** to edit logical positions.
+
+For simple opaque RGB text over white paper or a solid rectangular fill, Studio estimates relative luminance contrast. It flags ratios below 4.5∶1 for ordinary text or 3∶1 for text of at least 18 pt or bold text of at least 14 pt. Complex backgrounds and uncertain geometry need manual review. The estimate covers top-level text frames and does not model overprinting, colour profiles or every compositing effect. Findings guide editing and do not certify WCAG or PDF/UA compliance.
+
 ### Validated PDF/UA-1 export
 
-Strict export checks the logical order before invoking veraPDF. It rejects duplicate positions on a page, empty headings, a first heading below H1, skipped heading levels across the document, blank link labels or table headers, reported missing glyphs and documents without readable text or described figures. These are GSL authoring checks. A human reviewer still needs to judge whether the order and descriptions convey the intended meaning.
+Strict export checks the logical order before invoking veraPDF. It rejects duplicate positions on a page, empty headings, a first heading below H1, skipped heading levels across the document, blank link labels or table headers, reported missing glyphs and documents without readable text or described figures. Strict export also rejects undetermined language tags (`und`) and unmatched Unicode bidi embedding or isolate controls. Close each control in its own paragraph. These are GSL authoring checks. A human reviewer still needs to judge whether the order and descriptions convey the intended meaning.
 
 Use `--pdf-ua` in place of `--tagged` to add the PDF/UA-1 XMP identifier and require a successful veraPDF result. The exporter runs `verapdf -f ua1 --format text` against a temporary PDF. Supply the executable with `--ua-validator` if it is outside PATH. The equivalent Python SDK arguments are `pdf_ua=True, language="en", ua_validator="/path/to/verapdf"`. A missing validator, failed report, unexpected output or modified candidate prevents replacement of the destination. Plain `--tagged` works without a validator and omits the PDF/UA claim.
 

@@ -1,5 +1,22 @@
 //! Compose plain fixed frames around a sibling exclusion and offset final pages.
 use super::*;
+use unicode_bidi::{BidiInfo, Level};
+
+// Assign visual positions without changing the source order of tagged runs.
+fn visual_words(words: &[String], rtl: bool) -> Vec<usize> {
+    let line = words.join(" ");
+    let bidi = BidiInfo::new(&line, Some(if rtl { Level::rtl() } else { Level::ltr() }));
+    let mut pos = 0;
+    let levels: Vec<_> = words
+        .iter()
+        .map(|word| {
+            let level = bidi.levels[pos];
+            pos += word.len() + 1;
+            level
+        })
+        .collect();
+    BidiInfo::reorder_visual(&levels)
+}
 
 fn nonnegative(raw: &str) -> Result<f64, String> {
     let v = length(raw)?;
@@ -198,7 +215,7 @@ impl Composer {
         if get(&n.props, "baseline-grid").is_some() {
             paragraph = (paragraph / step - 1e-9).ceil() * step;
         }
-        let align = get(&n.props, "text-align").unwrap_or("left").to_owned();
+        let align = get(&n.props, "text-align").unwrap_or("start").to_owned();
         let automatic = match get(&n.props, "hyphens") {
             Some("auto") => true,
             Some("manual") | None => false,
@@ -218,6 +235,7 @@ impl Composer {
         let mut y = 0.;
         let mut cache = HashMap::new();
         for para in text.split('\n') {
+            let rtl = crate::is_rtl(get(&n.props, "direction").unwrap_or("auto"), para);
             let mut words: Vec<_> = para
                 .split_whitespace()
                 .map(|word| {
@@ -241,7 +259,9 @@ impl Composer {
                     .as_ref()
                     .map_or((0., w), |s| s.interval(y, step, gap, w));
                 let inset = if start == 0 { indent } else { 0. };
-                x += inset;
+                if !rtl {
+                    x += inset;
+                }
                 available -= inset;
                 let mut end = start;
                 let mut used = 0.;
@@ -295,14 +315,24 @@ impl Composer {
                     * match align.as_str() {
                         "center" => 0.5,
                         "right" => 1.,
+                        "start" | "justify" if rtl && !justify => 1.,
+                        "end" if !rtl => 1.,
                         _ => 0.,
                     };
+                let mut positions = vec![x; end - start];
+                if justify {
+                    for index in visual_words(&words[start..end], rtl) {
+                        positions[index] = x;
+                        x += widths[start + index] + space + extra;
+                    }
+                }
                 for j in start..end {
+                    let x = positions[j - start];
                     if n.children.len() >= 50000 {
                         return Err("Too many paragraph fragments".into());
                     }
                     let mut child = fragment(n, format!("{}__run{}", n.id, n.children.len() + 1));
-                    let width = if justify { widths[j] } else { available };
+                    let width = if justify { widths[j] } else { used };
                     let word = if justify {
                         words[j].to_owned()
                     } else {
@@ -314,6 +344,8 @@ impl Composer {
                         ("at", format!("{x}mm {y}mm")),
                         ("line-height", (step / em).to_string()),
                         ("content", format!("\"{word}\"")),
+                        ("@composed-run", "true".into()),
+                        ("direction", if rtl { "rtl" } else { "ltr" }.into()),
                         ("text-align", "left".into()),
                         ("overflow", "visible".into()),
                     ] {
@@ -323,7 +355,6 @@ impl Composer {
                     if !justify {
                         break;
                     }
-                    x += width + space + extra;
                 }
                 y += step;
                 start = end;

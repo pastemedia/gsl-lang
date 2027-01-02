@@ -573,6 +573,7 @@ dependencies = [
  "cosmic-text",
  "i_overlay",
  "kurbo 0.12.0",
+ "unicode-bidi",
 ]
 
 [[package]]

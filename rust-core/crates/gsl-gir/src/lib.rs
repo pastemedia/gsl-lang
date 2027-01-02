@@ -363,14 +363,16 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             if let Some(decoration @ ("underline" | "line-through"))=prop_val(n,"text-decoration") {
                 extra.push_str(&format!(r#" text-decoration="{decoration}""#));
             }
-            if cfg!(target_arch = "wasm32") || prop_val(n,"@selectable").is_some() {
+            let rtl = gsl_syntax::is_rtl(prop_val(n,"direction").unwrap_or("auto"),content);
+            if cfg!(target_arch = "wasm32") || prop_val(n,"@selectable").is_some() || rtl {
                 let weight = shaping::weight(n);
                 let step = prop_val(n, "line-height").and_then(|s| s.parse::<f64>().ok()).unwrap_or(1.25) * fs_mm;
                 let (tx, anchor) = match prop_val(n, "text-align") {
                     Some("center") => (x + w / 2., "middle"),
-                    Some("right") => (x + w, "end"),
-                    _ => (x, "start"),
+                    Some("right") => (x + w, if rtl { "start" } else { "end" }),
+                    _ => (x, if rtl { "end" } else { "start" }),
                 };
+                if rtl { extra.push_str(r#" direction="rtl" unicode-bidi="isolate""#); }
                 out.push_str(&format!(r#"{indent}<text id="{id}" text-anchor="{anchor}" font-family="{}" font-size="{fs_mm}" font-weight="{weight}" fill="{}"{extra}>"#, xml_escape(&families), xml_escape(fill)));
                 for (i, line) in prop_val(n, "@lines").unwrap_or(content).split('\n').enumerate() {
                     let ty = y + fs_mm * 0.85 + i as f64 * step;
@@ -378,9 +380,6 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
                 }
                 out.push_str("</text>\n");
                 return Ok(());
-            }
-            if prop_val(n, "direction") == Some("rtl") {
-                extra.push_str(" direction=\"rtl\" text-anchor=\"end\"");
             }
             out.push_str(&format!(
                 "{}<text id=\"{}\" x=\"{}\" y=\"{}\" font-family=\"{}, sans-serif\" font-size=\"{:.3}\" fill=\"{}\"{}>{}</text>\n",

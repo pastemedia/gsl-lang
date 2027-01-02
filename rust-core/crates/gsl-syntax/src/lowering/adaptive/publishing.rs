@@ -185,13 +185,24 @@ impl Composer {
             buf.set_size(fonts, (width > 0.).then_some((width / scale) as f32), None);
             for paragraph in text.split('\n') {
                 result.starts.push(offset);
-                buf.set_text(fonts, paragraph, &attrs, Shaping::Advanced);
+                let mark = match get(&n.props, "direction") {
+                    Some("rtl") => "\u{200f}",
+                    Some("ltr") => "\u{200e}",
+                    _ => "",
+                };
+                buf.set_text(
+                    fonts,
+                    &format!("{mark}{paragraph}"),
+                    &attrs,
+                    Shaping::Advanced,
+                );
                 buf.shape_until_scroll(fonts, false);
                 for (i, run) in buf.layout_runs().enumerate() {
                     result.missing_glyphs += run.glyphs.iter().filter(|g| g.glyph_id == 0).count();
                     result.width = result.width.max(run.line_w as f64 * scale);
                     if i > 0 {
                         if let Some(start) = run.glyphs.iter().map(|g| g.start).min() {
+                            let start = start.saturating_sub(mark.len());
                             if offset + start > *result.starts.last().unwrap() {
                                 result.starts.push(offset + start)
                             }
@@ -247,6 +258,43 @@ impl Composer {
     }
 
     pub(super) fn compose(&mut self, n: &mut NodeAst) -> Result<(), String> {
+        let direction = get(&n.props, "direction").unwrap_or("auto");
+        if !matches!(direction, "auto" | "rtl" | "ltr") {
+            return Err("Expected text direction auto, rtl or ltr".into());
+        }
+        let rtl = crate::is_rtl(direction, content(n));
+        let align = get(&n.props, "text-align").unwrap_or("start");
+        if !matches!(
+            align,
+            "left" | "right" | "start" | "end" | "center" | "justify"
+        ) {
+            return Err("Invalid text alignment".into());
+        }
+        let composed = align == "justify"
+            || n.props.iter().any(|p| {
+                matches!(
+                    p.key.as_str(),
+                    "hyphens"
+                        | "baseline-grid"
+                        | "paragraph-gap"
+                        | "first-line-indent"
+                        | "wrap-around"
+                        | "wrap-gap"
+                )
+            });
+        if !composed {
+            if matches!(align, "start" | "end") && (rtl || get(&n.props, "text-align").is_some()) {
+                let right = (align == "start") == rtl;
+                set(
+                    &mut n.props,
+                    "text-align",
+                    if right { "right" } else { "left" }.into(),
+                );
+            }
+            if rtl {
+                set(&mut n.props, "direction", "rtl".into());
+            }
+        }
         let linked = get(&n.props, "next-frame").is_some();
         let paginate = match get(&n.props, "paginate") {
             Some("true") => true,
@@ -304,6 +352,11 @@ impl Composer {
         check_height(n, h, per as f64 * step)?;
         for (i, chunk) in starts.chunks(per).enumerate() {
             let end = starts.get((i + 1) * per).copied().unwrap_or(text.len());
+            let position = if get(&n.props, "direction") == Some("rtl") {
+                count - 1 - i
+            } else {
+                i
+            };
             let mut col = fragment(n, format!("{}_col{}", n.id, i + 1));
             set(
                 &mut col.props,
@@ -313,7 +366,7 @@ impl Composer {
             set(
                 &mut col.props,
                 "at",
-                format!("{}mm 0mm", i as f64 * (width + gap)),
+                format!("{}mm 0mm", position as f64 * (width + gap)),
             );
             resize(
                 &mut col,
@@ -326,6 +379,7 @@ impl Composer {
             );
             n.children.push(col);
         }
+        set(&mut n.props, "@reading", text);
         finish_group(n, w, h, per as f64 * step);
         Ok(())
     }
@@ -602,7 +656,14 @@ impl Composer {
     }
     fn finish(&mut self, n: &mut NodeAst) -> Result<(), String> {
         let [w, h] = dimensions(n)?;
-        let layout = self.layout(n, &transformed(n), w)?;
+        // Paragraph composition already chose the break. Do not wrap again
+        // when rounding or contextual shaping changes the measured width.
+        let wrap_width = if get(&n.props, "@composed-run").is_some() {
+            0.
+        } else {
+            w
+        };
+        let layout = self.layout(n, &transformed(n), wrap_width)?;
         let height = metrics(n)?.1 * layout.starts.len() as f64;
         check_height(n, h, height)?;
         if auto(n) {
@@ -646,6 +707,7 @@ fn fragment(n: &NodeAst, id: String) -> NodeAst {
             matches!(
                 p.key.as_str(),
                 "fill"
+                    | "language"
                     | "direction"
                     | "text-align"
                     | "text-transform"
@@ -706,6 +768,26 @@ mod tests {
         ] {
             assert!(compile(&format!("text story {{paginate:true;{fields}}}")).is_err());
         }
+    }
+
+    #[test]
+    fn direction_and_column_order() {
+        let doc = compile(
+            r#"
+            text story {size:80mm 60mm; columns:2; column-gap:4mm; direction:rtl; content:"שלום
+עולם";}
+            text label {size:90mm 10mm; text-align:end; content:"123 مرحبا";}
+        "#,
+        )
+        .unwrap();
+        let nodes = &doc.pages[0].layers[0].nodes;
+        let cols = &nodes[0].children;
+        assert_eq!(cols.len(), 2);
+        assert_eq!(get(&cols[0].props, "at"), Some("42mm 0mm"));
+        assert_eq!(get(&cols[1].props, "at"), Some("0mm 0mm"));
+        assert_eq!(get(&nodes[1].props, "text-align"), Some("left"));
+        assert!(compile("text t {direction:row;}").is_err());
+        assert!(!crate::is_rtl("auto", "\u{2067}שלום\u{2069} EN"));
     }
 
     #[test]

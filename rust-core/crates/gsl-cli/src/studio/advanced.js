@@ -24,6 +24,7 @@ const advanced = (() => {
     <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
     <button type="button" id="properties">More options</button>
     <button type="button" id="readingOrder">Reading order</button>
+    <button type="button" id="accessibility">Accessibility</button>
     <output id="toolMessage" role="status"></output>`;
   const message = (text) => (byId("toolMessage").textContent = text);
   let blocks = [],
@@ -424,11 +425,12 @@ const advanced = (() => {
       const shapes = children(parent(b)).filter((s) => ["rect", "image", "ellipse", "circle", "path"].includes(s.kind));
       const measures = ["baseline-grid", "paragraph-gap", "first-line-indent", "wrap-gap"];
       const fields = [
+        ["direction", "Text direction", ["", "auto", "rtl", "ltr"], raw(b, "direction")],
         ["language", "Text language (auto defaults to en-US)",
-          [...new Set(["", "en-US", "en-GB", "fr", "es", "it", "hi", "bn", raw(b, "language").slice(1, -1)])],
+          [...new Set(["", "en-US", "en-GB", "ar", "he", "fa", "ur", "fr", "es", "it", "hi", "bn", raw(b, "language").slice(1, -1)])],
           raw(b, "language").slice(1, -1)],
         ["hyphens", "Hyphenation", ["", "manual", "auto"], raw(b, "hyphens")],
-        ["alignment", "Paragraph alignment", ["", "left", "right", "center", "justify"], raw(b, "text-align")],
+        ["alignment", "Paragraph alignment", ["", "start", "end", "left", "right", "center", "justify"], raw(b, "text-align")],
         ["shape", "Wrap around", ["", ...shapes.map((s) => s.id)], raw(b, "wrap-around")],
         ...measures.map((key) => [key, key + " (length)", "text", raw(b, key)]),
         ["classes", "Style classes", "text", raw(b, "class").replaceAll('"', "")],
@@ -447,6 +449,7 @@ const advanced = (() => {
           changes.push(prop(b, key, val || null));
         }
         for (const [key, val] of [
+          ["direction", v.direction || null],
           ["language", v.language ? quote(v.language) : null],
           ["hyphens", v.hyphens || null],
           ["text-align", v.alignment || null],
@@ -562,6 +565,7 @@ const advanced = (() => {
     const box = el.getBoundingClientRect(),
       area = document.createElement("textarea");
     area.id = "inlineText";
+    area.dir = raw(b, "direction") || "auto";
     area.value = objectStyles.get(id).content || "";
     Object.assign(area.style, {
       position: "fixed",
@@ -762,6 +766,117 @@ const advanced = (() => {
   wrap.onpointerup = wrap.onpointercancel = () => {
     origin = null;
   };
+  // Conservative sRGB contrast estimates for opaque, rectangular backdrops.
+  function contrast(n, behind) {
+    const rgb = (node) => node.fill?.space === "rgb" && (node.fill.alpha ?? 1) === 1 &&
+      !node.fill_gradient && node.opacity === 1 && node.blend === "normal" && !node.rotate_deg
+      ? node.fill.channels : null;
+    const fg = rgb(n), a = n.geometry;
+    if (!fg || !a.w_mm || !a.h_mm || behind.length > 500) return null;
+    let bg = [255, 255, 255];
+    for (let i = behind.length - 1; i >= 0; --i) {
+      const b = behind[i], g = b.geometry;
+      if (b.rotate_deg || !g.w_mm || !g.h_mm || b.shadow || ["circle", "ellipse", "path", "line"].includes(b.kind)) return null;
+      if (g.x_mm >= a.x_mm + a.w_mm || g.y_mm >= a.y_mm + a.h_mm ||
+          g.x_mm + g.w_mm <= a.x_mm || g.y_mm + g.h_mm <= a.y_mm) continue;
+      if (b.kind !== "rect" || b.radius_mm || !rgb(b) || g.x_mm > a.x_mm || g.y_mm > a.y_mm ||
+          g.x_mm + g.w_mm < a.x_mm + a.w_mm || g.y_mm + g.h_mm < a.y_mm + a.h_mm) return null;
+      bg = rgb(b);
+      break;
+    }
+    const luminance = (color) => color.reduce((sum, channel, i) => {
+      const v = channel / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    const l = luminance(fg), r = luminance(bg);
+    return (Math.max(l, r) + .05) / (Math.min(l, r) + .05);
+  }
+  function balancedBidi(text) {
+    const ends = [];
+    for (const c of text) {
+      if (/[\u202a\u202b\u202d\u202e]/u.test(c)) ends.push("\u202c");
+      else if (/[\u2066-\u2068]/u.test(c)) ends.push("\u2069");
+      else if (/[\u202c\u2069]/u.test(c) && ends.pop() !== c) return false;
+      else if (/[\r\n\u2029]/u.test(c) && ends.length) return false;
+    }
+    return !ends.length;
+  }
+  function accessibility(pages, page) {
+    const issues = [], behind = [], ranks = new Set();
+    const add = (n, text) => issues.push({ id: n.id, text });
+    const visible = (n) => n.visible !== false && n.opacity !== 0 && !n.is_plate;
+    const nodes = (p) => p.layers.filter(visible).flatMap(l => l.nodes.filter(visible));
+    let heading = 0;
+    for (let i = 0; i <= page; i++) {
+      // Prior pages can have different source blocks. Read their compiled
+      // headings so transitions between pages are checked in logical order.
+      const headings = (n) => !visible(n) ? [] : n.text?.bookmark_level ? [n] : (n.children || []).flatMap(headings);
+      const items = nodes(pages[i]).flatMap(i === page ? readable : headings);
+      items.sort((a, b) => (a.reading_order ?? Infinity) - (b.reading_order ?? Infinity));
+      for (const n of items) {
+        const level = n.text?.bookmark_level;
+        if (level && i === page && level > heading + 1) add(n, "Skipped heading level before H" + level);
+        if (level) heading = level;
+        if (i !== page) continue;
+        if (n.reading_order && ranks.has(n.reading_order)) add(n, "Duplicate reading position " + n.reading_order);
+        ranks.add(n.reading_order);
+        if (["image", "barcode", "qrcode"].includes(n.kind) && n.alt == null)
+          add(n, "Add a description or mark decorative with empty alt text.");
+        if (n.children?.some(c => c.cell?.[0] === 1 && !c.text?.content.trim()))
+          add(n, "Provide a label for each table header.");
+        if (!balancedBidi(n.reading_text ?? n.text?.content ?? n.alt ?? ""))
+          add(n, "Close unmatched bidi controls within the paragraph.");
+        const run = n.text || n.children?.[0]?.text;
+        if (!run) continue;
+        if ((run.bookmark_level || run.href || run.link_page) && !run.content.trim())
+          add(n, "Provide a readable heading or link label.");
+        if (run.missing_glyphs || n.children?.some(c => c.text?.missing_glyphs))
+          add(n, "Choose a font covering every character.");
+        if (/^und(-|$)/i.test(n.language)) add(n, "Set a defined text language.");
+        if (run.direction === "rtl" && !n.language) add(n, "Check that the document language matches this RTL text.");
+      }
+    }
+    for (const layer of pages[page].layers.filter(visible)) {
+      for (const n of layer.nodes.filter(visible)) {
+        const t = n.text || (n.reading_text && n.children?.[0]?.text);
+        if (t?.content.trim()) {
+          const ratio = contrast(n.text ? n : { ...n, fill: n.children[0].fill }, behind);
+          const size = Math.round(t.font_size_pt * 1000) / 1000;
+          const minimum = size >= 18 || (t.font_weight >= 700 && size >= 14) ? 3 : 4.5;
+          if (!ratio || layer.opacity < 1 || layer.blend !== "normal")
+            add(n, "Check contrast manually on this background.");
+          else if (ratio < minimum) add(n, "Contrast " + ratio.toFixed(2) + "∶1 is below " + minimum + "∶1.");
+        }
+        behind.push(layer.opacity < 1 || layer.blend !== "normal" ? { ...n, opacity: 0.5 } : n);
+      }
+    }
+    const button = byId("accessibility");
+    button.textContent = "Accessibility (" + issues.length + ")";
+    button.onclick = () => {
+      options("Page accessibility", [], () => {});
+      const body = dialog.querySelector("section");
+      body.id = "accessReview";
+      const summary = document.createElement("p");
+      summary.textContent = (issues.length ? "Select a finding to inspect the object. " : "No automatic findings. ") +
+        "Contrast estimates assume white paper. Review reading order, backgrounds and descriptions manually.";
+      body.append(summary);
+      for (const { id, text } of issues.slice(0, 200)) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.textContent = id + " — " + text;
+        item.onclick = () => {
+          dialog.close();
+          choose([id]);
+          const el = Array.from(canvasFrame.querySelectorAll("[id]")).find(el => el.id === id);
+          el?.scrollIntoView({ block: "nearest" });
+        };
+        body.append(item);
+      }
+      if (issues.length > 200) summary.textContent += " Showing the first 200 findings.";
+      body.querySelector("button")?.focus();
+      dialog.addEventListener("close", () => body.removeAttribute("id"), { once: true });
+    };
+  }
   function readable(n) {
     if (n.visible === false || n.opacity === 0) return [];
     const b = index.get(n.id);
@@ -820,7 +935,7 @@ const advanced = (() => {
     }
     function render(i) {
       list.replaceChildren(...items.map((n, j) =>
-        new Option((j + 1) + ". " + n.id + "  " + (n.reading_text || n.content || n.alt || "").slice(0, 42), n.id)));
+        new Option((j + 1) + ". " + n.id + "  " + (n.reading_text || n.text?.content || n.alt || "").slice(0, 42), n.id)));
       list.selectedIndex = i;
       highlight();
       list.focus();
@@ -853,6 +968,7 @@ const advanced = (() => {
     readingItems = pages[j.page].layers
       .filter(l => l.visible !== false && l.opacity !== 0 && !l.is_plate)
       .flatMap(l => l.nodes.flatMap(readable));
+    accessibility(pages, j.page);
     const layers = blocks.filter((b) => b.kind === "layer" && b.id);
     const picker = byId("layerPick"),
       prev = picker.value;

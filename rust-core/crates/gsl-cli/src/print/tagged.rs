@@ -60,6 +60,7 @@ struct Element {
     role: String,
     children: Vec<Ref>,
     language: Option<String>,
+    rtl: bool,
     rank: Option<u64>,
     source: String,
     mcid: Option<i32>,
@@ -74,6 +75,19 @@ impl Element {
             .pair(Name(b"P"), self.parent)
             .pair(Name(b"S"), Name(self.role.as_bytes()))
             .pair(Name(b"Pg"), page);
+        if self.mcid.is_some() && self.spans.is_none() && self.role != "Figure" {
+            e.insert(Name(b"A"))
+                .dict()
+                .pair(Name(b"O"), Name(b"Layout"))
+                .pair(
+                    Name(b"WritingMode"),
+                    if self.rtl {
+                        Name(b"RlTb")
+                    } else {
+                        Name(b"LrTb")
+                    },
+                );
+        }
         if let Some(lang) = self.language {
             e.pair(Name(b"Lang"), TextStr(&lang));
         }
@@ -115,6 +129,7 @@ struct Paint<'a> {
     layer: usize,
     data: &'a Value,
     table: Option<(&'a str, Option<u64>)>,
+    anchor: Option<[f32; 2]>,
 }
 
 fn visible(n: &Value) -> bool {
@@ -158,6 +173,10 @@ fn collect<'a>(
             let start = out.len();
             collect(&n.children, &v["children"], layer, parents, out)?;
             for paint in &mut out[start..] {
+                if let Some([x, y]) = &mut paint.anchor {
+                    *x += pt(v["geometry"]["x_mm"].as_f64().unwrap_or_default());
+                    *y += pt(v["geometry"]["y_mm"].as_f64().unwrap_or_default());
+                }
                 if paint.data["cell"].is_array() && paint.table.is_none() {
                     paint.table = v["id"].as_str().map(|id| (id, v["reading_order"].as_u64()));
                 }
@@ -166,6 +185,14 @@ fn collect<'a>(
         } else {
             let mut node = n.clone();
             selectable(&mut node);
+            let outlined = v["reading_text"].is_string()
+                || (node.kind == "text" && !node.props.iter().any(|p| p.key == "@selectable"));
+            let anchor = outlined.then(|| {
+                [
+                    pt(v["geometry"]["x_mm"].as_f64().unwrap_or_default()),
+                    pt(v["geometry"]["y_mm"].as_f64().unwrap_or_default()),
+                ]
+            });
             for ancestor in parents.iter().rev() {
                 node = NodeAst {
                     children: vec![node],
@@ -173,6 +200,7 @@ fn collect<'a>(
                 };
             }
             out.push(Paint {
+                anchor,
                 node,
                 layer,
                 data: v,
@@ -222,6 +250,20 @@ impl Tags {
             return Ok(());
         }
         for e in others.iter() {
+            if e.language
+                .as_deref()
+                .and_then(|s| s.split('-').next())
+                .is_some_and(|s| s.eq_ignore_ascii_case("und"))
+            {
+                return Err(
+                    format!("Undetermined text language on page {page} in {}", e.source).into(),
+                );
+            }
+            if e.text.as_deref().is_some_and(|text| !balanced(text)) {
+                return Err(
+                    format!("Unbalanced bidi controls on page {page} in {}", e.source).into(),
+                );
+            }
             if matches!(e.role.as_str(), "Link" | "TH")
                 && e.text.as_deref().unwrap_or_default().trim().is_empty()
             {
@@ -263,6 +305,7 @@ impl Tags {
             role: role.into(),
             rank: None,
             language: None,
+            rtl: false,
             source: String::new(),
             children: vec![],
             mcid: None,
@@ -335,6 +378,11 @@ impl Tags {
         let idx = self.child(alloc, parent, &role);
         let elem = &mut self.elements[idx];
         let mcid = self.parents.len() as i32;
+        let direction = t["direction"]
+            .as_str()
+            .or_else(|| v["children"][0]["text"]["direction"].as_str())
+            .unwrap_or("auto");
+        elem.rtl = gsl_syntax::is_rtl(direction, text.unwrap_or_default());
         elem.language = v["language"].as_str().map(str::to_owned);
         elem.rank = v["reading_order"].as_u64();
         elem.source = v["id"].as_str().unwrap_or_default().into();
@@ -347,7 +395,10 @@ impl Tags {
                 .push(self.annotations.next().ok_or("Missing annotation")?);
             objects.push(elem.id);
         }
-        let mut bdc = content.begin_marked_content_with_properties(Name(role.as_bytes()));
+        // Poppler recognizes inline ActualText on Span. The structure tree
+        // still carries the semantic role and references this same MCID.
+        let tag = if text.is_some() { "Span" } else { &role };
+        let mut bdc = content.begin_marked_content_with_properties(Name(tag.as_bytes()));
         let mut props = bdc.properties();
         props.identify(mcid);
         if let Some(s) = text {
@@ -355,6 +406,54 @@ impl Tags {
         }
         Ok(())
     }
+}
+
+// Poppler needs a text-showing operator to locate ActualText on outlined
+// artwork. Embed a single space with no ink and scale it to the frame.
+fn anchor_font(pdf: &mut Pdf, alloc: &mut Ref) -> Ref {
+    let id = alloc.bump();
+    let space = alloc.bump();
+    pdf.stream(space, b"1000 0 d0");
+    let mut font = pdf.type3_font(id);
+    font.bbox(Rect::new(0., 0., 1000., 1000.))
+        .matrix([0.001, 0., 0., 0.001, 0., 0.])
+        .encoding_predefined(Name(b"WinAnsiEncoding"))
+        .first_char(32)
+        .last_char(32)
+        .widths([1000.]);
+    font.char_procs().pair(Name(b"space"), space);
+    font.resources();
+    id
+}
+
+fn rtl_language(lang: &str) -> bool {
+    let lower = lang.to_ascii_lowercase();
+    let mut parts = lower.split('-');
+    let main = parts.next().unwrap_or_default();
+    match parts.find(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_alphabetic())) {
+        Some(script) => matches!(
+            script,
+            "arab" | "hebr" | "thaa" | "syrc" | "nkoo" | "adlm" | "rohg"
+        ),
+        None => matches!(
+            main,
+            "ar" | "he" | "fa" | "ur" | "ps" | "yi" | "dv" | "sd" | "ug" | "ckb"
+        ),
+    }
+}
+
+fn balanced(text: &str) -> bool {
+    let mut stack = Vec::new();
+    for c in text.chars() {
+        match c {
+            '\u{202a}' | '\u{202b}' | '\u{202d}' | '\u{202e}' => stack.push('\u{202c}'),
+            '\u{2066}'..='\u{2068}' => stack.push('\u{2069}'),
+            '\u{202c}' | '\u{2069}' if stack.pop() != Some(c) => return false,
+            '\r' | '\n' | '\u{2029}' if !stack.is_empty() => return false,
+            _ => (),
+        }
+    }
+    stack.is_empty()
 }
 
 pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec<u8>> {
@@ -388,12 +487,20 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         cat.pages(pages).metadata(meta).lang(TextStr(lang));
         cat.pair(Name(b"StructTreeRoot"), tree);
         cat.mark_info().marked(true);
-        cat.viewer_preferences().display_doc_title(true);
+        let rtl = rtl_language(lang);
+        use pdf_writer::types::Direction;
+        cat.viewer_preferences()
+            .display_doc_title(true)
+            .direction(if rtl { Direction::R2L } else { Direction::L2R });
         if let Some(root) = outline {
             cat.outlines(root);
         }
         if job.doc.props.iter().any(|p| p.key == "binding-offset") {
-            cat.page_layout(pdf_writer::types::PageLayout::TwoPageRight);
+            cat.page_layout(if rtl {
+                pdf_writer::types::PageLayout::TwoPageLeft
+            } else {
+                pdf_writer::types::PageLayout::TwoPageRight
+            });
         }
     }
     let mut options = usvg::Options::default();
@@ -402,6 +509,7 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
     let mut fonts = None;
     let mut previous_heading = 0;
     let mut meaningful = false;
+    let mut anchor = None;
     let mut sections = vec![];
     let mut parents = vec![];
     let mut objects = vec![];
@@ -437,6 +545,7 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
                 role: "Sect".into(),
                 rank: None,
                 language: None,
+                rtl: false,
                 source: String::new(),
                 children: vec![],
                 mcid: None,
@@ -470,6 +579,33 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
                 );
             }
             tags.begin(&mut alloc, &mut stream, &paint, &mut objects)?;
+            let v = paint.data;
+            let text = &v["text"];
+            if let Some([left, top]) = paint.anchor.filter(|_| {
+                v["reading_text"]
+                    .as_str()
+                    .or_else(|| text["content"].as_str())
+                    .is_some_and(|s| !s.is_empty())
+            }) {
+                anchor.get_or_insert_with(|| anchor_font(&mut pdf, &mut alloc));
+                let g = &v["geometry"];
+                let size = text["font_size_pt"]
+                    .as_f64()
+                    .or_else(|| v["children"][0]["text"]["font_size_pt"].as_f64())
+                    .unwrap_or(12.) as f32;
+                let x = inset + left;
+                let y = h - inset - top - size * 0.85;
+                let width = pt(g["w_mm"].as_f64().unwrap_or_default()).max(size);
+                stream
+                    .save_state()
+                    .begin_text()
+                    .set_font(Name(b"GSLAnchor"), 1.)
+                    .set_text_rendering_mode(pdf_writer::types::TextRenderingMode::Invisible)
+                    .set_text_matrix([width, 0., 0., size, x, y])
+                    .show(pdf_writer::Str(b" "))
+                    .end_text()
+                    .restore_state();
+            }
             let layer = &source.layers[paint.layer];
             let single = DocumentAst {
                 gsl_version: job.doc.gsl_version.clone(),
@@ -527,6 +663,9 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
             page.annotations(links);
         }
         let mut resources = page.resources();
+        if let Some(font) = anchor {
+            resources.fonts().pair(Name(b"GSLAnchor"), font);
+        }
         let mut xs = resources.x_objects();
         for (name, id) in forms {
             xs.pair(Name(name.as_bytes()), id);

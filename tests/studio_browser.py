@@ -20,6 +20,7 @@ document art {
       rect c {at:90mm 15mm;size:10mm 10mm;fill:#00ff00;}
     }
     layer words {
+      text faint {at:5mm 32mm;size:90mm 8mm;fill:#cccccc;content:"Pale text";}
       circle obstacle {at:65mm 47mm;radius:3mm;fill:#abcdef;}
       text story {at:5mm 44mm;size:70mm 8mm;content:"A long story that should wrap across a couple of lines and flow to the next text frame.";}
       text next {at:5mm 60mm;size:80mm 30mm;content:"";}
@@ -44,6 +45,9 @@ def exercise(page):
     def save():
         change(lambda: page.click("#studioOptions .primary"))
 
+    page.click("#accessibility")
+    page.locator("#accessReview button", has_text="faint — Contrast 1.61").click()
+    expect(page.locator("#objectList")).to_have_value("faint")
     page.select_option("#objectList", "a")
     for name in ("b", "c"):
         page.click("#selectMore")
@@ -93,12 +97,14 @@ def exercise(page):
     page.select_option("#objectList", "story")
     page.click("#properties")
     page.select_option('[name="shape"]', "obstacle")
+    page.select_option('[name="direction"]', "rtl")
     page.select_option('[name="language"]', "fr")
     page.select_option('[name="hyphens"]', "auto")
     page.select_option('[name="alignment"]', "justify")
     page.fill('[name="baseline-grid"]', "6mm")
     page.fill('[name="wrap-gap"]', "2mm")
     save()
+    assert "direction: rtl;" in editor.input_value()
     assert 'language: "fr";' in editor.input_value()
     assert "hyphens: auto;" in editor.input_value()
     assert "wrap-around: obstacle;" in editor.input_value()
@@ -111,15 +117,17 @@ def exercise(page):
     page.click("#readEarlier")
     save()
     code = editor.input_value()
-    assert code.index("text story") < code.index("reading-order: 2;") < code.index("text next") < code.index("reading-order: 1;")
+    assert code.index("text story") < code.index("reading-order: 3;") < code.index("text next") < code.index("reading-order: 2;")
     page.click("#readingOrder")
-    assert page.input_value("#readingList") == "next"
+    assert page.locator("#readingList option").nth(1).get_attribute("value") == "next"
     page.click("#readReset")
     save()
     assert "reading-order" not in editor.input_value()
     page.select_option("#addShape", "image")
     page.fill('[name="src"]', "sample.png")
     save()
+    page.click("#accessibility")
+    page.locator("#accessReview button", has_text="Add a description").click()
     page.click("#properties")
     page.fill('[name="alt"]', "Red square")
     page.fill('[name="brightness"]', "1.5")
@@ -151,6 +159,11 @@ def exercise(page):
     save()
     assert 'merge-cells: "1 1 1 2";' in editor.input_value()
     assert "rows-per-page: 2;" in editor.input_value()
+    page.click("#properties")
+    page.fill('[name="rows"]', " |\nCreek | 3")
+    save()
+    page.click("#accessibility")
+    expect(page.locator("#accessReview button", has_text="table header")).to_be_visible()
 
 
 def main():

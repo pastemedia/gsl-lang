@@ -2,6 +2,38 @@
 from .diagnostics import Diagnostic, GSLError
 
 
+def is_rtl(direction, text):
+    import unicodedata
+    if direction != "auto":
+        return direction == "rtl"
+    depth = 0
+    for ch in text:
+        kind = unicodedata.bidirectional(ch)
+        if kind in ("LRI", "RLI", "FSI"):
+            depth += 1
+        elif kind == "PDI":
+            depth = max(0, depth - 1)
+        elif kind == "B":
+            depth = 0
+        elif not depth and kind in ("R", "AL", "L"):
+            return kind != "L"
+    return False
+
+
+def visual_words(frame, words, rtl):
+    """Map visual word positions back to logical indices for justification."""
+    from dataclasses import replace
+    ctx, line, p, _ = layout(replace(frame, direction="rtl" if rtl else "ltr"), " ".join(words))
+    rect = p.ffi.new("PangoRectangle *")
+    offset = 0
+    positions = []
+    for word in words:
+        p.pango.pango_layout_index_to_pos(line.pointer, offset, rect)
+        positions.append(rect.x + min(0, rect.width))
+        offset += len(word.encode()) + 1
+    return sorted(range(len(words)), key=positions.__getitem__)
+
+
 def shaped(node):
     return bool(node.font_features or node.direction != "auto" or "," in node.font_family
                 or any(ord(c) >= 0x300 for c in node.content))

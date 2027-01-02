@@ -98,6 +98,16 @@ python3 -m gsl export examples/adaptive/reader.gsl --format pdf --interactive --
 
 Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnotes: true;` in a separate frame on each page with notes and `endnotes: true;` in a single frame for the document. See [notes and PDF links](spec/gsl-0.8.md#notes-and-pdf-links) for the syntax and print behavior.
 
+### Bidirectional text and accessibility
+
+Open [Bidi](examples/adaptive/bidi.gsl) in native Studio to see Arabic and Hebrew with Latin flight numbers, times and an English translation. Use **More options** on text to set direction, language and alignment. Choose **Accessibility** to inspect page findings, then select an object to edit it.
+
+```sh
+gsl-cli pdf examples/adaptive/bidi.gsl --tagged --language ar --out guide.pdf
+```
+
+See [bidirectional typography](spec/gsl-0.8.md#bidirectional-typography) for logical alignment, justification and column order.
+
 ### Native tagged PDF and PDF/UA-1
 
 Open [Languages](examples/adaptive/languages.gsl) in native Studio. Choose **Reading order** to see how the heading comes first in the tagged PDF even though it is last in the source. Reorder the paragraphs without moving the artwork. Use **More options** on text to select offline hyphenation for US or British English, French, Spanish, Italian, Hindi or Bengali.

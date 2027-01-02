@@ -34,6 +34,46 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_bidi_reading_and_layout(self):
+        src = ROOT / "examples/adaptive/bidi.gsl"
+        project = GSLProject.open(src)
+        for doc in (project.compile(True), GIRDocument.from_json(native("gir", src))):
+            title, story, gate, english = doc.pages[0].layers[0].nodes
+            self.assertEqual([n.text_align for n in (title, gate, english)], ["right", "right", "left"])
+            first, second, latin, number = story.children[:4]
+            self.assertGreater(first.x_mm, second.x_mm)
+            self.assertLess(latin.x_mm, number.x_mm)
+            self.assertAlmostEqual(first.x_mm + first.w_mm, story.w_mm - 5, delta=.05)
+            self.assertIn("GSL 204", story.reading_text)
+            for run in story.children:
+                self.assertGreaterEqual(run.x_mm, -.01)
+                self.assertLessEqual(run.x_mm + run.w_mm, story.w_mm + .01)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bidi.pdf"
+            validator = os.environ.get("GSL_VERAPDF")
+            flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    native("pdf", src, *flags, "--language", "ar", "--out", str(out))
+                else:
+                    project.export_pdf(out, tagged=True, language="ar", pdf_ua=bool(validator),
+                                       ua_validator=validator or "verapdf")
+                catalog = PdfReader(out).trailer["/Root"]
+                self.assertEqual(catalog["/ViewerPreferences"]["/Direction"], "/R2L")
+                doc = catalog["/StructTreeRoot"]["/K"]
+                if isinstance(doc, list):
+                    doc = doc[0].get_object()
+                tags = [r.get_object() for r in doc["/K"][0].get_object()["/K"]]
+                self.assertEqual([e["/A"]["/WritingMode"] for e in tags], ["/RlTb"] * 3 + ["/LrTb"])
+                self.assertEqual(tags[1]["/ActualText"], story.reading_text)
+                self.assertEqual(tags[2]["/Lang"], "he")
+                if shutil.which("pdftotext"):
+                    extracted = subprocess.check_output(["pdftotext", str(out), "-"], text=True)
+                    self.assertIn("Flight GSL 204", extracted)
+                    self.assertEqual(extracted.count("GSL 204"), 3)
+                    self.assertRegex(extracted, "[א-ת]")
+                    self.assertRegex(extracted, "[ء-ي]")
+
     def test_multilingual_reading_order(self):
         src = ROOT / "examples/adaptive/languages.gsl"
         GIRDocument.from_json(native("gir", src))
@@ -61,6 +101,8 @@ class NativeInterop(unittest.TestCase):
                 (src, "heading-level: 1", "heading-level: 3", "skipped H3"),
                 (book, "Learn about wetland conservation", " ", "Empty Link"),
                 (book, "Site | Observations", " | Observations", "Empty TH"),
+                (src, "Our multilingual", "\u2067Our multilingual", "Unbalanced bidi controls"),
+                (src, "en-GB", "und", "Undetermined text language"),
             ]:
                 bad.write_text(fixture.read_text().replace(old, new))
                 result = subprocess.run(["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--",
