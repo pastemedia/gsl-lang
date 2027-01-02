@@ -69,12 +69,13 @@ def main():
     parser.add_argument("--auto-layout", action="store_true")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--style", type=Path, help="Fixed @style file for creation mode")
+    parser.add_argument("--image-provider", type=Path, help="Enable image generation with a fixed trusted executable")
     parser.add_argument("--create", action="store_true", help="Compose a configured semantic design")
     parser.add_argument("--out", type=Path, help="Enable delivery to this fixed new directory in creation mode")
     args = parser.parse_args()
     if args.create and (args.brief or args.auto_layout):
         parser.error("Creation mode derives its brief and checks from the semantic source")
-    if not args.create and (args.style or args.out or not (args.brief or args.auto_layout)):
+    if not args.create and (args.image_provider or args.style or args.out or not (args.brief or args.auto_layout)):
         parser.error("Specify --brief or --auto-layout for review, or use --create with optional --out")
     try:
         art = args.art.resolve(strict=True)
@@ -84,7 +85,10 @@ def main():
             out = args.out.absolute() if args.out else None
             if out and (out.exists() or out.is_symlink() or not out.parent.is_dir()):
                 parser.error("Choose a new destination under an existing directory")
-            server = make_creation_server(art, profile, out, style=args.style.resolve(strict=True) if args.style else None)
+            from .image_plan import command_provider
+            provider = command_provider(args.image_provider.resolve(strict=True)) if args.image_provider else None
+            server = make_creation_server(art, profile, out, style=args.style.resolve(strict=True) if args.style else None,
+                                          image_provider=provider)
         else:
             server = make_server(art, args.brief.resolve(strict=True) if args.brief else None,
                                  profile, auto_layout=args.auto_layout)

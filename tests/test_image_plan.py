@@ -86,6 +86,16 @@ sys.stdout.buffer.write(Path(__file__).with_suffix(".png").read_bytes())
         requests = image_plan(self.path)["requests"]
         self.assertEqual([(r["image_id"], r["fit"]) for r in requests], [("pic", "cover"), ("seal", "contain")])
 
+    def test_resolution_and_crop_by_fit(self):
+        Image.new("RGB", (500, 100), "navy").save(self.root/"scene.png")
+        for role, resolution_ok, crop in (("logo", True, 0), ("hero", False, 80)):
+            self.path.write_text('@design "Lake" {size:200px 200px; '+role+': pic "scene.png";}')
+            request, = image_plan(self.path)["requests"]
+            self.assertEqual(request["source_pixels"], [500, 100])
+            for target in request["targets"]:
+                self.assertEqual(target["resolution_ok"], resolution_ok)
+                self.assertEqual(target["cropped_percent"], crop)
+
     def test_bleed_and_required_file(self):
         self.path.write_text('@design "Lake" {size: 100mm 200mm; bleed: 3mm; hero: pic "lake.jpg"; headline: name "Lake";}')
         request, = image_plan(self.path)["requests"]

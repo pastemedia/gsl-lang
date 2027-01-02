@@ -12,7 +12,7 @@ from .art_direction import RASTER
 from .autonomous import IMAGES, fail, frames, local_raster, overlay_eligible, parse_design
 from .brand import read_profile
 from .campaign import _outputs
-from .image_resolution import DEFAULT_PRESS_PPI
+from .image_resolution import DEFAULT_PRESS_PPI, source_size
 from .parser import parse_source
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -48,8 +48,11 @@ def image_plan(path, profile=None, *, source=None):
             for subject in spec.subjects:
                 if subject.reference:
                     local_raster(path, subject.reference)
+        for request in requests.values():
+            if request["status"] == "available":
+                assess_frames(request, source_size(path.parent/request["path"]))
         return {"requests": list(requests.values()), "ready": all(r["status"] == "available" for r in requests.values())}
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, SyntaxError, Image.DecompressionBombError) as exc:
         fail(str(exc))
 
 
@@ -78,28 +81,44 @@ def _target(request, name, layout, width, height, ppi):
     request["suggested_pixels"] = list(map(max, request["suggested_pixels"], pixels))
 
 
-def generate(path, profile, source, provider):
+def assess_frames(request, size):
+    """Estimate fit against the rounded pixel targets, before actual layout repair."""
+    request["source_pixels"] = list(size)
+    cover = request["fit"] == "cover"
+    for target in request["targets"]:
+        x, y = (actual / max(1, needed) for actual, needed in zip(size, target["pixels"]))
+        scale = min(x, y) if cover else max(x, y)
+        target["resolution_ok"] = scale >= 1
+        target["estimated_ppi"] = round(target["ppi"] * scale, 2)
+        target["cropped_percent"] = round(100*(1-min(x, y)/max(x, y)), 2) if cover else 0
+
+
+def generation_requests(path, profile, source):
     requests = image_plan(path, profile, source=source)["requests"]
     for request in requests:
         if request["status"] == "required":
             fail(f"Supply the required image for {request['image_id']} before generation")
-    generated = {}
-    for request in requests:
-        if request["status"] != "generate":
-            continue
-        ref = request.pop("path")
-        try:
-            data = provider(request)
-            if not isinstance(data, bytes) or not 0 < len(data) <= MAX_BYTES:
-                fail("Image provider must return PNG bytes up to 32 MiB")
-            with Image.open(BytesIO(data), formats=["PNG"]) as png:
-                if png.width*png.height > 40_000_000 or png.is_animated:
-                    fail("Expected a static PNG up to 40 megapixels")
-                png.load()
-            generated[ref] = data
-        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, subprocess.SubprocessError) as exc:
-            fail(f"Image provider failed for {ref}: {exc}")
-    return generated
+    return [r for r in requests if r["status"] == "generate"]
+
+
+def generate_one(request, provider):
+    request = request.copy()
+    ref = request.pop("path")
+    try:
+        data = provider(request)
+        if not isinstance(data, bytes) or not 0 < len(data) <= MAX_BYTES:
+            fail("Image provider must return PNG bytes up to 32 MiB")
+        with Image.open(BytesIO(data), formats=["PNG"]) as png:
+            if png.width*png.height > 40_000_000 or png.is_animated:
+                fail("Expected a static PNG up to 40 megapixels")
+            png.load()
+        return data
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, subprocess.SubprocessError) as exc:
+        fail(f"Image provider failed for {ref}: {exc}")
+
+
+def generate(path, profile, source, provider):
+    return {r["path"]: generate_one(r, provider) for r in generation_requests(path, profile, source)}
 
 
 def command_provider(executable):
