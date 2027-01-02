@@ -149,6 +149,7 @@ def _draw_node(
     offset_y_mm: float,
     ppi: float,
     parent_opacity: float,
+    viewport=None,
 ) -> None:
     if not node.visible:
         return
@@ -297,17 +298,39 @@ def _draw_node(
                 draw.line([lx, cur_y + font_px * 0.55, lx + lw, cur_y + font_px * 0.55], fill=fg, width=max(1, font_px // 14))
             cur_y += line_step_px
     elif node.kind == "group":
+        # Inverse-map the visible page before painting children. Clipping to
+        # the unrotated page here loses artwork that rotates into view.
+        transform = None
+        left = top = 0
+        if abs(node.rotate_deg) > 1e-4:
+            if viewport is None:
+                viewport = [complex(x, y) for x in (0, canvas.width) for y in (0, canvas.height)]
+            angle = math.radians(node.rotate_deg)
+            axis = complex(round(math.cos(angle), 15), -round(math.sin(angle), 15))
+            pivot = complex(tx(node.x_mm), ty(node.y_mm))
+            origin = pivot * (1 - axis)
+            corners = [origin + axis * p for p in viewport]
+            left = math.floor(min(p.real for p in corners)) - 2
+            top = math.floor(min(p.imag for p in corners)) - 2
+            width = math.ceil(max(p.real for p in corners)) - left + 2
+            height = math.ceil(max(p.imag for p in corners)) - top + 2
+            overlay = Image.new("RGBA", (width, height))
+            viewport = [p - complex(left, top) for p in corners]
+            transform = (axis.real, -axis.imag, origin.real - left,
+                         axis.imag, axis.real, origin.imag - top)
         for ch in node.children:
-            _draw_node(overlay, ch, base_dir, offset_x_mm - node.x_mm, offset_y_mm - node.y_mm, ppi, eff_op)
-
+            _draw_node(overlay, ch, base_dir, offset_x_mm - node.x_mm + left * 25.4 / ppi,
+                       offset_y_mm - node.y_mm + top * 25.4 / ppi, ppi, eff_op, viewport)
         if node.clip_d:
-            mask = path_mask(node.clip_d, overlay.size, tx(node.x_mm), ty(node.y_mm), ppi)
+            mask = path_mask(node.clip_d, overlay.size, tx(node.x_mm) - left, ty(node.y_mm) - top, ppi)
             overlay.putalpha(ImageChops.multiply(overlay.getchannel("A"), mask))
+        if transform:
+            overlay = overlay.transform(canvas.size, Image.Transform.AFFINE, transform, Image.Resampling.BICUBIC)
 
     if patterned:
         _patterned_stroke(overlay, node, patterned, ppi, offset_x_mm, offset_y_mm)
 
-    if abs(node.rotate_deg) > 1e-4:
+    if node.kind != "group" and abs(node.rotate_deg) > 1e-4:
         cx, cy = rotation_center(node)
         rcx, rcy = tx(cx), ty(cy)
         overlay = overlay.rotate(-node.rotate_deg, resample=Image.Resampling.BICUBIC, center=(rcx, rcy))

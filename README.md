@@ -6,7 +6,7 @@
 
 Give ChatGPT, Codex, Gemini, Antigravity or another assistant the [portable GSL design guide](spec/ai-design.md) and your brief. An agent with shell and image access can write GSL, inspect every page, correct the source and export a PDF. GSL runs locally and needs no model key. The assistant supplies the design judgment and runs the correction loop.
 
-[Find and resolve overlaps without a brief](spec/ai-design.md#resolve-overlaps-without-a-brief) in an existing design. Inspect the corrected copy before adopting it.
+[Find and resolve overlaps without a brief](spec/ai-design.md#resolve-overlaps-without-a-brief) in an existing design. Review [nested groups and intentional overlaps](spec/ai-design.md#preserve-deliberate-overlaps-and-inspect-nested-artwork) before adopting the corrected copy.
 
 ```bash
 gsl repair draft.gsl --auto-layout --out corrected.gsl

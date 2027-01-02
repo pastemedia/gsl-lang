@@ -89,12 +89,30 @@ gsl review corrected.gsl --auto-layout --previews after
 
 Read the JSON when review exits with status 5. Each `GSL-AUTO-001` diagnostic includes the page, two object IDs, overlapping pixel count and possible `move_mm` translations. The repair report records accepted attempts with `reason` set to `overlap`. Compare the previews for intentional overlaps before adopting the new file.
 
-- The detector compares independent top-level frames on each page. It checks intersecting boxes against isolated alpha masks at a 1200 pixel long edge. Pixels with alpha below 16 out of 255 are ignored. Empty frame space alone does not trigger a collision. Only artwork within trim is sampled.
-- Unrotated rectangles and images behind other objects are treated as backgrounds when they cover the page or fully contain the other frame with at least 25% more area. The search keeps contained items within those panels. Group intentionally overlapping elements in a sized group to move them together.
-- The search tests nearby horizontal, vertical and diagonal positions against the other frame boxes. It favors short moves and alignment with the other object's edges or center. It respects safe margins and locked layers. Source edits require independent objects with literal millimeter positions. Groups are inspected as units. Internal collisions, unsized groups, lines and artwork extending past declared bounds can escape detection.
+- The detector compares top-level frames and recursively checks siblings inside each visible group. It checks intersecting boxes against isolated alpha masks at a 1200 pixel long edge. Pixels with alpha below 16 out of 255 are ignored. Empty frame space alone does not trigger a collision. Only artwork within trim is sampled.
+- Unrotated rectangles and images behind other objects are treated as backgrounds when they cover the page or fully contain the other frame with at least 25% more area. The search keeps contained items within those panels. A sized group moves as a unit relative to its neighbors. Use the pair exception below for deliberate internal overlaps.
+- The search tests nearby horizontal, vertical and diagonal positions against the other frame boxes. It favors short moves and alignment with the other object's edges or center. It respects safe margins and locked layers. Source edits require independent objects with literal millimeter positions. An unsized group can be inspected internally but has no placement box against external neighbors. Lines and artwork extending past declared bounds can escape detection.
 - Repair replans after one automatic move per page per pass, for up to 12 passes. A crowded page may have no solution within this search. If any required check still fails, the command leaves the original untouched and writes no corrected copy. Optional `--brief` and `--profile` checks still apply. Run the usual visual and production checks before delivery.
 
 Python callers can use `project.review(auto_layout=True)` and `project.repair(auto_layout=True)`. For a local MCP client, launch `python -m gsl.mcp_server draft.gsl --auto-layout`. The same mode applies to review, repair and the repaired preview.
+
+### Preserve deliberate overlaps and inspect nested artwork
+
+Use `--auto-layout` with or without a brief. Inspect `preserved_overlaps` in the review JSON alongside the collision diagnostics. Each entry gives a page, the outermost-to-innermost `group_path`, both sibling IDs and the reason GSL left the pair alone.
+
+- `backdrop` identifies a likely page ground or enclosing panel.
+- `concentric-shapes` and `centered-label` identify smaller round shapes and centered text frames inside circular or elliptical marks.
+- `half-disc` identifies a rectangle covering half a round shape at its centerline. The [gallery invitation](../examples/briefs/invitation.gsl) uses this construction.
+- `occluded` means an intervening opaque object hides the entire sampled intersection.
+- `brief` records a deliberate pair specified by the author. The [film poster brief](../examples/briefs/stack.gslbrief) uses this rule to preserve a horizon below the sun's center.
+
+```gsl
+allow-overlap: front sun water;
+```
+
+This optional rule takes a page and two distinct sibling IDs in either order. It applies only to automatic collision checks. Other brief requirements, including contrast and visible area, remain active. Both members of a recognized motif or explicitly allowed pair stay fixed during automatic collision repair so that a third object moves instead. Check inferred intent in the preview, especially where a label or background might be misplaced.
+
+Inner groups are checked first. For example, `"group_path": ["card", "badge"]` means `move_mm` uses the local axes of `badge`. A root move has an empty path. The search checks each enclosing frame and the page safe margin after rotation. Repair changes only the selected object's local `at` values. Locked layers, children controlled by grid or flex placement and children inside clipping masks may require editing the controlling layout. A collision that cannot be resolved prevents output.
 
 ## Automatically repair a reviewed draft
 

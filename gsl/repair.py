@@ -3,9 +3,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 import os
 
-from .ast_nodes import ColorHexValue, Declaration, Directive, IdentValue, NumberValue, ReferenceValue
+from .ast_nodes import ColorHexValue, Declaration, Directive, IdentValue, Node, NumberValue, ReferenceValue
 from .diagnostics import Diagnostic, GSLError, ExitCode
-from .display import display_list, node_frames
+from .display import display_list
 from .lowering import nodes
 from .parser import parse_file
 
@@ -28,16 +28,27 @@ def _targets(project):
                     colors[f"{block.args[0].name}.{field.name}"] = field.values[0].raw.lower()
     movable = {"text", "image", "rect", "circle", "ellipse", "group", "path", "star", "polygon"}
     authored = {n.span: n for n in nodes(module.items) if n.kind in movable and n.span.file == str(path)}
+    # Layout-managed children must be corrected through the grid or flex
+    # container. Never substitute local numbers for generated placement.
+    managed = {child.span for group in authored.values() if group.kind == "group"
+               and any(isinstance(d, Declaration) and d.name == "layout" for d in group.body)
+               for child in group.body if isinstance(child, Node)}
     targets = {}
     for page in project.gir.pages:
         for layer in display_list(page):
             if layer.locked or layer.opacity <= 0:
                 continue
-            direct = {id(n) for n in layer.nodes}
-            for node, _, _ in node_frames(layer.nodes):
+            def visit(items, path=()):
+                for node in items:
+                    if not node.visible or node.opacity <= 0:
+                        continue
+                    yield node, path
+                    yield from visit(node.children, path + (node.id,))
+
+            for node, parents in visit(layer.nodes):
                 source = authored.get(node.source_span)
                 if source and source.name == node.id:
-                    targets[page.id, node.id] = source, id(node) in direct, node
+                    targets[page.id, node.id] = source, None if source.span in managed else parents, node
     return targets, colors
 
 
@@ -56,15 +67,18 @@ def _edits(project, report):
     # Geometry can change the painted background. Recheck it before choosing colors.
     moved = set()
 
-    def relocate(key, move):
+    def relocate(key, move, group_path=()):
         if key not in targets or key in moved:
             return False
-        node, direct, _ = targets[key]
+        node, parents, paint = targets[key]
         at = declarations(node, "at")
-        if not direct or len(at) != 1 or len(at[0].values) != 2:
+        if parents != tuple(group_path) or len(at) != 1 or len(at[0].values) != 2:
             return False
         values = at[0].values
         if any(not isinstance(v, NumberValue) or v.unit != "mm" for v in values):
+            return False
+        if group_path and (abs(values[0].value - paint.x_mm) > .001 or
+                           abs(values[1].value - paint.y_mm) > .001):
             return False
         for value, delta in zip(values, move):
             if delta:
@@ -73,6 +87,8 @@ def _edits(project, report):
                 edits.append((start, start + len(value.raw), number))
         moved.add(key)
         changes.append({"page": key[0], "node_id": key[1], "move_mm": move})
+        if group_path:
+            changes[-1]["group_path"] = list(group_path)
         return True
 
     for diagnostic in report["diagnostics"]:
@@ -102,7 +118,7 @@ def _edits(project, report):
                 continue
             for option in overlap["options"]:
                 key = overlap["page"], option["node_id"]
-                if relocate(key, option["move_mm"]):
+                if relocate(key, option["move_mm"], overlap["group_path"]):
                     planned.add(key[0])
                     changes[-1]["reason"] = "overlap"
                     break

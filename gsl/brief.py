@@ -28,6 +28,7 @@ class Brief:
     contrast_all: float | None = None
     inside: tuple[Inside, ...] = ()
     visible_area: tuple[VisibleArea, ...] = ()
+    allowed_overlaps: frozenset[tuple[str, frozenset[str]]] = frozenset()
 
 
 def read_brief(path: Path) -> Brief:
@@ -54,8 +55,16 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     contrasts = []
     compositions = []
     inside, visibility = [], []
+    allowed = set()
     contrast_all = None
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name == "allow-overlap":
+            values = decl.values
+            if (len(values) != 3 or not all(isinstance(v, IdentValue) for v in values)
+                    or values[1].name == values[2].name):
+                reject("Expected allow-overlap with page ID and two distinct sibling IDs", decl)
+            allowed.add((values[0].name, frozenset(v.name for v in values[1:])))
+            continue
         if isinstance(decl, Declaration) and decl.name in {"inside", "visible-area"}:
             values = decl.values
             if (len(values) != 3 or not all(isinstance(v, IdentValue) for v in values[:2])
@@ -113,7 +122,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                                  first.name, second.name, gap.value, decl.span))
             continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, inside, visible-area, contrast, contrast-all, clearance, above or left-of", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, inside, visible-area, allow-overlap, contrast, contrast-all, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values
@@ -142,7 +151,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
-                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility))
+                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility), frozenset(allowed))
 
 
 def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, palette=None):
@@ -259,10 +268,11 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
             pages.append(entry)
     except OSError as exc:
         raise GSLError([Diagnostic("GSL-REVIEW-001", "error", str(exc))]) from exc
-    overlaps = []
+    overlaps, preserved = [], []
     if auto_layout:
         from .auto_layout import inspect_overlaps
-        overlaps = inspect_overlaps(gir, brief.inset if brief else 0.)
+        overlaps = inspect_overlaps(gir, brief.inset if brief else 0.,
+                                    allowed=brief.allowed_overlaps if brief else (), preserved=preserved)
     return {
         "passed": not overlaps and not any(d.severity == "error" for d in issues),
         "revision": gir.source_hash,
@@ -271,6 +281,7 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
         "pages": pages,
         "contrast": measurements,
         "visible_area": visibility,
+        "preserved_overlaps": preserved,
         "diagnostics": [d.to_dict() for d in issues] + overlaps,
         "advisory": critique_gir(gir, measured={(m["page"], m["node_id"]) for m in measurements})["findings"],
     }

@@ -3,6 +3,7 @@
   bleed: 3mm;
   safe-inset: 10mm;
   min-font-size: 12pt;
+  allow-overlap: front sun water;
   stack: front left 4mm series title venue date;
   contrast-all: 4.5;
   copy: "THE HARBOUR SERIES    /    04" "LOW TIDE" "Sound and film at the old pier" "24 AUGUST    /    19:30";

@@ -29,28 +29,67 @@ class Box:
         return Box(self.left + dx, self.top + dy, self.right + dx, self.bottom + dy)
 
 
-def _frames(page):
-    # Only top-level objects participate. Children travel with their group.
-    for layer in page.layers:
-        if not layer.visible or layer.opacity <= 0:
+def _scopes(siblings, parents=()):
+    """Inspect inner siblings first, retaining their authored coordinate system."""
+    objects = []
+    for node, locked in siblings:
+        if not node.visible or node.opacity <= 0:
             continue
-        direct = {id(n) for n in layer.nodes}
-        for node, corner, axis in node_frames(layer.nodes):
-            if id(node) not in direct:
-                continue
-            frame = Frame.measure(node, corner, axis)
-            if not frame.supports_spacing():
-                continue
+        if node.kind == "group":
+            yield from _scopes(((child, locked) for child in node.children), parents + (node,))
+        _, corner, axis = next(node_frames([node]))
+        frame = Frame.measure(node, corner, axis)
+        if frame.supports_spacing():
             points = frame.corners()
             x, y = [p.real for p in points], [p.imag for p in points]
-            yield node, Box(min(x), min(y), max(x), max(y)), layer.locked
+            objects.append((node, Box(min(x), min(y), max(x), max(y)), locked))
+    if len(objects) > 1:
+        yield parents, objects
+
+
+def _fits(box, parents, safe):
+    """Test local corners against every enclosing frame, then the page margin."""
+    points = [complex(x, y) for x in (box.left, box.right) for y in (box.top, box.bottom)]
+    for group in reversed(parents):
+        if group.clip_d:
+            return False
+        if any((group.w_mm > 0 and not -.001 <= p.real <= group.w_mm + .001) or
+               (group.h_mm > 0 and not -.001 <= p.imag <= group.h_mm + .001) for p in points):
+            return False
+        _, origin, axis = next(node_frames([group]))
+        points = [origin + axis * p for p in points]
+    return all(safe.left - .001 <= p.real <= safe.right + .001 and
+               safe.top - .001 <= p.imag <= safe.bottom + .001 for p in points)
+
+
+def _motif(first, a, second, b):
+    """Recognize centered badges, concentric artwork and half-disc motifs."""
+    if first.kind not in {"circle", "ellipse"}:
+        return None
+    cx, cy = (a.left + a.right) / 2, (a.top + a.bottom) / 2
+    if (second.kind == "rect" and not second.rotate_deg and
+            b.left <= a.left and b.right >= a.right and
+            ((abs(b.top - cy) <= .1 and b.bottom >= a.bottom) or
+             (abs(b.bottom - cy) <= .1 and b.top <= a.top))):
+        return "half-disc"
+    if not a.contains(b):
+        return None
+    rx, ry = (a.right - a.left) / 2, (a.bottom - a.top) / 2
+    if (abs((b.left + b.right) / 2 - cx) > .05 * rx or
+            abs((b.top + b.bottom) / 2 - cy) > .05 * ry):
+        return None
+    if second.kind == "text" and ((b.right - cx) / rx)**2 + ((b.bottom - cy) / ry)**2 <= 1:
+        return "centered-label"
+    if second.kind in {"circle", "ellipse"} and b.right - b.left <= 1.8 * rx and b.bottom - b.top <= 1.8 * ry:
+        return "concentric-shapes"
+    return None
 
 
 def _backdrop(node, box, other, trim):
     if node.kind not in {"rect", "image"} or node.rotate_deg:
         return False
     # A full-page ground or a larger panel behind contained content.
-    return box.contains(trim) or (box.contains(other) and
+    return (trim is not None and box.contains(trim)) or (box.contains(other) and
         (box.right - box.left) * (box.bottom - box.top) >=
         1.25 * (other.right - other.left) * (other.bottom - other.top))
 
@@ -58,7 +97,7 @@ def _backdrop(node, box, other, trim):
 def _placements(index, boxes, panels, safe, gap):
     """Search nearby edge positions, including diagonal openings between neighbors."""
     box = boxes[index]
-    limits = [safe] + [boxes[i] for i in panels[index]]
+    limits = ([safe] if safe else []) + [boxes[i] for i in panels[index]]
     obstacles = [b for i, b in enumerate(boxes) if i != index and i not in panels[index]]
     xs, ys = {0.}, {0.}
     aligned_x, aligned_y = set(), set()
@@ -96,36 +135,64 @@ def _placements(index, boxes, panels, safe, gap):
         yield dx, dy
 
 
-def _page_check(page, base_dir, inset):
+def _scope_check(page, base_dir, inset, parents, objects, allowed, preserved):
     width, height = page.trim_box.w_mm, page.trim_box.h_mm
     trim = Box(0, 0, width, height)
     margin = max(page.safe_inset_mm, inset)
     safe = Box(margin, margin, width - margin, height - margin)
     gap = min(3., max(.5, min(width, height) * .015))
     ppi = 1200 * 25.4 / max(width, height)
-    objects = list(_frames(page))
+    path = [group.id for group in parents]
+    if parents:
+        parent = parents[-1]
+        trim = Box(0, 0, parent.w_mm, parent.h_mm) if parent.w_mm > 0 and parent.h_mm > 0 else None
+    limits = trim if parents else safe
     boxes = [b for _, b, _ in objects]
     masks = {}
     panels = [set() for _ in objects]
     fixed = set()
 
-    def mask(index):
+    def mask(index, *, opaque=False):
         if index not in masks:
             node = objects[index][0]
             proof = page_image(_isolated_page(page, node), base_dir, ppi, transparent=True)
-            masks[index] = np.packbits(np.asarray(proof.getchannel("A")) >= 16)
-        return masks[index]
+            alpha = np.asarray(proof.getchannel("A"))
+            masks[index] = np.packbits(alpha >= 16), np.packbits(alpha == 255)
+        return masks[index][1 if opaque else 0]
 
     collisions = []
     for i, j in combinations(range(len(objects)), 2):
         if not boxes[i].intersects(boxes[j]):
             continue
-        if _backdrop(objects[i][0], boxes[i], boxes[j], trim):
+        first, second = objects[i][0], objects[j][0]
+        pair = {"page": page.id, "group_path": path, "first": first.id, "second": second.id}
+        if (page.id, frozenset((first.id, second.id))) in allowed:
+            fixed.update((i, j))
+            preserved.append(dict(pair, reason="brief"))
+            continue
+        if _backdrop(first, boxes[i], boxes[j], trim):
+            preserved.append(dict(pair, reason="backdrop"))
             panels[j].add(i)
             fixed.add(i)
             continue
-        pixels = int(np.unpackbits(mask(i) & mask(j)).sum())
-        if pixels:
+        shared = mask(i) & mask(j)
+        if not shared.any():
+            continue
+        # Intervening opaque paint can hide the lower object where these
+        # silhouettes intersect. Translucent paint still lets it show through.
+        for k in range(i + 1, j):
+            if (objects[k][0].blend == "normal" and boxes[k].intersects(boxes[i])
+                    and boxes[k].intersects(boxes[j])):
+                shared &= ~mask(k, opaque=True)
+        pixels = int(np.unpackbits(shared).sum())
+        if not pixels:
+            preserved.append(dict(pair, reason="occluded"))
+            continue
+        reason = _motif(first, boxes[i], second, boxes[j])
+        if reason:
+            preserved.append(dict(pair, reason=reason))
+            fixed.update((i, j))
+        else:
             collisions.append((i, j, pixels))
 
     proposals = {}
@@ -137,7 +204,9 @@ def _page_check(page, base_dir, inset):
             if locked or k in fixed or node.kind in {"barcode", "qrcode"}:
                 continue
             if k not in proposals:
-                proposals[k] = next(_placements(k, boxes, panels, safe, gap), None)
+                proposals[k] = next(
+                    (move for move in _placements(k, boxes, panels, limits, gap)
+                     if _fits(boxes[k].shift(*move), parents, safe)), None)
             if proposals[k] is not None:
                 dx, dy = proposals[k]
                 options.append({"node_id": node.id, "move_mm": [round(dx, 6), round(dy, 6)]})
@@ -145,8 +214,16 @@ def _page_check(page, base_dir, inset):
         yield {"code": "GSL-AUTO-001", "severity": "error", "node_id": second.id,
                "message": f"Painted overlap between {first.id} and {second.id} on {page.id}",
                "overlap": {"page": page.id, "first": first.id, "second": second.id,
-                           "pixels": pixels, "options": options}}
+                           "group_path": path, "pixels": pixels, "options": options}}
 
 
-def inspect_overlaps(gir, inset=0.):
-    return [issue for page in gir.pages for issue in _page_check(page, gir.base_dir, inset)]
+def inspect_overlaps(gir, inset=0., *, allowed=(), preserved=None):
+    if preserved is None:
+        preserved = []
+    issues = []
+    for page in gir.pages:
+        siblings = ((node, layer.locked) for layer in page.layers if layer.visible and layer.opacity > 0
+                    for node in layer.nodes)
+        for parents, objects in _scopes(siblings):
+            issues.extend(_scope_check(page, gir.base_dir, inset, parents, objects, allowed, preserved))
+    return issues
