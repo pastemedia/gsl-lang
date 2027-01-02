@@ -24,7 +24,7 @@ Both `gir` and `svg` accept `--variant` and `--time` for source files. Defaults 
 - Rust resolves length arithmetic, viewport units, parent and sibling constraints, flex and grid layout, named variants, direct component slots and tweens of lengths, numbers, percentages and angles.
 - The [two-page journal](../examples/adaptive/journal.gsl) demonstrates styled words, measured columns and linked frames. The native compiler measures text with cosmic-text and installed fonts. GIR records the resulting lines. Font selection and line breaks can differ from Python’s Pango output. With no installed fonts, including WebAssembly, direct source compilation estimates advances. Use precompiled GIR to preserve line breaks in the browser.
 - Rust supports masks and all four boolean operations on rectangles, rounded rectangles, circles, ellipses and SVG paths. General boolean operations flatten curves with a 0.001 mm tolerance before polygon clipping. A contained circular cutout in a circle retains exact SVG arcs. Rotate the resulting group instead of individual operands.
-- The native CLI exports individual frames as SVG or GIR and animations as looping GIFs. Studio uses the Python CLI.
+- The native CLI exports individual frames as SVG or GIR and animations as looping GIFs. Run either the Rust or Python compiler behind Studio.
 
 ## Expressions
 
@@ -133,6 +133,26 @@ Rust samples GSL 0.8 source starting at zero seconds, renders each frame through
 
 In Python use `project.at_time(1).export_svg("frame.svg")` or `project.animate("motion.gif", 2, fps=12)`. The GIF writer requires a fixed canvas, 1–100 fps, at most 1200 frames and up to 100 million frame pixels in total. It stages the output before replacement.
 
-Run `gsl studio` for the reference compiler. Type a variant name and press Enter or leave the field, or scrub the preview time. Drag editable, explicitly positioned objects on the default artboard at time zero. Dragging submits a revision-checked patch and recompiles the updated source. Managed positions, generated fragments and generated instance IDs should be edited through their source declarations. The standalone offline preview retains the legacy parser.
+### Rust Studio
+
+From the repository root, start the local editor and open the loopback URL printed by the CLI.
+
+```sh
+cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio
+# Load a project and resolve PNG/JPEG assets relative to its directory
+cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio examples/adaptive/journal.gsl --port 8766
+```
+
+The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available port. Stop the server with Ctrl+C. Rust Studio embeds the editor and three templates in the CLI binary. With no input file, the templates and pasted source work without filesystem asset access.
+
+- Choose **Poster** and select the `square` variant to see the grid reflow. Clear the variant to return to the base design.
+- Choose **Motion** and press **Play**, pause or scrub the ten-second timeline. The gold band crosses the center at one second.
+- Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Edit computed positions and managed children in the source pane.
+
+Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
+
+### Python Studio
+
+Run `gsl studio` for the reference compiler, formatting, design generation and critique. Type a variant name and press Enter or leave the field, or scrub the preview time. Drag editable, explicitly positioned objects on the default artboard at time zero. Dragging submits a revision-checked patch and recompiles the updated source. Managed positions, generated fragments and generated instance IDs should be edited through their source declarations. The standalone offline preview retains the legacy parser.
 
 See [WebAssembly SDK](../sdk/wasm/README.md) for deployment in browsers and Node.

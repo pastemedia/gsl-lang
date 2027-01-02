@@ -1,12 +1,15 @@
 """Run with python -m unittest discover -s tests -p native_interop.py and Cargo on PATH."""
 import base64
 import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from PIL import Image
 from pypdf import PdfReader
@@ -29,6 +32,52 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_studio_http(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder) / "project.gsl"
+            source = """@version 0.8; document art { size: 60mm 40mm; page front {
+                image photo {at: 2mm 4mm; size: 10mm 10mm; src:asset("photo.png");}
+            }}"""
+            project.write_text(source)
+            Image.new("RGB", (10, 10), "orange").save(project.with_name("photo.png"))
+            server = subprocess.Popen(
+                ["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--",
+                 "studio", str(project), "--port", "0"],
+                cwd=ROOT / "rust-core", stdout=subprocess.PIPE, text=True,
+            )
+            try:
+                base = server.stdout.readline().strip().split()[-1]
+                self.assertTrue(base.startswith("http://127.0.0.1:"))
+
+                def request(path, payload=None, **headers):
+                    data = None if payload is None else json.dumps(payload).encode()
+                    headers.setdefault("Content-Type", "application/json")
+                    with urlopen(Request(base + path, data, headers), timeout=10) as response:
+                        return response.read().decode()
+
+                self.assertIn('data-engine="rust"', request("/"))
+                self.assertIn("startStudio", request("/studio.js"))
+                config = json.loads(request("/api/studio"))
+                self.assertEqual(config["examples"][config["initial"]], source)
+                payload = {"source": source}
+                preview = json.loads(request("/api/compile", payload))
+                self.assertIn("data:image/png;base64,", preview["svg"])
+                payload.update(expected_revision=preview["revision"], patches=[
+                    {"op": "set-prop", "node_id": "photo", "property": "at", "value": "7mm 8mm"}
+                ])
+                result = json.loads(request("/api/patch", payload))
+                self.assertIn("at: 7mm 8mm", result["source"])
+                self.assertEqual(project.read_text(), source)
+                for code, headers in [(403, {"Origin": "https://example.org"}),
+                                      (415, {"Content-Type": "text/plain"})]:
+                    with self.assertRaises(HTTPError) as caught:
+                        request("/api/compile", payload, **headers)
+                    self.assertEqual(caught.exception.code, code)
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+                server.stdout.close()
+
     def test_native_gif_timing_and_mask(self):
         src = ROOT / "examples/adaptive/motion.gsl"
         with tempfile.TemporaryDirectory() as folder:

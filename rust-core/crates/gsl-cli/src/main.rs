@@ -1,3 +1,4 @@
+mod studio;
 mod animate;
 use std::env;
 use std::fs;
@@ -11,6 +12,7 @@ fn print_usage() {
            gsl-cli gir <file.gsl> [--variant name] [--time seconds]              Compile GSL source to unified GIR v0.2 JSON\n\
            gsl-cli svg <file.gsl|file.gir> [--variant name] [--time seconds] [--page <id|index>]  Render GSL source to standalone SVG natively\n\
            gsl-cli animate <file.gsl> --duration seconds --out file.gif [--fps 12] [--ppi 96] [--variant name] [--page id|index]\n\
+           gsl-cli studio [file.gsl] [--port 8765]      Run the local Rust editor\n\
            gsl-cli geom <w_mm> <h_mm> <ppi>            Compute exact pixel dimensions\n\
            gsl-cli --help                              Show this help message", env!("CARGO_PKG_VERSION")
     );
@@ -38,6 +40,12 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => {
             print_usage();
+        }
+        "studio" => {
+            if let Err(error) = studio::run(&args[2..]) {
+                eprintln!("Studio error: {error}");
+                process::exit(2);
+            }
         }
         "animate" if args.len() >= 3 => {
             if let Err(error) = animate::run(&args[2..]) {

@@ -189,6 +189,10 @@
     font-family: inherit;
   }
   .diag-item.error { border-left-color: var(--err); }
+  #artboardControls { flex-wrap: wrap; gap: 6px; }
+  .rust #btnFormat, .rust .toggle, .rust #aiTools, .rust [data-view="preflight"],
+  .rust [data-view="critique"], [hidden] { display: none !important; }
+  .rust .canvas-frame svg { touch-action: none; }
   #artboardControls input { vertical-align: middle; accent-color: var(--accent); }
   #artVariant { background: var(--bg); color: var(--text); padding: 4px; border: 1px solid var(--border); }
   .diag-item.warning { border-left-color: var(--warn); }
@@ -215,7 +219,7 @@
   </div>
 </header>
 
-<div style="display:flex;align-items:center;gap:8px;padding:8px 16px;background:#162033;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+<div id="aiTools" style="display:flex;align-items:center;gap:8px;padding:8px 16px;background:#162033;border-bottom:1px solid var(--border);flex-wrap:wrap;">
   <input id="aiPrompt" type="text" placeholder="Describe a graphic design (e.g. 'Luxury gold business card with QR code')..." style="flex:1;min-width:220px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:#0b1120;color:var(--text);font-size:13px;" />
   <select id="aiType" title="Preset type" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border);background:#0b1120;color:var(--text);font-size:12px;">
     <option value="">Auto type</option>
@@ -267,9 +271,12 @@
       <span id="preflightBadge" style="color:var(--ok);font-weight:600;">PREFLIGHT PASS</span>
     </div>
     <div class="pane-header" id="artboardControls">
-      <label>Variant <input id="artVariant" placeholder="Default" size="12"></label>
+      <label hidden id="pageControl">Page <select id="artPage"></select></label>
+      <label>Variant <input id="artVariant" list="variants" placeholder="Default" size="12"></label>
+      <datalist id="variants"></datalist>
       <label>Time <input id="artTime" type="range" min="0" max="10" step="0.05" value="0">
         <output id="artSeconds">0.00 s</output></label>
+      <button hidden id="playTime">Play</button>
     </div>
     <div id="previewWrap" class="preview-wrap">
       <div id="canvasFrame" class="canvas-frame"></div>
@@ -286,6 +293,7 @@
 </footer>
 
 <script>
+const nativeStudio = document.currentScript.dataset.engine === "rust";
 const TEMPLATES = {
   poster: `@version 0.2;
 
@@ -709,31 +717,81 @@ document.querySelectorAll(".tab").forEach(btn => {
 
 const variantInput = document.getElementById("artVariant");
 const timeInput = document.getElementById("artTime");
+const pageInput = document.getElementById("artPage");
+const playTime = document.getElementById("playTime");
+const svgExport = document.getElementById("btnDownloadSvg");
+let editable = null;
+let playback = 0;
+let previewTimer;
+function stopPlayback() {
+  playback++;
+  playTime.textContent = "Play";
+}
+function setTime(seconds) {
+  timeInput.value = seconds;
+  document.getElementById("artSeconds").value = Number(timeInput.value).toFixed(2) + " s";
+}
+function resetArtboard() {
+  stopPlayback();
+  pageInput.replaceChildren();
+  variantInput.value = "";
+  setTime(0);
+}
+playTime.addEventListener("click", async () => {
+  if (playTime.textContent === "Pause") return stopPlayback();
+  const session = ++playback;
+  playTime.textContent = "Pause";
+  const end = Number(timeInput.max);
+  const start = Number(timeInput.value) >= end ? 0 : Number(timeInput.value);
+  const origin = performance.now();
+  while (session === playback) {
+    const now = start + (performance.now() - origin) / 1000;
+    setTime(Math.min(now, end));
+    await compileViaServerOrOffline();
+    if (now >= end || renderedSource === null) break;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  if (session === playback) stopPlayback();
+});
+pageInput.addEventListener("change", () => { stopPlayback(); compileViaServerOrOffline(); });
 let previewRequest = 0;
 let renderedSource = null;
 let renderedRevision = null;
 const framePositions = new Map();
-variantInput.addEventListener("change", compileViaServerOrOffline);
+variantInput.addEventListener("change", () => { stopPlayback(); compileViaServerOrOffline(); });
 timeInput.addEventListener("input", () => {
+  stopPlayback();
   document.getElementById("artSeconds").value = Number(timeInput.value).toFixed(2) + " s";
-  compileViaServerOrOffline();
+  if (nativeStudio) {
+    ++previewRequest;
+    renderedSource = null;
+    svgExport.disabled = true;
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(compileViaServerOrOffline, 45);
+  } else compileViaServerOrOffline();
 });
 async function compileViaServerOrOffline() {
+  clearTimeout(previewTimer);
   const request = ++previewRequest;
   const snapshot = editor.value;
   const variant = variantInput.value.trim();
   const seconds = Number(timeInput.value);
   renderedSource = null;
+  if (nativeStudio) svgExport.disabled = true;
   if (location.protocol.startsWith("http")) {
     try {
       const r = await fetch("/api/compile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: snapshot, variant, time: seconds }),
+        body: JSON.stringify({ source: snapshot, variant, time: seconds, page: Number(pageInput.value) }),
       });
       const j = await r.json();
       if (request !== previewRequest || snapshot !== editor.value) return;
       if (!r.ok || !j.ok) {
+        if (nativeStudio && j.error === "Page not found" && Number(pageInput.value)) {
+          pageInput.value = "0";
+          return compileViaServerOrOffline();
+        }
         statusText.textContent = j.diagnostics?.[0]?.message || j.error || "Compilation failed";
         preflightBadge.textContent = "CHECK SOURCE";
         return;
@@ -746,35 +804,58 @@ async function compileViaServerOrOffline() {
             framePositions.set(n.id, n.geometry);
             (n.children || []).forEach(indexFrame);
           }
-          j.gir.document.pages[0].layers.forEach(l => l.nodes.forEach(indexFrame));
+          const pages = j.gir.document.pages;
+          const page = pages[j.page || 0];
+          if (nativeStudio) {
+            editable = new Set(j.editable);
+            document.getElementById("variants").replaceChildren(...j.variants.map(name => new Option(name, name)));
+            pageInput.replaceChildren(...pages.map((p, i) => new Option(p.id, String(i))));
+            pageInput.value = String(j.page);
+            document.getElementById("pageControl").hidden = pages.length < 2;
+            svgExport.disabled = false;
+          }
+          page.layers.forEach(l => l.nodes.forEach(indexFrame));
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
           girOut.textContent = JSON.stringify(j.gir, null, 2);
           const doc = j.gir && j.gir.document ? j.gir.document : null;
           if (doc && doc.size_mm) {
-            const [w, h] = doc.size_mm;
+            const [w, h] = page.trim_box ? [page.trim_box.w_mm, page.trim_box.h_mm] : doc.size_mm;
             metaMetrics.textContent = `${w} × ${h} mm (Bleed ${doc.bleed_mm}mm) • 300 ppi = ${Math.round((w / 25.4) * 300)} × ${Math.round((h / 25.4) * 300)} px`;
           }
           preflightBadge.textContent = `LIVE • ${j.pages} PAGE(S)`;
           preflightBadge.style.color = "var(--ok)";
-          statusText.textContent = `Live GSL Compiler • '${j.document_id}' (${j.warnings.length} warning(s))`;
+          statusText.textContent = nativeStudio
+            ? `Rust • ${j.document_id} / ${j.page_id} • ${editable.size} draggable object(s)`
+            : `Live GSL Compiler • '${j.document_id}' (${j.warnings.length} warning(s))`;
           return;
       }
     } catch (_) {
       if (request !== previewRequest) return;
+    }
+    if (nativeStudio) {
+      statusText.textContent = "Rust Studio unavailable. Check the local server.";
+      preflightBadge.textContent = "DISCONNECTED";
+      return;
     }
   }
   compileAndRender();
 }
 
 document.getElementById("templateSelect").addEventListener("change", e => {
+  resetArtboard();
   editor.value = TEMPLATES[e.target.value];
   pushHistory(editor.value);
   compileViaServerOrOffline();
 });
 editor.addEventListener("input", () => {
+  stopPlayback();
   pushHistory(editor.value);
-  compileViaServerOrOffline();
+  clearTimeout(previewTimer);
+  if (nativeStudio) {
+    svgExport.disabled = true;
+    previewTimer = setTimeout(compileViaServerOrOffline, 160);
+  } else compileViaServerOrOffline();
 });
 chkGuides.addEventListener("change", compileViaServerOrOffline);
 
@@ -915,6 +996,7 @@ function attachCanvasDrag() {
   svg.querySelectorAll("[id]").forEach(el => {
     const id = el.getAttribute("id");
     if (!id || id.startsWith("layer-") || id.startsWith("gsl-") || id.startsWith("clip_") || id.startsWith("grad_") || id.startsWith("shd_")) return;
+    if (editable && !editable.has(id)) return;
     el.style.cursor = "grab";
     el.addEventListener("pointerdown", evt => {
       if (evt.button !== 0) return;
@@ -923,7 +1005,7 @@ function attachCanvasDrag() {
       const frame = framePositions.get(id);
       if (!frame || renderedSource !== editor.value) return;
       const bx = frame.x_mm, by = frame.y_mm;
-      dragState = { source: editor.value, revision: renderedRevision, id, el, transform: el.getAttribute("transform") || "",
+      dragState = { request: previewRequest, source: editor.value, revision: renderedRevision, id, el, transform: el.getAttribute("transform") || "",
                     startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
       el.setPointerCapture(evt.pointerId);
       el.style.cursor = "grabbing";
@@ -957,18 +1039,20 @@ function attachCanvasDrag() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            source: st.source, expected_revision: st.revision,
+            source: st.source, expected_revision: st.revision, page: Number(pageInput.value),
             patches: [{ op: "set-prop", node_id: st.id, property: "at", value: `${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm` }],
           }),
         });
         const j = await r.json();
+        if (st.request !== previewRequest || editor.value !== st.source) return;
+        if (!j.ok) { statusText.textContent = j.error || "Cannot move this object"; return; }
         if (renderedRevision === st.revision && editor.value === st.source && j.ok && j.source) {
           editor.value = j.source;
           pushHistory(editor.value);
           await compileViaServerOrOffline();
           statusText.textContent = `Moved '${st.id}' -> at: ${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm`;
         }
-      } catch (_) {}
+      } catch (_) { statusText.textContent = "Move failed. Check the Studio server."; }
     });
   });
 }
@@ -992,9 +1076,25 @@ document.getElementById("btnDownloadGsl").addEventListener("click", () => {
   a.click();
 });
 
-editor.value = TEMPLATES.poster;
-pushHistory(editor.value);
-compileViaServerOrOffline();
+async function startStudio() {
+  let initial = "poster";
+  if (nativeStudio) {
+    document.body.classList.add("rust");
+    document.querySelector(".badge").textContent = "v0.8 • Rust";
+    statusText.textContent = "Loading Rust Studio…";
+    const config = await (await fetch("/api/studio")).json();
+    initial = config.initial;
+    Object.assign(TEMPLATES, config.examples);
+    const selector = document.getElementById("templateSelect");
+    selector.replaceChildren(...Object.keys(config.examples).map(name => new Option(name, name)));
+    selector.value = initial;
+    playTime.hidden = false;
+  }
+  editor.value = TEMPLATES[initial];
+  pushHistory(editor.value);
+  await compileViaServerOrOffline();
+}
+startStudio().catch(err => { statusText.textContent = err.message; });
 </script>
 </body>
 </html>

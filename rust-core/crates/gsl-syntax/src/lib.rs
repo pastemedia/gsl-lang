@@ -69,6 +69,17 @@ pub struct DocumentAst {
 }
 
 pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
+    lex(src, None)
+}
+
+/// Tokenize with byte offsets for lossless source edits, including UTF-8 strings.
+pub fn tokenize_with_offsets(src: &str) -> Result<(Vec<Token>, Vec<usize>), String> {
+    let mut offsets = Vec::new();
+    let tokens = lex(src, Some(&mut offsets))?;
+    Ok((tokens, offsets))
+}
+
+fn lex(src: &str, mut offsets: Option<&mut Vec<usize>>) -> Result<Vec<Token>, String> {
     let bytes = src.as_bytes();
     let mut i = 0;
     let mut line = 1usize;
@@ -94,6 +105,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             }
             continue;
         }
+        if let Some(starts) = &mut offsets { starts.push(i); }
         let start_col = col;
         match ch {
             '{' => { out.push(Token { kind: TokenKind::LBrace, lexeme: "{".into(), line, col }); i += 1; col += 1; }
@@ -167,6 +179,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
         }
     }
 
+    if let Some(starts) = offsets { starts.push(i); }
     out.push(Token { kind: TokenKind::Eof, lexeme: String::new(), line, col });
     Ok(out)
 }

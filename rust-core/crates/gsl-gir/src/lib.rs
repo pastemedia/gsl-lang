@@ -48,14 +48,19 @@ pub fn compile_to_gir_at(src: &str, base_dir: &str) -> Result<String, String> {
 }
 
 pub fn compile_with_options(src: &str, base_dir: &str, variant: Option<&str>, seconds: f64) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
     let ast = gsl_syntax::parse_document_with_options(src, variant, seconds)?;
+    validated_gir(&ast, src, base_dir)
+}
+
+/// Encode the same resolved document used for a live SVG preview.
+pub fn validated_gir(ast: &DocumentAst, src: &str, base_dir: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
     for page in &ast.pages {
         for layer in &page.layers {
             layer.nodes.iter().try_for_each(validate_node)?;
         }
     }
-    let json = interchange::encode(&ast, &format!("{:x}", Sha256::digest(src.as_bytes())), base_dir);
+    let json = interchange::encode(ast, &format!("{:x}", Sha256::digest(src.as_bytes())), base_dir);
     read_gir::validate(&serde_json::from_str(&json).map_err(|e| e.to_string())?)?;
     Ok(json)
 }

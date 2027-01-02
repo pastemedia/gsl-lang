@@ -28,6 +28,14 @@ python3 -m pip install -e '.[scan]'
 gsl render examples/packaging_label/label.gsl --ppi 300 --verify-codes --out label.png
 ```
 
+## Rust Studio
+
+Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the printed address to preview source, switch pages and variants, play the timeline and drag explicitly positioned artwork. Download the edited source before closing the tab.
+
+```bash
+cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio examples/adaptive/journal.gsl
+```
+
 ## Native SVG and GIR interchange
 
 With stable Rust and a Python editable install, run the following from the repository root.
@@ -54,7 +62,7 @@ See the [supported interchange subset](spec/gsl-0.7.md#native-interchange) befor
 - **Multi-Page, Templates & VDP**: `@master` pages with `{{page_number}}`, `@template`/`use` components, `@var` interpolation, `flow: vertical | horizontal | grid` layout, and `gsl batch` CSV/JSON Variable-Data Printing.
 - **Industrial Press Imposition & CAD (`gsl impose`, `gsl import-dxf`)**: Step-and-Repeat N-Up (`--duplex` front/back mirrored sheets with shop offsets), Saddle-Stitch spreads with creep compensation, and DXF-lite dieline importer.
 - **Colour Proofing & Separations (`gsl proof`, `gsl separate`)**: Little CMS ICC transforms, coated/uncoated press stock soft-proofing with out-of-gamut overlay, per-plate `C`/`M`/`Y`/`K` + named `Spot`/`@plate` separations, and TAC heatmap.
-- **SDK, C ABI & Rust Core**: High-level Python SDK (`gsl.sdk.GSLProject`), C99 FFI header (`sdk/include/gsl.h` with `gsl_compile_to_gir_json` and `gsl_compile_to_svg`), and Rust Cargo workspace (`rust-core/`: `gsl-units`, `gsl-syntax`, `gsl-gir`, `gsl-ffi`, `gsl-cli` with `svg`/`gir`/`animate`/`lex`/`geom`).
+- **SDK, C ABI & Rust Core**: High-level Python SDK (`gsl.sdk.GSLProject`), C99 FFI header (`sdk/include/gsl.h` with `gsl_compile_to_gir_json` and `gsl_compile_to_svg`), and Rust Cargo workspace (`rust-core/`: `gsl-units`, `gsl-syntax`, `gsl-gir`, `gsl-ffi`, `gsl-cli` with `svg`/`gir`/`animate`/`studio`/`lex`/`geom`).
 - **AI-First Tooling & Benchmarks**: Deterministic AST patch engine (`gsl patch`), empirical AI token & edit-cost benchmark (`benchmarks/bench_gsl_vs_html.py`), LSP server (`gsl lsp`), VS Code extension (`editors/vscode-gsl/`), and interactive **GSL Studio** (`gsl studio` with AI prompt bar, Critique auto-fix, click-to-drag SVG editing, Undo/Redo).
 
 ## Quick Start
