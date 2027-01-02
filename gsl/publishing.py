@@ -320,23 +320,28 @@ def resolve_navigation(pages, compiler):
         compiler.remeasure(node, final=True)
 
 
-def table_parts(frame, limit, columns):
+def table_parts(frame, limit):
     """Keep the header and column widths fixed, including on a partial last page."""
-    stride = 2 * columns
     row_height = frame.h_mm / (limit + 1)
-    header = frame.children[:stride]
-    data = frame.children[stride:]
-    for start in range(0, len(data), stride * limit):
-        number = start // (stride * limit) + 1
+    rows = {}
+    for bg, text in zip(frame.children[::2], frame.children[1::2]):
+        rows.setdefault(text.cell[0] - 1, []).append((bg, text))
+    count = max(row + text.cell[2] for row, cells in rows.items() for _, text in cells)
+    for start in range(1, count, limit):
+        number = (start - 1) // limit + 1
         group_id = frame.id if number == 1 else f"{frame.id}__p{number}"
-        cells = header + data[start:start + stride * limit]
         children = []
-        for i, cell in enumerate(cells):
-            row, position = divmod(i, stride)
-            suffix = "txt" if position % 2 else "bg"
-            y = cell.y_mm - (start // stride * row_height if row else 0)
-            children.append(replace(cell, id=f"{group_id}_r{row}_c{position//2}_{suffix}", y_mm=y))
-        yield replace(frame, id=group_id, children=children, h_mm=len(cells) // stride * row_height)
+        height = min(limit, count - start) + 1
+        for local in range(height):
+            source = start + local - 1 if local else 0
+            shift = (source - local) * row_height
+            for bg, text in rows.get(source, []):
+                _, col, rs, cs = text.cell
+                name = f"{group_id}_r{local}_c{col - 1}"
+                children.extend([replace(bg, id=name + "_bg", y_mm=bg.y_mm - shift),
+                                 replace(text, id=name + "_txt", y_mm=text.y_mm - shift,
+                                         cell=(local + 1, col, rs, cs))])
+        yield replace(frame, id=group_id, children=children, h_mm=height * row_height)
 
 
 def paginate(pages, compiler):
@@ -352,7 +357,7 @@ def paginate(pages, compiler):
                     if found or "paginate" in fields or id(frame) not in compiler.table_breaks:
                         reject(frame, "Use one paginated table or story per page")
                     found = True
-                    parts = table_parts(frame, *compiler.table_breaks[id(frame)])
+                    parts = table_parts(frame, compiler.table_breaks[id(frame)])
                     first = next(parts)
                     frame.children, frame.h_mm = first.children, first.h_mm
                     for number, node in enumerate(parts, 2):

@@ -483,6 +483,9 @@
           "type": "string",
           "minLength": 1
         },
+        "alt": {"type": "string"},
+        "reading_text": {"type": "string"},
+        "cell": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 1}},
         "overprint": {
           "type": "boolean"
         },

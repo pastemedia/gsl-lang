@@ -20,6 +20,7 @@ document art {
       rect c {at:90mm 15mm;size:10mm 10mm;fill:#00ff00;}
     }
     layer words {
+      circle obstacle {at:65mm 47mm;radius:3mm;fill:#abcdef;}
       text story {at:5mm 44mm;size:70mm 8mm;content:"A long story that should wrap across a couple of lines and flow to the next text frame.";}
       text next {at:5mm 60mm;size:80mm 30mm;content:"";}
     }
@@ -89,13 +90,27 @@ def exercise(page):
     page.fill("#inlineText", "Sample text")
     change(lambda: page.press("#inlineText", "Enter"))
     assert 'content:"Sample text"' in editor.input_value()
+    page.select_option("#objectList", "story")
+    page.click("#properties")
+    page.select_option('[name="shape"]', "obstacle")
+    page.select_option('[name="alignment"]', "justify")
+    page.fill('[name="baseline-grid"]', "6mm")
+    page.fill('[name="wrap-gap"]', "2mm")
+    save()
+    assert "wrap-around: obstacle;" in editor.input_value()
+    page.locator("#canvasFrame #story__run1").wait_for()
+    page.locator("#canvasFrame #story").dblclick()
+    expect(page.locator("#inlineText")).to_have_value("Sample text")
+    page.press("#inlineText", "Escape")
     page.select_option("#addShape", "image")
     page.fill('[name="src"]', "sample.png")
     save()
     page.click("#properties")
+    page.fill('[name="alt"]', "Red square")
     page.fill('[name="brightness"]', "1.5")
     page.select_option('[name="crop-anchor"]', "left")
     save()
+    assert 'alt: "Red square";' in editor.input_value()
     assert "brightness: 1.5;" in editor.input_value()
     page.select_option("#objectList", "a")
     page.select_option("#editAction", "Copy")
@@ -115,8 +130,11 @@ def exercise(page):
     save()
     assert "rows-per-page: 3;" in editor.input_value()
     page.click("#properties")
+    page.fill('[name="merges"]', "1 1 1 2")
+    page.fill('[name="rows"]', "Site |\nCreek | 3")
     page.fill('[name="limit"]', "2")
     save()
+    assert 'merge-cells: "1 1 1 2";' in editor.input_value()
     assert "rows-per-page: 2;" in editor.input_value()
 
 

@@ -1,0 +1,36 @@
+@version 0.8;
+.title { font-size: 20pt; fill: #124c53; }
+document estuary {
+  size: 130mm 120mm;
+  binding-offset: 3mm;
+  page cover {
+    text title { class: title; at: 10mm 15mm; size: 104mm 14mm; heading-level: 1; content: "Estuary field notes"; }
+    text subtitle { at: 10mm 31mm; size: 100mm 12mm; content: "A spring survey of the tidal flats"; }
+    rect tide { at: 10mm 56mm; size: 104mm 36mm; fill: #125c54; }
+    circle sun { at: 85mm 56mm; radius: 14mm; fill: #ffbd56; }
+    text more { at: 10mm 98mm; size: 105mm 10mm; href: "https://www.ramsar.org/"; content: "Learn about wetland conservation"; }
+  }
+  page left {
+    text chapter { class: title; at: 13mm 10mm; size: 106mm 13mm; heading-level: 2; content: "Following the tide"; }
+    circle pool { at: 98mm 47mm; radius: 16mm; fill: #125c54; alt: "A round tidal pool"; }
+    text story {
+      at: 13mm 27mm; size: 105mm 82mm; font-size: 11pt;
+      wrap-around: pool; wrap-gap: 3mm; text-align: justify;
+      first-line-indent: 4mm; baseline-grid: 6mm; paragraph-gap: 5mm;
+      content: "As the tide falls, the first islands of mud appear. Small birds trace the changing edge of the water. The curlew probes the wet sand with its long bill, leaving a fresh trail of prints.
+By noon the creek is narrow. A heron waits by the last deep pool while redshanks move along the bank.";
+    }
+  }
+  page right {
+    text counts { class: title; at: 10mm 10mm; size: 106mm 13mm; heading-level: 2; content: "Bird counts"; }
+    table survey {
+      at: 10mm 27mm; size: 105mm 65mm; rows-per-page: 4;
+      header-fill: #125c54; merge-cells: "1 2 1 2; 2 1 2 1; 4 1 2 1";
+      rows: "Site | Observations |
+Creek | Curlew | 12
+ | Redshank | 8
+Pool | Heron | 1
+ | Egret | 2";
+    }
+  }
+}

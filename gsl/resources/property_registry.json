@@ -411,7 +411,8 @@
       "values": [
         "left",
         "center",
-        "right"
+        "right",
+        "justify"
       ],
       "applies_to": [
         "document",
@@ -1319,6 +1320,84 @@
       "inherited": false,
       "default": null,
       "description": "Combine child vector outlines."
+    },
+    "merge-cells": {
+      "type": "string",
+      "applies_to": [
+        "table"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "One-based row, column, row span and column span per merge."
+    },
+    "wrap-around": {
+      "type": "ident",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Sibling exclusion shape."
+    },
+    "wrap-gap": {
+      "type": "length",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Clearance around the exclusion shape."
+    },
+    "first-line-indent": {
+      "type": "length",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Indent at the start of each paragraph."
+    },
+    "paragraph-gap": {
+      "type": "length",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Extra vertical space between paragraphs."
+    },
+    "baseline-grid": {
+      "type": "length",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Distance between successive baselines."
+    },
+    "binding-offset": {
+      "type": "length",
+      "applies_to": [
+        "document"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Move page artwork away from the spine on alternating pages."
+    },
+    "alt": {
+      "type": "string",
+      "applies_to": [
+        "image",
+        "rect",
+        "circle",
+        "ellipse",
+        "path",
+        "qrcode",
+        "barcode"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Alternative text or empty for decorative artwork."
     }
   }
 }

@@ -173,14 +173,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("input")
     p_exp.add_argument("--format", choices=["svg", "pdf", "epub"], required=True)
     p_exp.add_argument("--chapter", action="append", default=[], help="Append a GSL or GIR document to EPUB, in order")
-    p_exp.add_argument("--title", help="EPUB title (defaults to document ID)")
-    p_exp.add_argument("--language", default="und", help="EPUB language tag, e.g. en or fr-CA")
+    p_exp.add_argument("--title", help="EPUB or tagged PDF title (defaults to document ID)")
+    p_exp.add_argument("--language", default="und", help="EPUB or tagged PDF language tag, e.g. en or fr-CA")
     p_exp.add_argument("--bleed", action="store_true")
     p_exp.add_argument("--crop-marks", action="store_true", default=None)
     p_exp.add_argument("--page", type=int, default=0)
     p_exp.add_argument("--var", action="append")
     p_exp.add_argument("--out", required=True)
 
+    p_exp.add_argument("--tagged", action="store_true", help="Export a structured interactive PDF with --language")
+    p_exp.add_argument("--facing", action="store_true", help="Facing PDF or EPUB pages, or a paired SVG proof")
     p_exp.add_argument("--interactive", action="store_true", help="Export PDF with clickable links and no PDF/X intent")
     p_exp.add_argument("--pdfx-validator", metavar="EXECUTABLE", help="Require an independent PDF/X-4 validator to accept the staged PDF")
     p_exp.add_argument("--strict", action="store_true", help="Require strict compilation and preflight")
@@ -358,10 +360,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
             if args.chapter and args.format != "epub":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "Additional chapters require EPUB output")])
+            args.interactive = args.interactive or args.tagged
             if (args.pdfx_validator or args.interactive) and args.format != "pdf":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "PDF options require PDF output")])
             if args.format == "svg":
-                out = export_svg(gir, args.out, page_index=args.page, include_bleed=args.bleed, strict=args.strict)
+                out = export_svg(gir, args.out, page_index=args.page, include_bleed=args.bleed, strict=args.strict, facing=args.facing)
             elif args.format == "epub":
                 from .exporters.epub_exporter import export_epub
                 if args.bleed or args.page or args.crop_marks:
@@ -369,15 +372,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 chapters = [_load_gir(path, variant=args.variant, time_seconds=args.time, strict=args.strict,
                                       variables=_parse_kv_vars(args.var))[0] for path in args.chapter]
                 out = export_epub(gir, args.out, title=args.title, language=args.language,
-                                  chapters=chapters, strict=args.strict)
+                                  chapters=chapters, strict=args.strict, facing=args.facing)
             elif args.format == "pdf":
                 from .icc import output_profile
                 if not args.interactive:
                     selected, description = output_profile(gir)
                     print(f"Output intent: {description} ({selected.name})")
                 out = export_pdf(gir, args.out, include_bleed=True, crop_marks=args.crop_marks,
-                                 validator=args.pdfx_validator, strict=args.strict, interactive=args.interactive)
-                print("Interactive PDF." if args.interactive else
+                                 validator=args.pdfx_validator, strict=args.strict, interactive=args.interactive,
+                                 tagged=args.tagged, language=args.language, title=args.title, facing=args.facing)
+                print("Tagged PDF." if args.tagged else "Interactive PDF." if args.interactive else
                       "External validator accepted PDF." if args.pdfx_validator else
                       "PDF/X-4 metadata only, conformance unverified.")
             else:

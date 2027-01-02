@@ -34,6 +34,30 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_facing_composition_and_tagged_interchange(self):
+        src = ROOT / "examples/adaptive/spreads.gsl"
+        native_doc = GIRDocument.from_json(native("gir", src))
+        py = GSLProject.open(src).compile(True)
+        for a, b in zip(native_doc.pages, py.pages, strict=True):
+            self.assertEqual([n.x_mm for n in a.layers[0].nodes], [n.x_mm for n in b.layers[0].nodes])
+        def story(doc):
+            return doc.pages[1].layers[0].nodes[-1]
+        def cells(doc):
+            return [n.cell for n in doc.pages[2].layers[0].nodes[-1].children if n.cell]
+        self.assertEqual(cells(native_doc), cells(py))
+        self.assertEqual(story(native_doc).reading_text, story(py).reading_text)
+        for doc in (native_doc, py):
+            self.assertEqual(" ".join(n.content for n in story(doc).children),
+                             story(py).reading_text.replace("\n", " "))
+            for run in story(doc).children:
+                self.assertAlmostEqual(run.y_mm % 6, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.pdf"
+            native("pdf", src, "--out", str(path))
+            self.assertEqual(PdfReader(path).page_layout, "/TwoPageRight")
+            export_pdf(native_doc, path, tagged=True, language="en")
+            self.assertIn("/StructTreeRoot", PdfReader(path).trailer["/Root"])
+
     def test_shared_artwork_styles(self):
         src = ROOT / "examples/adaptive/styles.gsl"
         nodes = json.loads(native("gir", src))["document"]["pages"][0]["layers"][0]["nodes"]

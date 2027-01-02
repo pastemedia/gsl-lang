@@ -156,11 +156,16 @@ def _draw_node_pdf(
     spot_registry: Optional[Dict[str, Tuple[float, float, float, float]]] = None,
     blend_registry: Optional[set] = None,
     image_ppi: float = DEFAULT_PRESS_PPI,
+    tags=None, parent=None,
 ) -> None:
     if not node.visible:
         return
     eff_op = max(0.0, min(1.0, parent_opacity * node.opacity))
 
+    marked = False
+    if tags is not None:
+        from .pdf_tags import begin
+        marked = begin(c, tags, node, eff_op, parent)
     if plates and node.plate in plates:
         plate = plates[node.plate]
         plate_ink = plate.ink_name
@@ -411,12 +416,15 @@ def _draw_node_pdf(
                 plate_ink=plate_ink, plate_overprint=plate_overprint,
                 spot_registry=spot_registry,
                 blend_registry=blend_registry, image_ppi=image_ppi,
+                tags=None if marked else tags, parent=node.id,
             )
 
     c.restoreState()
+    if marked:
+        c.addLiteral("EMC")
 
 
-def draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources):
+def draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources, tags=None):
     """Standalone pages and imposed placements use the same paints and resources."""
     profile = gir.outputs.get("press") or next(iter(gir.outputs.values()), None)
     image_ppi = max(EFFECT_PPI, profile.minimum_effective_ppi if profile else DEFAULT_PRESS_PPI)
@@ -429,7 +437,7 @@ def draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources):
         for node in layer.nodes:
             _draw_node_pdf(c, node, gir.base_dir, trim_x, trim_top_y, layer.opacity, font_policy,
                            plates=gir.plates, alpha_shadings=resources.masks,
-                           spot_registry=resources.inks, blend_registry=resources.blends, image_ppi=image_ppi)
+                           spot_registry=resources.inks, blend_registry=resources.blends, image_ppi=image_ppi, tags=tags)
         c.restoreState()
 
 
@@ -440,10 +448,12 @@ def export_pdf(
     crop_marks: Optional[bool] = None,
     validator: Optional[str] = None,
     *, strict: bool = False, interactive: bool = False,
+    tagged=False, language="und", title=None, facing=False,
 ) -> Path:
     from ..icc import output_profile
     from ..preflight import enforce_output
     gir.page_at(0)
+    interactive = interactive or tagged
     if interactive and validator:
         raise GSLError([Diagnostic("GSL-EXP-002", "error", "Interactive PDF cannot use PDF/X validation")])
     if not interactive:
@@ -461,7 +471,8 @@ def export_pdf(
         font_policy = press_prof.font_policy if press_prof else "allow-fallback"
 
         margin_mm = 8.0 if use_crop_marks else 0.0
-        c = rl_canvas.Canvas(str(tmp_out), pdfVersion=(1, 4))
+        c = rl_canvas.Canvas(str(tmp_out), pdfVersion=(1, 7) if tagged or facing else (1, 4))
+        records = []
         c.setTitle(gir.id)
         c.setAuthor("GSL Compiler v0.5")
 
@@ -487,10 +498,16 @@ def export_pdf(
             bleed_h = mm_to_pt(page.trim_box.h_mm + 2 * bleed)
 
             resources = PageResources()
-            draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources)
+            tags = [] if tagged else None
+            records.append(tags)
+            draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources, tags)
 
             if use_crop_marks:
+                if tagged:
+                    c.addLiteral("/Artifact BMC")
                 _draw_crop_marks(c, trim_x, trim_y, trim_w, trim_h)
+                if tagged:
+                    c.addLiteral("EMC")
 
             page_box_specs.append(
                 (
@@ -515,6 +532,11 @@ def export_pdf(
 
         from .pdf_navigation import attach_navigation
         attach_navigation(writer, gir.pages, page_box_specs, interactive)
+        if facing:
+            writer.root_object[NameObject("/PageLayout")] = NameObject("/TwoPageRight")
+        if tagged:
+            from .pdf_tags import attach
+            attach(writer, records, language, title or gir.id)
         if not interactive:
             _attach_pdfx4_output_intent(writer, icc_path=icc_path)
 

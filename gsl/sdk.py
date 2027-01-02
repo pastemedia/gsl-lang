@@ -72,22 +72,24 @@ class GSLProject:
         return run_preflight(self.gir, **kwargs)
 
     def export_svg(self, out_path: str | Path, include_bleed: bool = False, page_index: int = 0,
-                   *, strict: bool = False) -> Path:
+                   *, strict: bool = False, facing: bool = False) -> Path:
         gir = self.compile(strict=True) if strict else self.gir
-        return export_svg(gir, out_path, page_index=page_index, include_bleed=include_bleed, strict=strict)
+        return export_svg(gir, out_path, page_index=page_index, include_bleed=include_bleed, strict=strict, facing=facing)
 
     def export_epub(self, out_path: str | Path, *, title: Optional[str] = None,
-                    language: str = "und", chapters: tuple[GSLProject, ...] = (), strict: bool = False) -> Path:
+                    language: str = "und", chapters: tuple[GSLProject, ...] = (), strict: bool = False, facing: bool = False) -> Path:
         from .exporters.epub_exporter import export_epub
         gir = self.compile(strict=True) if strict else self.gir
         others = [project.compile(strict=True) if strict else project.gir for project in chapters]
-        return export_epub(gir, out_path, title=title, language=language, chapters=others, strict=strict)
+        return export_epub(gir, out_path, title=title, language=language, chapters=others, strict=strict, facing=facing)
 
     def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None,
-                   *, validator: Optional[str] = None, strict: bool = False, interactive: bool = False) -> Path:
+                   *, validator: Optional[str] = None, strict: bool = False, interactive: bool = False,
+                   tagged: bool = False, language: str = "und", title: Optional[str] = None, facing: bool = False) -> Path:
         gir = self.compile(strict=True) if strict or validator else self.gir
         return export_pdf(gir, out_path, include_bleed=include_bleed, crop_marks=crop_marks,
-                          validator=validator, strict=strict, interactive=interactive)
+                          validator=validator, strict=strict, interactive=interactive,
+                          tagged=tagged, language=language, title=title, facing=facing)
 
     def render_png(self, out_path: str | Path, ppi: float = 300.0, include_bleed: bool = False,
                    page_index: int = 0, *, strict_codes: bool = False, verify_codes: bool = False,

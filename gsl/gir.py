@@ -141,6 +141,9 @@ class GIRNode:
     grayscale: bool = False
     blur_mm: float = 0.0
     clip_radius_mm: float = 0.0
+    alt: Optional[str] = None
+    cell: Optional[Tuple[int, int, int, int]] = None
+    reading_text: Optional[str] = None
     bookmark_level: int = 0
     href: str = ""
     link_page: int = 0
@@ -168,6 +171,10 @@ class GIRNode:
             "visible": self.visible,
             "overprint": self.overprint,
         }
+        for key in ("alt", "cell", "reading_text"):
+            value = getattr(self, key)
+            if value is not None:
+                d[key] = list(value) if key == "cell" else value
         if self.plate:
             d["plate"] = self.plate
         if abs(self.rotate_deg) > 1e-6:
@@ -262,6 +269,9 @@ class GIRNode:
         return cls(
             id=d["id"],
             kind=d["kind"],
+            alt=d.get("alt"),
+            cell=tuple(d["cell"]) if "cell" in d else None,
+            reading_text=d.get("reading_text"),
             x_mm=g["x_mm"],
             y_mm=g["y_mm"],
             w_mm=g["w_mm"],

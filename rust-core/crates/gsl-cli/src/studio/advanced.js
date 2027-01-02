@@ -170,7 +170,7 @@ const advanced = (() => {
         if (b.id) edits.push([b.name, b.nameEnd, remap.get(b.id)]);
         for (const [key, p] of Object.entries(b.props)) {
           const value = item.text.slice(p[1] - item.start, p[2] - item.start);
-          if (["next-frame", "page-ref", "title-ref"].includes(key) && remap.has(value))
+          if (["next-frame", "page-ref", "title-ref", "wrap-around"].includes(key) && remap.has(value))
             edits.push([p[1], p[2], remap.get(value)]);
           if (key === "href" && value.startsWith('"#') && remap.has(value.slice(2, -1)))
             edits.push([p[1], p[2], quote("#" + remap.get(value.slice(2, -1)))]);
@@ -361,8 +361,9 @@ const advanced = (() => {
     body.querySelector("textarea,input,select")?.focus();
   }
   const pathField = ["d", "SVG path", "textarea", "M 0 20 Q 12 0 24 20 L 0 20 Z"];
-  const tableFields = (data, count) => [
+  const tableFields = (data, count, merges = "") => [
     ["rows", "Rows (separate cells with |)", "textarea", data],
+    ["merges", "Merges (row column height width)", "text", merges],
     ["limit", "Body rows per page", "number", count, 1, 10000],
   ];
   const assetField = ["src", "Project image path", "text", ""];
@@ -388,7 +389,8 @@ const advanced = (() => {
     const size = "size: " + mm(w * 0.4, h * 0.2) + "; ";
     if (kind === "table")
       return options("New table", tableFields("Name | Count\nSample | 1", 3), (v) =>
-        add("size: " + mm(w * 0.6, h * 0.5) + "; rows-per-page: " + v.limit + "; rows: " + quote(v.rows) + ";"),
+        add("size: " + mm(w * 0.6, h * 0.5) + "; rows-per-page: " + v.limit + "; rows: " + quote(v.rows) + ";" +
+          (v.merges.trim() ? " merge-cells: " + quote(v.merges.trim()) + ";" : "")),
       );
     if (kind === "image")
       return options("Place image", [assetField], (v) =>
@@ -408,14 +410,20 @@ const advanced = (() => {
     requireThat(b && !locked(b), "Select an unlocked object.");
     if (b.kind === "table") {
       const rows = raw(b, "rows").slice(1, -1);
-      return options("Table settings", tableFields(rows, raw(b, "rows-per-page") || 3), (v) =>
-        commit([prop(b, "rows", quote(v.rows)), prop(b, "rows-per-page", v.limit)]),
+      return options("Table settings", tableFields(rows, raw(b, "rows-per-page") || 3, raw(b, "merge-cells").slice(1, -1)), (v) =>
+        commit([prop(b, "rows", quote(v.rows)), prop(b, "rows-per-page", v.limit),
+          prop(b, "merge-cells", v.merges.trim() ? quote(v.merges.trim()) : null)]),
       );
     }
     if (b.kind === "text") {
       const mode = raw(b, "paginate") === "true" ? "Automatic" : b.props["next-frame"] ? "Linked" : "Single";
       const target = raw(b, "next-frame");
+      const shapes = children(parent(b)).filter((s) => ["rect", "image", "ellipse", "circle"].includes(s.kind));
+      const measures = ["baseline-grid", "paragraph-gap", "first-line-indent", "wrap-gap"];
       const fields = [
+        ["alignment", "Paragraph alignment", ["", "left", "right", "center", "justify"], raw(b, "text-align")],
+        ["shape", "Wrap around", ["", ...shapes.map((s) => s.id)], raw(b, "wrap-around")],
+        ...measures.map((key) => [key, key + " (length)", "text", raw(b, key)]),
         ["classes", "Style classes", "text", raw(b, "class").replaceAll('"', "")],
         ["term", "Index term", "text", raw(b, "index-term").slice(1, -1)],
         ["mode", "Text flow", ["Single", "Automatic", "Linked"], mode],
@@ -425,7 +433,15 @@ const advanced = (() => {
       return options("Story settings", fields, (v) => {
         requireThat(v.mode !== "Linked" || v.next, "Choose a destination frame.");
         const changes = [];
+        for (const key of measures) {
+          const val = v[key].trim();
+          if (val === raw(b, key)) continue;
+          requireThat(!val || /^(?:\d+)(?:\.\d+)?(?:mm|cm|pt|in|px)$/.test(val), "Enter a length such as 5mm.");
+          changes.push(prop(b, key, val || null));
+        }
         for (const [key, val] of [
+          ["text-align", v.alignment || null],
+          ["wrap-around", v.shape || null],
           ["class", v.classes.trim() ? quote(v.classes.trim()) : null],
           ["index-term", v.term.trim() ? quote(v.term.trim()) : null],
           ["paginate", v.mode === "Automatic" ? "true" : null],
@@ -443,6 +459,7 @@ const advanced = (() => {
         adj = im.adjustments;
       const fields = [
         [...assetField.slice(0, 3), im.src],
+        ["alt", "Alternative text", "text", raw(b, "alt").slice(1, -1)],
         ["fit", "Fit", ["cover", "contain", "fill"], im.fit],
         [
           "crop-anchor",
@@ -474,7 +491,7 @@ const advanced = (() => {
               prop(
                 b,
                 k,
-                k === "src" ? asset(v[k]) : v[k] + (["clip-radius", "blur"].includes(k) ? "mm" : ""),
+                k === "src" ? asset(v[k]) : k === "alt" ? quote(v[k]) : v[k] + (["clip-radius", "blur"].includes(k) ? "mm" : ""),
               ),
             ),
         ),
@@ -759,8 +776,14 @@ const advanced = (() => {
     j.resizable = j.resizable.filter((id) => !fixed.has(id));
     message("");
     view();
-    for (const el of svg()?.querySelectorAll("[id]") || [])
-      if (index.get(el.id)?.kind === "text") el.style.pointerEvents = "bounding-box";
+    for (const el of svg()?.querySelectorAll("[id]") || []) {
+      const kind = index.get(el.id)?.kind;
+      if (kind === "text" || kind === "table") {
+        el.style.pointerEvents = "bounding-box";
+        // Generated runs and cells belong to one source object.
+        for (const part of el.querySelectorAll("[id]")) part.style.pointerEvents = "none";
+      }
+    }
     svg()?.addEventListener(
       "pointerdown",
       (e) => {

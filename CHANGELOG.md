@@ -1,6 +1,9 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added fixed-frame paragraph grids, indents, paragraph gaps, discretionary hyphens, justification and shape-aware wrapping in Rust and Python.
+- Added alternating binding offsets, facing PDF and EPUB layouts, paired SVG proofs and merged table cells.
+- Added tagged PDF export through Python with semantic structure, alternative text and annotation references. Studio now edits paragraph settings, cell merges and image descriptions.
 - Added shared artwork style rules in Rust and visual text class assignment in Studio.
 - Added optional Python preflight font and palette checks and a Rust publishing benchmark with repeatability checks.
 - Added paginated tables with repeating headers in Rust and Python and table editing in Rust Studio.

@@ -134,6 +134,18 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
         "rotate_deg":angle,"blend":get("blend").unwrap_or("normal"),"radius_mm":parse_one_mm(get("radius"),0.),
         "stroke_width_mm":parse_one_mm(get("stroke-width"),0.25),"to_mm":[tx,ty],
         "d":get("d").unwrap_or("").trim_matches('"'),"overprint":get("overprint")==Some("true")});
+    if let Some(alt) = get("alt") {
+        result["alt"] = json!(gsl_syntax::string_content(alt));
+    }
+    if let Some(text) = get("@reading") {
+        result["reading_text"] = json!(text);
+    }
+    if let Some(cell) = get("@cell") {
+        result["cell"] = json!(cell
+            .split_whitespace()
+            .filter_map(|v| v.parse::<usize>().ok())
+            .collect::<Vec<_>>());
+    }
     if let Some(clip) = get("@clip") {
         result["clip_d"] = json!(clip);
     }

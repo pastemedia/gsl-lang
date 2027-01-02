@@ -98,6 +98,16 @@ python3 -m gsl export examples/adaptive/reader.gsl --format pdf --interactive --
 
 Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnotes: true;` in a separate frame on each page with notes and `endnotes: true;` in a single frame for the document. See [notes and PDF links](spec/gsl-0.8.md#notes-and-pdf-links) for the syntax and print behavior.
 
+### Facing pages and accessible publishing
+
+Open [Spreads](examples/adaptive/spreads.gsl) in native Studio to edit a field guide with justified paragraphs, a baseline grid, shape-aware wrapping and merged table cells. Use **More options** on a story, table or image. See the [composition guide](spec/gsl-0.8.md#paragraph-composition-and-shape-wrapping) for supported frames and [tagged PDF](spec/gsl-0.8.md#tagged-pdf) for reading order and alternative text.
+
+```sh
+python3 -m gsl export examples/adaptive/spreads.gsl --format pdf --tagged --language en --title "Estuary field notes" --facing --out notes.pdf
+python3 -m gsl export examples/adaptive/spreads.gsl --format svg --page 1 --facing --out spread.svg
+python3 -m gsl export examples/adaptive/spreads.gsl --format epub --language en --facing --out notes.epub
+```
+
 ### Reference books and EPUB
 
 Use [shared artwork styles](examples/adaptive/styles.gsl) to set type, class and ID defaults. Assign text classes in Studio under **More options**.

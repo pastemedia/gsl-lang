@@ -70,6 +70,8 @@ impl Job<'_> {
         } else {
             None
         };
+        let facing = self.layout.is_none() && selected.is_none()
+            && self.doc.props.iter().any(|p| p.key == "binding-offset");
         let mut registry = press::Registry::default();
         if let Some(profiles) = self.profiles {
             managed::setup(
@@ -79,6 +81,7 @@ impl Job<'_> {
                 profiles,
                 self.gir["document"]["id"].as_str().unwrap_or("GSL"),
                 self.layout,
+                facing,
             );
             if let Some((intent, limit)) = self.conversion {
                 registry.conversion = Some(color::Conversion::new(profiles, intent, limit)?);
@@ -93,6 +96,9 @@ impl Job<'_> {
         } else {
             let mut cat = pdf.catalog(catalog);
             cat.pages(pages);
+            if facing {
+                cat.page_layout(pdf_writer::types::PageLayout::TwoPageRight);
+            }
             if let Some(root) = outlines {
                 cat.outlines(root);
             }

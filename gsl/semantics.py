@@ -443,6 +443,11 @@ class SemanticCompiler:
 
         gn = GIRNode(id=ast_node.name, kind=ast_node.kind, source_span=ast_node.span)
         self.layout_fields[id(gn)] = decls
+        if "alt" in decls:
+            values = decls["alt"].values
+            if len(values) != 1 or not isinstance(values[0], StringValue):
+                reject(gn, "Expected quoted alternative text")
+            gn.alt = values[0].value.strip()
 
         if "at" in decls:
             gn.x_mm, gn.y_mm = self.eval_length_pair_mm(decls["at"].values, decls["at"].span, ast_node.name)
@@ -575,7 +580,7 @@ class SemanticCompiler:
                 for line in rows_raw.replace("\\n", "\n").splitlines()
                 if line.strip()
             ]
-            if "rows-per-page" in decls and not parsed_rows:
+            if ("rows-per-page" in decls or "merge-cells" in decls) and not parsed_rows:
                 reject(gn, "Empty table")
             if parsed_rows:
                 n_rows = len(parsed_rows)
@@ -592,7 +597,9 @@ class SemanticCompiler:
                             or (n_rows - 1 + math.ceil((n_rows-1)/limit))*n_cols > 50000):
                         reject(gn, "Use a header and rectangular data rows within the table cell limit")
                     capacity = 1 + limit
-                    self.table_breaks[id(gn)] = (limit, n_cols)
+                    self.table_breaks[id(gn)] = limit
+                from .composition import merges
+                spans = merges(gn, decls.get("merge-cells"), parsed_rows, capacity - 1)
                 row_h = gn.h_mm / capacity
                 hdr_fill = self.eval_color(decls["header-fill"].values[0], ast_node.name) if "header-fill" in decls else GSLColor.from_hex("#1e3a8a")
                 hdr_color = self.eval_color(decls["header-color"].values[0], ast_node.name) if "header-color" in decls else GSLColor.from_named("white")
@@ -604,13 +611,16 @@ class SemanticCompiler:
                 ff = decls["font-family"].values[0].value if ("font-family" in decls and isinstance(decls["font-family"].values[0], StringValue)) else "Noto Sans"
                 fs_pt = self.eval_length_pt(decls["font-size"].values[0], ast_node.name) if "font-size" in decls else 9.0
 
-                if id(gn) in self.table_breaks and (pad_mm < 0 or col_w <= 2 * pad_mm or row_h < fs_pt * 25.4 / 72 * 1.15 + pad_mm):
+                if (id(gn) in self.table_breaks or spans) and (pad_mm < 0 or col_w <= 2 * pad_mm or row_h < fs_pt * 25.4 / 72 * 1.15 + pad_mm):
                     reject(gn, "Table cells are too small")
                 gn.kind = "group"
                 gn.fill = None
                 gn.stroke = None
                 for ri, row in enumerate(parsed_rows):
                     for ci in range(n_cols):
+                        rs, cs = spans.get((ri, ci), (1, 1))
+                        if not rs:
+                            continue
                         cell_txt = row[ci] if ci < len(row) else ""
                         cx = ci * col_w
                         cy = ri * row_h
@@ -621,22 +631,23 @@ class SemanticCompiler:
                             GIRNode(
                                 id=f"{ast_node.name}_r{ri}_c{ci}_bg",
                                 kind="rect",
-                                x_mm=cx, y_mm=cy, w_mm=col_w, h_mm=row_h,
+                                x_mm=cx, y_mm=cy, w_mm=col_w * cs, h_mm=row_h * rs,
                                 fill=bg, stroke=border_col, stroke_width_mm=border_w,
-                                opacity=1.0 if id(gn) in self.table_breaks else gn.opacity, source_span=ast_node.span,
+                                opacity=1.0 if id(gn) in self.table_breaks or spans else gn.opacity, source_span=ast_node.span,
                             )
                         )
                         tn = GIRNode(
                             id=f"{ast_node.name}_r{ri}_c{ci}_txt",
                             kind="text",
                             x_mm=cx + pad_mm,
-                            y_mm=cy + max(0.5, (row_h - fs_pt * 25.4 / 72.0) * 0.45),
-                            w_mm=max(1.0, col_w - 2 * pad_mm),
-                            h_mm=max(2.0, row_h - pad_mm),
+                            cell=(ri + 1, ci + 1, rs, cs),
+                            y_mm=cy + max(0.5, (row_h * rs - fs_pt * 25.4 / 72.0) * 0.45),
+                            w_mm=max(1.0, col_w * cs - 2 * pad_mm),
+                            h_mm=max(2.0, row_h * rs - pad_mm),
                             fill=fg, content=cell_txt,
                             font_family=ff, font_size_pt=fs_pt, font_weight=fw,
                             line_height=1.15, overflow="clip",
-                            opacity=1.0 if id(gn) in self.table_breaks else gn.opacity, source_span=ast_node.span,
+                            opacity=1.0 if id(gn) in self.table_breaks or spans else gn.opacity, source_span=ast_node.span,
                         )
                         self._layout_text_node(tn)
                         gn.children.append(tn)
@@ -692,6 +703,11 @@ class SemanticCompiler:
                 gn.text_columns = max(1, int(self.eval_number(decls["columns"].values[0], 1, 8, ast_node.name)))
             if "column-gap" in decls:
                 gn.column_gap_mm = self.eval_length_mm(decls["column-gap"].values[0], ast_node.name)
+            if ((gn.text_align == "justify" or {"baseline-grid", "wrap-around", "wrap-gap",
+                    "first-line-indent", "paragraph-gap"} & decls.keys())
+                    and {"paginate", "next-frame", "auto-height", "columns", "heading-level", "footnote",
+                         "endnote", "cite", "toc", "index-list", "bibliography"} & decls.keys()):
+                reject(gn, "Paragraph composition needs a plain fixed text frame")
             spans = [s for s in ast_node.body if isinstance(s, Node) and s.kind == "span"]
             if spans:
                 runs = []
@@ -1029,6 +1045,8 @@ class SemanticCompiler:
             )
 
         thread_frames(pages, self, keyword(doc_decls, "number-headings", "false", ("true", "false")) == "true")
+        from .composition import compose_pages
+        compose_pages(pages, self, doc_decls, GIRNode(id=doc_node.name, kind="document", source_span=doc_node.span))
         for page in pages:
             seen = set()
             for layer in page.layers:

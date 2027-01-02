@@ -84,7 +84,7 @@ def navigation(headings, pages, language):
     return html("Contents", language, body)
 
 
-def export_epub(gir, out_path, *, title=None, language="und", strict=False, chapters=()):
+def export_epub(gir, out_path, *, title=None, language="und", strict=False, chapters=(), facing=False):
     """Append independently compiled chapters, retaining each document's asset root."""
     documents = (gir, *chapters)
     for document in documents:
@@ -98,6 +98,9 @@ def export_epub(gir, out_path, *, title=None, language="und", strict=False, chap
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     sources = ",".join(f"{doc.id}:{doc.source_hash}" for doc in documents)
+    if facing:
+        sources += ":facing"
+    spread = '<meta property="rendition:spread">both</meta>' if facing else ""
     identifier = uuid5(NAMESPACE_URL, f"gsl:{sources}:{title}:{language}")
     try:
         modified = datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), timezone.utc) \
@@ -131,7 +134,9 @@ def export_epub(gir, out_path, *, title=None, language="und", strict=False, chap
                     write(f"book/p{i}.xhtml", content)
                     manifest.append(f'<item id="p{i}" href="p{i}.xhtml" '
                                     'media-type="application/xhtml+xml" properties="svg"/>')
-                    spine.append(f'<itemref idref="p{i}"/>')
+                    side = "right" if i % 2 else "left"
+                    position = f' properties="page-spread-{side}"' if facing else ""
+                    spine.append(f'<itemref idref="p{i}"{position}/>')
                     pages.append(page)
             write("book/nav.xhtml", navigation(headings, pages, language))
             write("book/package.opf", f"""<package xmlns="http://www.idpf.org/2007/opf" version="3.0"
@@ -140,7 +145,7 @@ unique-identifier="uid" xml:lang="{language}">
 <dc:identifier id="uid">urn:uuid:{identifier}</dc:identifier>
 <dc:title>{escape(title)}</dc:title><dc:language>{language}</dc:language>
 <meta property="dcterms:modified">{modified:%Y-%m-%dT%H:%M:%SZ}</meta>
-<meta property="rendition:layout">pre-paginated</meta>
+<meta property="rendition:layout">pre-paginated</meta>{spread}
 </metadata><manifest>{''.join(manifest)}</manifest><spine>{''.join(spine)}</spine></package>""")
         staged.replace(out)
     return out

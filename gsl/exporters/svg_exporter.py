@@ -204,27 +204,14 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
     return lines
 
 
-def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, include_bleed: bool = False,
-               *, strict: bool = False) -> Path:
-    page: GIRPage = gir.page_at(page_index)
-    if strict:
-        from ..preflight import enforce_output
-        enforce_output(gir, strict=True)
-    box = page.bleed_box if include_bleed else page.trim_box
-
+def _page_artwork(page, base_dir):
     layers = display_list(page)
     defs: List[str] = []
     for layer in layers:
         for node in layer.nodes:
             _collect_defs(node, defs)
 
-    lines: List[str] = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        f'<svg xmlns="http://www.w3.org/2000/svg" '
-        f'width="{box.w_mm:.4f}mm" height="{box.h_mm:.4f}mm" '
-        f'viewBox="{box.x_mm:.4f} {box.y_mm:.4f} {box.w_mm:.4f} {box.h_mm:.4f}" '
-        f'data-gsl-version="{escape(gir.gsl_version)}" data-gir-hash="{gir.source_hash[:16]}">',
-    ]
+    lines = []
     if defs:
         lines.append("  <defs>")
         lines.extend(defs)
@@ -234,9 +221,33 @@ def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, incl
         op = f' opacity="{layer.opacity:.4f}"' if layer.opacity < 1.0 else ""
         lines.append(f'  <g id="layer-{escape(layer.id)}"{op}>')
         for node in layer.nodes:
-            lines.extend(_render_node_svg(node, gir.base_dir, "    "))
+            lines.extend(_render_node_svg(node, base_dir, "    "))
         lines.append("  </g>")
 
+    return lines
+
+
+def export_svg(gir: GIRDocument, out_path: str | Path, page_index: int = 0, include_bleed: bool = False,
+               *, strict: bool = False, facing: bool = False) -> Path:
+    page: GIRPage = gir.page_at(page_index)
+    if strict:
+        from ..preflight import enforce_output
+        enforce_output(gir, strict=True)
+    if facing and page_index:
+        left = page_index if page_index % 2 else page_index - 1
+        pair = gir.pages[left:left + 2]
+        if len(pair) == 2:
+            return _spread(gir, out_path, pair, include_bleed)
+    box = page.bleed_box if include_bleed else page.trim_box
+
+    lines: List[str] = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" '
+        f'width="{box.w_mm:.4f}mm" height="{box.h_mm:.4f}mm" '
+        f'viewBox="{box.x_mm:.4f} {box.y_mm:.4f} {box.w_mm:.4f} {box.h_mm:.4f}" '
+        f'data-gsl-version="{escape(gir.gsl_version)}" data-gir-hash="{gir.source_hash[:16]}">',
+    ]
+    lines.extend(_page_artwork(page, gir.base_dir))
     lines.append("</svg>\n")
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -254,3 +265,30 @@ def export_svg_string(gir: GIRDocument, page_index: int = 0, include_bleed: bool
         return tmp.read_text(encoding="utf-8")
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _spread(gir, out_path, pages, bleed):
+    """Isolate each page's definitions and clip artwork at the page boundary."""
+    from dataclasses import replace
+
+    def prefixed(node, prefix):
+        return replace(node, id=prefix + node.id,
+                       children=[prefixed(child, prefix) for child in node.children])
+
+    boxes = [page.bleed_box if bleed else page.trim_box for page in pages]
+    width = sum(b.w_mm for b in boxes)
+    height = max(b.h_mm for b in boxes)
+    lines = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.4f}mm" height="{height:.4f}mm" '
+             f'viewBox="0 0 {width:.4f} {height:.4f}">']
+    x = 0.
+    for page, box, prefix in zip(pages, boxes, ("left-", "right-")):
+        layers = [replace(layer, id=prefix + layer.id, nodes=[prefixed(n, prefix) for n in layer.nodes])
+                  for layer in page.layers]
+        inner = "\n".join(_page_artwork(replace(page, layers=layers), gir.base_dir))
+        lines.append(f'<svg x="{x:.4f}" width="{box.w_mm:.4f}" height="{box.h_mm:.4f}" overflow="hidden" '
+                     f'viewBox="{box.x_mm:.4f} {box.y_mm:.4f} {box.w_mm:.4f} {box.h_mm:.4f}">{inner}</svg>')
+        x += box.w_mm
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines + ["</svg>"]), encoding="utf-8")
+    return out

@@ -189,13 +189,49 @@ Use `class: "title accent";` to apply several classes. Their order in the string
 
 Rust applies these rules to artwork, including nested objects. Use explicit declarations for document, page and layer properties. The selectors are single names. Compound CSS selectors and rich text spans are outside this syntax.
 
+## Paragraph composition and shape wrapping
+
+Open [Spreads](../examples/adaptive/spreads.gsl) in native Studio. Select the story on the second page and choose **More options**. Rust and Python compose plain fixed text frames using the dimensions of the resolved artwork.
+
+```gsl
+circle pool { at: 85mm 48mm; radius: 15mm; fill: #125c54; }
+text story {
+  at: 10mm 30mm; size: 100mm 60mm; font-size: 11pt;
+  baseline-grid: 6mm; first-line-indent: 4mm; paragraph-gap: 5mm;
+  text-align: justify; wrap-around: pool; wrap-gap: 3mm;
+  content: "The first islands of mud appear as the tide falls.
+Small birds trace the changing edge of the water.";
+}
+```
+
+- The baseline grid starts in the frame. The step must fit at least one em. Paragraph gaps round up to a whole grid step. Without a grid, line spacing comes from `line-height`.
+- Each newline starts a paragraph. The first-line indent applies to each paragraph. Justification distributes spare width across word spaces except on the last line or a single-word line. Use a Unicode soft hyphen (U+00AD) inside a word to permit a break. A visible hyphen appears only at a chosen break. These controls use whitespace-delimited words and suit left-to-right prose.
+- Reference one unrotated sibling circle, ellipse, rectangle or image by ID. The compiler tests the full line band against the shape plus `wrap-gap`, chooses the wider side and skips obstructed lines. Images use their rectangular bounds. A fully blocked or overflowing frame raises a diagnostic.
+- Use plain, unrotated, fixed-size frames. Keep linked or automatically paginated stories, multi-column frames, inline spans and generated navigation fields separate. The compiler emits a group with positioned runs and preserves the reading text in GIR. Font metrics can differ slightly between platforms.
+
+## Facing pages
+
+Set `binding-offset: 3mm;` on the document to move artwork away from the spine. After pagination, page 1 shifts right, page 2 left and so on. Leave enough room at the outside edge. Trim and bleed boxes keep their original dimensions.
+
+The Python CLI accepts `--facing` and the SDK accepts `facing=True` for PDF, SVG and EPUB. In PDF this requests a two-page view with a right-hand cover. Viewers can override that preference. The native Rust PDF exporter sets the same preference on a full document with `binding-offset`. In fixed-layout EPUB the spine specifies right and left pages. SVG produces a side-by-side proof of the pair containing the zero-based `--page` index. The cover and a final unpaired page remain single. Print imposition is a separate operation.
+
+## Tagged PDF
+
+Use `python3 -m gsl export book.gsl --format pdf --tagged --language en --title "Field notes" --out book.pdf` or `project.export_pdf("book.pdf", tagged=True, language="en")`. The Python exporter also accepts native Rust GIR as input. This interactive mode omits PDF/X metadata and rejects a PDF/X validator.
+
+Place objects in the intended reading order within visible layers. Use `heading-level` for headings, and supply a meaningful `alt` string for each informative graphic. Images and machine-readable codes require an explicit description or `alt: "";` to mark them decorative. Shapes without descriptions and crop marks are artifacts. The document includes page sections, paragraphs, headings, linked annotations, figures, table rows and cells with header scope and span attributes. The title defaults to the document ID.
+
+Inspect the structure and verify reading order, descriptions, contrast and keyboard navigation in the target reader. Tagged output alone does not certify PDF/UA conformance.
+
 ## Tables with repeated headers
 
 Open [Table](../examples/adaptive/table.gsl) in Rust Studio or choose **+ Artwork → table**. Use **More options** to edit the rows and the number of body rows per page.
 
 A named top-level `table` with `rows-per-page: 3;` reserves four equal-height rows in its frame. The first row of `rows` is a header. Each continuation repeats it and adds up to three body rows. A partial final page retains the same row height. Alternating row colors continue across page breaks. Page numbers and running headers follow the expanded page count.
 
-Use one line per row and separate cells with `|`. Supply at least one body row and the same number of cells in every row. Columns have equal width. Allow room for padding and text. Long text clips within the cell. Rows cannot split or merge. Only one object per source page may generate continuations. The body limit is 1–10,000 per page and the expanded table may contain up to 50,000 cells including repeated headers.
+Use one line per row and separate cells with `|`. Supply at least one body row and the same number of cells in every row. Columns have equal width. Allow room for padding and text. Long text clips within the cell. Rows cannot split across pages. Only one object per source page may generate continuations. The body limit is 1–10,000 per page and the expanded table may contain up to 50,000 cells including repeated headers.
+
+Set `merge-cells: "1 2 1 2; 2 1 2 1";` to combine the second and third header cells, then combine the first column of the first two body rows. Each record gives the one-based row and column followed by the row and column spans. Count the header as row 1. Keep the text in the upper-left cell and leave covered cells empty, retaining their separators. The compiler rejects overlaps, out-of-bounds spans and merges across a header or page boundary. A merged header repeats on every continuation.
 
 ## Numbered chapters, indexes and bibliography
 

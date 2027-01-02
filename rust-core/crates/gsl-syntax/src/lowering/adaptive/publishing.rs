@@ -1,5 +1,6 @@
 //! Measure in a 128-unit em, matching the SVG outline renderer. Line offsets
 //! are UTF-8 byte indices into the original story, including paragraph breaks.
+mod composition;
 mod contents;
 pub(super) mod navigation;
 mod notes;
@@ -418,6 +419,13 @@ impl Composer {
                     }
                 };
                 for n in &mut layer.nodes {
+                    if n.kind == "table"
+                        && get(&n.props, "merge-cells").is_some()
+                        && get(&n.props, "rows-per-page").is_none()
+                    {
+                        *n = tables::split(n, "")?.remove(0);
+                        continue;
+                    }
                     if let Some(raw) = get(&n.props, "rows-per-page") {
                         if found
                             || layer.is_plate
@@ -494,6 +502,7 @@ impl Composer {
     }
 
     pub(super) fn stories(&mut self, doc: &mut DocumentAst) -> Result<(), String> {
+        self.paragraphs(doc)?;
         navigation::number_headings(doc)?;
         notes::resolve(doc)?;
         self.paginate(doc)?;
@@ -570,7 +579,7 @@ impl Composer {
         for n in frames.into_values() {
             self.finish(n)?
         }
-        Ok(())
+        composition::binding(doc)
     }
     fn finish(&mut self, n: &mut NodeAst) -> Result<(), String> {
         let [w, h] = dimensions(n)?;
@@ -677,6 +686,65 @@ mod tests {
             "size:20mm 6mm;orphans:2;content:\"Many words in a small frame\";",
         ] {
             assert!(compile(&format!("text story {{paginate:true;{fields}}}")).is_err());
+        }
+    }
+
+    #[test]
+    fn discretionary_breaks_preserve_reading_text() {
+        let doc =
+            compile("text t { size:14mm 35mm; baseline-grid:6mm; content:\"sea\u{ad}shore\"; }")
+                .unwrap();
+        let n = &doc.pages[0].layers[0].nodes[0];
+        assert_eq!(get(&n.props, "@reading"), Some("seashore"));
+        assert_eq!(
+            n.children.iter().map(content).collect::<Vec<_>>(),
+            ["sea-", "shore"]
+        );
+    }
+
+    #[test]
+    fn reject_invalid_paragraph_settings() {
+        for setting in [
+            "baseline-grid:0mm",
+            "first-line-indent:60mm",
+            "wrap-around:unknown",
+            "wrap-gap:1mm",
+            "paragraph-gap:-1mm",
+            "text-align:justify;paginate:true",
+        ] {
+            assert!(compile(&format!(
+                "text a {{size:60mm 20mm;content:\"test\";{setting};}}"
+            ))
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn merged_headers_repeat_and_spans_cannot_hide_cells() {
+        let table = |span: &str| {
+            compile(&format!(
+                r#"table t {{ size:90mm 45mm; rows-per-page:2;
+            rows:"Site|
+A|1
+|2
+B|3"; merge-cells:"{span}"; }}"#
+            ))
+        };
+        let d = table("1 1 1 2; 2 1 2 1").unwrap();
+        assert_eq!(d.pages.len(), 2);
+        for p in d.pages {
+            let header = &p.layers[0].nodes[0].children[0];
+            assert_eq!(dimensions(header).unwrap(), [90., 15.]);
+        }
+        for bad in [
+            "1 1 2 1",
+            "2 1 1 2",
+            "3 1 2 1",
+            "1 1 1 3",
+            "1 1 1 2;1 1 1 2",
+            "0 1 2 1",
+        ] {
+            assert!(table(bad).is_err(), "{bad}");
         }
     }
 

@@ -16,6 +16,7 @@ pub(super) fn setup(
     profiles: &Profiles,
     title: &str,
     layout: Option<&super::impose::Plan>,
+    facing: bool,
 ) {
     let output = profiles.output.as_ref().map(|(bytes, name)| {
         let r = alloc.bump();
@@ -62,6 +63,9 @@ pub(super) fn setup(
     });
     let mut cat = pdf.catalog(catalog);
     cat.pages(pages);
+    if facing {
+        cat.page_layout(pdf_writer::types::PageLayout::TwoPageRight);
+    }
     if let Some(root) = outlines {
         cat.outlines(root);
     }

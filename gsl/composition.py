@@ -1,0 +1,189 @@
+"""Fixed-frame paragraph composition and table spans in millimetres."""
+from dataclasses import replace
+from functools import lru_cache
+import math
+import re
+
+from .ast_nodes import IdentValue, StringValue
+from .publishing import line_mm, reject
+from .typography import layout
+
+
+def merges(node, declaration, rows, limit):
+    if not declaration:
+        return {}
+    if (len(declaration.values) != 1 or not isinstance(declaration.values[0], StringValue)
+            or limit < 1 or any(len(row) != len(rows[0]) for row in rows)
+            or len(rows) * len(rows[0]) > 50000):
+        reject(node, "Merged cells require a quoted span list and rectangular table with body rows")
+    spans = {}
+    for spec in declaration.values[0].value.split(";"):
+        parts = spec.split()
+        if len(parts) != 4 or not all(re.fullmatch("[1-9][0-9]{0,5}", p) for p in parts):
+            reject(node, "Expected row column row-span column-span")
+        row, col, rs, cs = map(int, parts)
+        row -= 1
+        col -= 1
+        if (rs * cs == 1 or row + rs > len(rows) or col + cs > len(rows[0])
+                or (row - 1) // limit != (row + rs - 2) // limit):
+            reject(node, "Merge exceeds table, header or page bounds")
+        for r in range(row, row + rs):
+            for c in range(col, col + cs):
+                anchor = (r, c) == (row, col)
+                if (r, c) in spans or (not anchor and rows[r][c]):
+                    reject(node, "Overlapping merge or nonempty covered cell")
+                spans[r, c] = (rs, cs) if anchor else (0, 0)
+    return spans
+
+
+def interval(frame, shape, y, height, gap):
+    """Choose the wider continuous interval clear of the entire line band."""
+    if shape is None:
+        return 0., frame.w_mm
+    if shape.kind == "circle":
+        x, cy = shape.x_mm, shape.y_mm
+        rx = ry = shape.radius_mm
+    else:
+        rx, ry = shape.w_mm / 2, shape.h_mm / 2
+        x, cy = shape.x_mm + rx, shape.y_mm + ry
+    if min(rx, ry) <= 0:
+        reject(frame, "Empty wrap shape")
+    cy -= frame.y_mm
+    x -= frame.x_mm
+    distance = max(0., y - cy - gap, cy - y - height - gap)
+    if distance >= ry:
+        return 0., frame.w_mm
+    if shape.kind in ("circle", "ellipse"):
+        rx *= math.sqrt(1 - (distance / ry) ** 2)
+    left = min(frame.w_mm, x - rx - gap)
+    right = max(0., x + rx + gap)
+    return (0., left) if left >= frame.w_mm - right else (right, frame.w_mm - right)
+
+
+def length(compiler, node, fields, name, default=0.):
+    if name not in fields:
+        return default
+    values = fields[name].values
+    if len(values) != 1:
+        reject(node, f"Expected one length for {name}")
+    value = compiler.eval_length_mm(values[0], node.id)
+    if not math.isfinite(value) or value < 0:
+        reject(node, f"Expected nonnegative {name}")
+    return value
+
+
+def compose(frame, compiler, fields, siblings):
+    if (frame.kind != "text" or frame.w_mm <= 0 or frame.h_mm <= 0 or frame.rotate_deg
+            or frame.href or frame.link_page or frame.line_links or frame.bookmark_level
+            or {"next-frame", "paginate", "auto-height", "columns", "page-number"} & fields.keys()):
+        reject(frame, "Paragraph composition needs a plain, fixed, unrotated text frame")
+    shape = None
+    if "wrap-around" in fields:
+        values = fields["wrap-around"].values
+        if len(values) == 1 and isinstance(values[0], IdentValue):
+            shape = siblings.get(values[0].name)
+        if not shape or shape.kind not in ("circle", "ellipse", "rect", "image") or shape.rotate_deg:
+            reject(frame, "Expected an unrotated sibling circle, ellipse, rectangle or image")
+    elif "wrap-gap" in fields:
+        reject(frame, "wrap-gap needs wrap-around")
+    gap = length(compiler, frame, fields, "wrap-gap")
+    indent = length(compiler, frame, fields, "first-line-indent")
+    paragraph = length(compiler, frame, fields, "paragraph-gap")
+    step = length(compiler, frame, fields, "baseline-grid", line_mm(frame))
+    em = frame.font_size_pt * 25.4 / 72
+    if step < em or step <= 0 or indent >= frame.w_mm:
+        reject(frame, "Baseline interval must fit one em and indent must fit the frame")
+    if "baseline-grid" in fields:
+        paragraph = math.ceil(paragraph / step - 1e-9) * step
+
+    @lru_cache(maxsize=4096)
+    def width(word):
+        return layout(frame, word)[1].get_size()[0] * em / 131072
+
+    space = width(" ")
+    children = []
+    y = 0.
+    for para in frame.content.split("\n"):
+        words = para.split()
+        start = 0
+        if not words:
+            y += step
+        while start < len(words):
+            if y + step > frame.h_mm + 1e-7 or y / step > 50000:
+                reject(frame, "Composed text exceeds its frame or fragment limit")
+            x, available = interval(frame, shape, y, step, gap)
+            if not start:
+                x += indent
+                available -= indent
+            end = start
+            used = 0.
+            while end < len(words):
+                word = words[end]
+                clean = word.replace("\u00ad", "")
+                before = space if end > start else 0.
+                advance = width(clean) + before
+                if used + advance > available + 1e-7:
+                    # The last discretionary break that fits consumes this line.
+                    for position in reversed([i for i, c in enumerate(word) if c == "\u00ad"]):
+                        prefix = word[:position].replace("\u00ad", "") + "-"
+                        suffix = word[position+1:]
+                        if prefix != "-" and suffix and used + before + width(prefix) <= available:
+                            words[end:end+1] = [prefix, suffix]
+                            used += before + width(prefix)
+                            end += 1
+                            break
+                    break
+                words[end] = clean
+                used += advance
+                end += 1
+            if end == start:
+                if available >= frame.w_mm - (0 if start else indent) - 1e-7:
+                    reject(frame, "Word wider than the text frame")
+                y += step
+                continue
+            justify = frame.text_align == "justify" and end < len(words) and end - start > 1
+            extra = (available - used) / (end - start - 1) if justify else 0.
+            x += (available - used) * {"center": .5, "right": 1}.get(frame.text_align, 0)
+            for word in (words[start:end] if justify else [" ".join(words[start:end])]):
+                if len(children) >= 50000:
+                    reject(frame, "Too many paragraph fragments")
+                w = width(word) if justify else used
+                child = replace(frame, id=f"{frame.id}__run{len(children)+1}", x_mm=x, y_mm=y,
+                                w_mm=w, h_mm=step, content=word, wrapped_lines=[word],
+                                text_align="left", line_height=step / em, opacity=1., blend="normal",
+                                overflowed=False, overflow="visible", children=[])
+                children.append(child)
+                x += w + extra + space
+            start = end
+            y += step
+        if y > frame.h_mm + 1e-7:
+            reject(frame, "Paragraph exceeds its frame")
+        y += paragraph
+    frame.kind = "group"
+    frame.reading_text = frame.content.replace("\u00ad", "")
+    frame.children = children
+    frame.fill = None
+    frame.overflowed = False
+
+
+def compose_pages(pages, compiler, doc, document):
+    offset = length(compiler, document, doc, "binding-offset")
+
+    def visit(nodes):
+        siblings = {n.id: n for n in nodes}
+        for n in nodes:
+            fields = compiler.layout_fields.get(id(n), {})
+            if ({"first-line-indent", "baseline-grid", "paragraph-gap", "wrap-around", "wrap-gap"}
+                    & fields.keys() or n.text_align == "justify"):
+                compose(n, compiler, fields, siblings)
+            elif n.children:
+                visit(n.children)
+
+    for i, page in enumerate(pages):
+        for layer in page.layers:
+            visit(layer.nodes)
+            if offset:
+                for n in layer.nodes:
+                    n.x_mm += -offset if i % 2 else offset
+                    if n.kind == "line":
+                        n.to_x_mm += -offset if i % 2 else offset

@@ -15,21 +15,64 @@ fn cell(id: String, kind: &str, x: f64, y: f64, w: f64, h: f64, fill: &str) -> N
 }
 
 pub(super) fn split(table: &NodeAst, raw: &str) -> Result<Vec<NodeAst>, String> {
-    let limit = raw
-        .parse::<usize>()
-        .ok()
-        .filter(|n| (1..=10000).contains(n))
-        .ok_or("Expected rows-per-page from 1 to 10000")?;
     let prop = |k| get(&table.props, k);
     let rows = crate::string_content(prop("rows").ok_or("Expected rows")?).replace("\\n", "\n");
     let rows: Vec<_> = rows.lines().filter(|s| !s.trim().is_empty()).collect();
     let (header, body) = rows.split_first().ok_or("Empty table")?;
+    let limit = if raw.is_empty() {
+        body.len()
+    } else {
+        raw.parse::<usize>()
+            .ok()
+            .filter(|n| (1..=10000).contains(n))
+            .ok_or("Expected rows-per-page from 1 to 10000")?
+    };
     let cols = header.split('|').count();
     if body.is_empty()
         || rows.iter().any(|r| r.split('|').count() != cols)
         || (body.len() + body.len().div_ceil(limit)) * cols > 50000
     {
         return Err("Use a header and rectangular data rows within the table cell limit".into());
+    }
+    let mut cells = vec![(1, 1); rows.len() * cols];
+    if let Some(raw) = prop("merge-cells") {
+        let data: Vec<Vec<_>> = rows.iter().map(|s| s.split('|').collect()).collect();
+        if !raw.starts_with('"') || !raw.ends_with('"') {
+            return Err("Expected quoted cell merges".into());
+        }
+        for spec in crate::string_content(raw).split(';') {
+            let numbers = spec
+                .split_whitespace()
+                .map(|s| {
+                    s.parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=50000).contains(n) && !s.starts_with(['0', '+']))
+                        .ok_or("Expected positive cell coordinates")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let [row, col, rs, cs] = *numbers.as_slice() else {
+                return Err("Expected row column row-span column-span".into());
+            };
+            let (r, c) = (row - 1, col - 1);
+            if r + rs > rows.len()
+                || c + cs > cols
+                || (rs == 1 && cs == 1)
+                || (r == 0 && rs > 1)
+                || (r > 0 && (r - 1) / limit != (r + rs - 2) / limit)
+            {
+                return Err("Merge exceeds table, header or page bounds".into());
+            }
+            for (i, line) in data.iter().enumerate().skip(r).take(rs) {
+                for (j, value) in line.iter().enumerate().skip(c).take(cs) {
+                    let slot = &mut cells[i * cols + j];
+                    let anchor = (i, j) == (r, c);
+                    if *slot != (1, 1) || (!anchor && !value.trim().is_empty()) {
+                        return Err("Overlapping merge or nonempty covered cell".into());
+                    }
+                    *slot = if anchor { (rs, cs) } else { (0, 0) };
+                }
+            }
+        }
     }
     let [width, height] = dimensions(table)?;
     let cw = width / cols as f64;
@@ -76,9 +119,15 @@ pub(super) fn split(table: &NodeAst, raw: &str) -> Result<Vec<NodeAst>, String> 
                 prop("fill").unwrap_or("#000000")
             };
             for (j, value) in row.split('|').enumerate() {
+                let source = if i == 0 { 0 } else { part * limit + i };
+                let (rs, cs) = cells[source * cols + j];
+                if rs == 0 {
+                    continue;
+                }
+                let (width, height) = (cw * cs as f64, rh * rs as f64);
                 let id = format!("{}_r{i}_c{j}", group.id);
                 let (x, y) = (j as f64 * cw, i as f64 * rh);
-                let mut rect = cell(format!("{id}_bg"), "rect", x, y, cw, rh, bg);
+                let mut rect = cell(format!("{id}_bg"), "rect", x, y, width, height, bg);
                 set(
                     &mut rect.props,
                     "stroke",
@@ -93,10 +142,15 @@ pub(super) fn split(table: &NodeAst, raw: &str) -> Result<Vec<NodeAst>, String> 
                     format!("{id}_txt"),
                     "text",
                     x + pad,
-                    y + ((rh - font) * 0.45).max(0.5),
-                    cw - 2. * pad,
-                    rh - pad,
+                    y + ((height - font) * 0.45).max(0.5),
+                    width - 2. * pad,
+                    height - pad,
                     fg,
+                );
+                set(
+                    &mut text.props,
+                    "@cell",
+                    format!("{} {} {rs} {cs}", i + 1, j + 1),
                 );
                 for (k, v) in [
                     (

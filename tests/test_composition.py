@@ -1,0 +1,126 @@
+from pathlib import Path
+import re
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+from pypdf import PdfReader
+
+from gsl.diagnostics import GSLError
+from gsl.gir import GIRDocument
+from gsl.sdk import GSLProject
+
+BOOK = Path(__file__).resolve().parents[1] / "examples/adaptive/spreads.gsl"
+
+
+def project(body):
+    return GSLProject("@version 0.8; document d { size:120mm 100mm; page p {" + body + "} }")
+
+
+class CompositionTests(unittest.TestCase):
+    def test_grid_clearance_and_paragraphs(self):
+        doc = GSLProject.open(BOOK).compile(True)
+        self.assertEqual([p.layers[0].nodes[0].x_mm for p in doc.pages], [13, 10, 13])
+        _, pool, story = doc.pages[1].layers[0].nodes
+        self.assertEqual(story.children[0].x_mm, 4)
+        self.assertEqual(" ".join(n.content for n in story.children), story.reading_text.replace("\n", " "))
+        for run in story.children:
+            self.assertEqual(run.y_mm % 6, 0)
+            x = story.x_mm + run.x_mm
+            y = story.y_mm + run.y_mm
+            dx = max(0, x - pool.x_mm, pool.x_mm - x - run.w_mm)
+            dy = max(0, y - pool.y_mm, pool.y_mm - y - run.h_mm)
+            self.assertGreaterEqual(dx*dx + dy*dy, (pool.radius_mm + 3)**2 - 1e-6)
+        second = next(i for i, n in enumerate(story.children) if n.content.startswith("By"))
+        self.assertEqual(story.children[second].x_mm, 4)
+        self.assertEqual(story.children[second].y_mm - story.children[second - 1].y_mm, 12)
+
+    def test_discretionary_hyphen(self):
+        for width, lines in [(14, ["sea-", "shore"]), (60, ["seashore"])]:
+            doc = project(f'text t {{ size:{width}mm 35mm; baseline-grid:6mm; content:"sea\u00adshore"; }}').compile(True)
+            story = doc.pages[0].layers[0].nodes[0]
+            self.assertEqual(story.reading_text, "seashore")
+            self.assertEqual([run.content for run in story.children], lines)
+
+    def test_shape_on_left_and_exclusion_errors(self):
+        body = 'text t { size:80mm 60mm; wrap-around:s; wrap-gap:2mm; content:"Words go here"; }'
+        for shape in ("rect", "ellipse"):
+            node = project(body + shape + ' s { size:20mm 20mm; }').compile(True).pages[0].layers[0].nodes[0]
+            self.assertGreater(node.children[0].x_mm, 20)
+        for invalid in ("wrap-around:missing", "wrap-gap:2mm", "first-line-indent:90mm",
+                        "paragraph-gap:-1mm", "baseline-grid:0mm", "baseline-grid:90mm"):
+            with self.subTest(invalid=invalid), self.assertRaises(GSLError):
+                project('text a { size:80mm 10mm; content:"Two words"; ' + invalid + '; }').compile(True)
+
+    def test_repeated_header_and_partial_page(self):
+        table = 'table t { size:90mm 45mm; rows-per-page:2; rows:"Site|\nA|1\n|2\nB|3"; '
+        doc = project(table + 'merge-cells:"1 1 1 2; 2 1 2 1"; }').compile(True)
+        a, b = [p.layers[0].nodes[0] for p in doc.pages]
+        self.assertEqual([a.h_mm, b.h_mm], [45, 30])
+        self.assertEqual([a.children[0].w_mm, b.children[0].w_mm], [90, 90])
+        self.assertEqual(a.children[2].h_mm, 30)
+        self.assertEqual(b.children[-1].cell, (2, 2, 1, 1))
+        for wrong in ("1 1 2 1", "2 1 1 2", "3 1 2 1", "1 1 1 3", "1 1 1 2;1 1 1 2", "0 1 2 1"):
+            with self.subTest(wrong=wrong), self.assertRaises(GSLError):
+                project(table + f'merge-cells:"{wrong}"; }}').compile(True)
+
+    def test_spread_exports(self):
+        book = GSLProject.open(BOOK)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "proof.svg"
+            for page in (1, 2):
+                book.export_svg(path, page_index=page, facing=True)
+                svg = ET.parse(path).getroot()
+                self.assertEqual(svg.get("width"), "260.0000mm")
+                ids = [n.get("id") for n in svg.iter() if n.get("id")]
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertIn("right-survey", ids)
+            book.export_svg(path, page_index=0, facing=True)
+            self.assertEqual(ET.parse(path).getroot().get("width"), "130.0000mm")
+            epub = book.export_epub(path.with_suffix(".epub"), language="en", facing=True)
+            with ZipFile(epub) as archive:
+                opf = archive.read("book/package.opf")
+                self.assertEqual(re.findall(b"page-spread-([a-z]+)", opf), [b"right", b"left", b"right"])
+
+    def test_tagged_structure(self):
+        book = GSLProject.open(BOOK)
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = book.export_pdf(Path(tmp)/"proof.pdf", tagged=True, facing=True, language="en-GB", title="Survey")
+            reader = PdfReader(pdf)
+            root = reader.trailer["/Root"]
+            self.assertEqual(reader.metadata.title, "Survey")
+            self.assertEqual(reader.page_layout, "/TwoPageRight")
+            self.assertEqual(root["/Lang"], "en-GB")
+            self.assertTrue(root["/MarkInfo"]["/Marked"])
+            tree = root["/StructTreeRoot"]
+            nums = tree["/ParentTree"]["/Nums"]
+            parents = dict(zip(nums[::2], nums[1::2]))
+            for i, page in enumerate(reader.pages):
+                self.assertEqual(page["/StructParents"], i)
+                data = page.get_contents().get_data()
+                self.assertEqual(data.count(b" BDC") + data.count(b" BMC"), data.count(b"EMC"))
+                self.assertEqual([int(x) for x in re.findall(rb"/MCID (\d+)", data)], list(range(len(parents[i]))))
+                for j, ref in enumerate(parents[i]):
+                    self.assertEqual(ref.get_object()["/K"][0], j)
+            self.assertEqual(parents[0][0].get_object()["/S"], "/H1")
+            link = reader.pages[0]["/Annots"][0].get_object()
+            self.assertEqual(parents[link["/StructParent"]].get_object()["/S"], "/Link")
+            self.assertEqual(parents[1][1].get_object()["/Alt"], "A round tidal pool")
+            self.assertIn("As the tide falls", parents[1][2].get_object()["/ActualText"])
+            self.assertEqual(parents[2][2].get_object()["/A"]["/ColSpan"], 2)
+            self.assertEqual(parents[2][3].get_object()["/A"]["/RowSpan"], 2)
+            restored = GIRDocument.from_json(book.gir.to_json())
+            self.assertEqual(restored.pages[1].layers[0].nodes[1].alt, "A round tidal pool")
+
+    def test_tagged_failure_preserves_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "book.pdf"
+            out.write_bytes(b"original")
+            for kwargs in ({}, {"language": "en", "validator": "missing"}):
+                with self.assertRaises(GSLError):
+                    GSLProject.open(BOOK).export_pdf(out, tagged=True, **kwargs)
+                self.assertEqual(out.read_bytes(), b"original")
+            with self.assertRaises(GSLError):
+                project('qrcode qr { size:30mm 30mm; data:"Hello"; }').export_pdf(out, tagged=True, language="en")
+            self.assertEqual(out.read_bytes(), b"original")
