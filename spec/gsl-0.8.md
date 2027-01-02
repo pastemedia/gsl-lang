@@ -421,6 +421,14 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
 
+### Browse pages and find overflowing text
+
+In native Studio, open [Spreads](../examples/adaptive/spreads.gsl) and choose **Browse pages**. The thumbnail grid shows up to eight pages at a time in reading order. Each card identifies an authored page or a generated page, including continuations created by pagination. **Facing pages** shows the cover alone, then pairs pages 2 and 3, 4 and 5, and so on. A final unpaired page appears alone. These previews use the active variant and animation time. They leave print imposition and export settings unchanged.
+
+Use Left and Right to focus a page, Page Up and Page Down to browse groups, or Home and End to jump to the first or last page. Click a card or press Enter to open it on the canvas. Escape returns to the previous view. Edit the original story to change text on a generated page.
+
+After each successful compile, **Text overflow** lists visible text frames that exceed their height anywhere in the document. Select an entry to open its page and inspect the named frame. The list and page badges use the same height check as print preflight (`GSL-PRE-020`). They clear when the text fits. A frame with `overflow: error;` can stop compilation before Studio generates the preview.
+
 ### Arrange and edit artwork
 
 In the native Studio preview, select an object and Shift-click its siblings, or use **Add to selection** before choosing another entry in **Layers**. The blue outlines show the selection.

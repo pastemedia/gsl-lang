@@ -1599,6 +1599,16 @@ class NativeInterop(unittest.TestCase):
                 config = json.loads(request("/api/studio"))
                 self.assertEqual(config["examples"][config["initial"]], source)
                 payload = {"source": source}
+                thumbnails = json.loads(request("/api/pages", dict(payload, page=0, facing=False)))
+                preview = thumbnails["pages"][0]
+                self.assertEqual(preview["id"], "front")
+                self.assertTrue(preview["authored"])
+                with Image.open(BytesIO(base64.b64decode(preview["image"].split(",", 1)[1]))) as image:
+                    self.assertEqual(image.size, (320, 213))
+                    self.assertEqual(image.convert("RGB").getpixel((36, 48)), (255, 165, 0))
+                with self.assertRaises(HTTPError) as invalid:
+                    request("/api/pages", dict(payload, page=1, facing=True))
+                self.assertEqual(invalid.exception.code, 400)
                 proof = json.loads(request("/api/proof", dict(payload, highlight=True)))
                 self.assertTrue(proof["highlighted"])
                 with Image.open(BytesIO(base64.b64decode(proof["png"]))) as image:

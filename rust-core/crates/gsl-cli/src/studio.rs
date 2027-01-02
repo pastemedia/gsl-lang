@@ -1,6 +1,7 @@
 //! Loopback-only editor. Project files are read once and changes stay in the browser.
 mod edits;
 mod outline;
+mod pages;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,8 +17,7 @@ const POSTER: &str = include_str!("../../../../examples/adaptive/poster.gsl");
 const MOTION: &str = include_str!("../../../../examples/adaptive/motion.gsl");
 const JOURNAL: &str = include_str!("../../../../examples/adaptive/journal.gsl");
 
-fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, String> {
-    let source = payload["source"].as_str().ok_or("Expected GSL source")?;
+fn preview_options(payload: &Value) -> Result<(Option<&str>, f64), String> {
     let time = payload
         .get("time")
         .map_or(Some(0.), Value::as_f64)
@@ -27,6 +27,12 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         .map_or(Some(""), Value::as_str)
         .ok_or("Expected variant name")?;
     let variant = (!variant.is_empty()).then_some(variant);
+    Ok((variant, time))
+}
+
+fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, String> {
+    let source = payload["source"].as_str().ok_or("Expected GSL source")?;
+    let (variant, time) = preview_options(payload)?;
     let edits::SourceIndex {
         mut positions,
         variants,
@@ -116,6 +122,7 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         result["inserted"] = json!(inserted.as_ref().map(|(_, id, _)| id));
         result["source"] = json!(source)
     } else {
+        result["overflow"] = json!(pages::overflow(&result["gir"]));
         if time == 0. && variant.is_none() {
             result["blocks"] = outline::blocks(source, &page.id)?;
         }
@@ -182,7 +189,7 @@ impl Studio<'_> {
             }
             (
                 &Method::Post,
-                "/api/compile" | "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout"
+                "/api/compile" | "/api/pages" | "/api/preflight" | "/api/pdf" | "/api/proof" | "/api/layout"
                 | "/api/batch",
             ) => false,
             (&Method::Post, "/api/patch") => true,
@@ -235,7 +242,12 @@ impl Studio<'_> {
             }
             return;
         }
-        match compile(&value, patch, self.root) {
+        let result = if req.url() == "/api/pages" {
+            pages::render(&value, self.root)
+        } else {
+            compile(&value, patch, self.root)
+        };
+        match result {
             Ok(response) => send(req, 200, "application/json", &response.to_string()),
             Err(e) => fail(req, 400, &e),
         }
@@ -271,7 +283,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
         host: server.server_addr().to_string(),
         root: input.as_deref().and_then(Path::parent),
         html,
-        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
+        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/pages.js"), "\n", include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
         config: json!({"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
             .to_string(),
     };

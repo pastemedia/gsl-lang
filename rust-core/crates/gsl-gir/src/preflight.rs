@@ -58,6 +58,16 @@ fn size(v: &Value) -> [f64; 2] {
     [num(&v["w_mm"]), num(&v["h_mm"])]
 }
 
+/// Height check shared by Studio and print preflight (GSL-PRE-020).
+pub fn text_overflows(n: &Value) -> bool {
+    let [w, h] = size(&n["geometry"]);
+    let t = &n["text"];
+    let lines = items(&t["wrapped_lines"]).len().max(1);
+    let height = lines as f64 * t["font_size_pt"].as_f64().unwrap_or(12.) * 25.4 / 72.
+        * t["line_height"].as_f64().unwrap_or(1.25);
+    t["overflowed"] == true || (w > 0. && h > 0. && height > h + 1e-6)
+}
+
 pub fn profile(doc: &Value) -> &Value {
     doc["outputs"]
         .get("press")
@@ -190,12 +200,9 @@ impl Inspector {
             _ => (),
         }
     }
-    fn text(&mut self, n: &Value, w: f64, h: f64) {
+    fn text(&mut self, n: &Value) {
         let t = &n["text"];
-        let lines = items(&t["wrapped_lines"]).len().max(1);
-        let height = lines as f64 * t["font_size_pt"].as_f64().unwrap_or(12.) * 25.4 / 72.
-            * t["line_height"].as_f64().unwrap_or(1.25);
-        if t["overflowed"] == true || (w > 0. && h > 0. && height > h + 1e-6) {
+        if text_overflows(n) {
             self.report
                 .issue(true, "GSL-PRE-020", id(n), "Text exceeds its frame height")
         }
@@ -310,7 +317,7 @@ impl Inspector {
                 "Image needs positive dimensions",
             ),
             "image" => self.image(n, w, h),
-            "text" => self.text(n, w, h),
+            "text" => self.text(n),
             "barcode" | "qrcode" => self.code(n, w, h, opacity),
             _ => (),
         }

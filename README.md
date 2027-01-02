@@ -145,7 +145,7 @@ Both the Rust CLI and Python exporter support `--pdf-ua`. They publish the stage
 
 ### Facing pages and accessible publishing
 
-Open [Spreads](examples/adaptive/spreads.gsl) in native Studio to edit a field guide with justified paragraphs, a baseline grid, shape-aware wrapping and merged table cells. Use **More options** on a story, table or image. See the [composition guide](spec/gsl-0.8.md#paragraph-composition-and-shape-wrapping) for supported frames and [tagged PDF](spec/gsl-0.8.md#tagged-pdf) for reading order and alternative text.
+Open [Spreads](examples/adaptive/spreads.gsl) in native Studio. Choose **Browse pages → Facing pages** and press Page Down to see the first interior spread. Select either page to edit the field guide with justified paragraphs, a baseline grid, shape-aware wrapping and merged table cells. Use **More options** on a story, table or image. See the [composition guide](spec/gsl-0.8.md#paragraph-composition-and-shape-wrapping) for supported frames and [tagged PDF](spec/gsl-0.8.md#tagged-pdf) for reading order and alternative text.
 
 ```sh
 python3 -m gsl export examples/adaptive/spreads.gsl --format pdf --tagged --language en --title "Estuary field notes" --facing --out notes.pdf
