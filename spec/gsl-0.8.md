@@ -181,6 +181,25 @@ Ordinary native PDF export creates nested bookmarks from heading levels and clic
 
 Python uses `gsl export --format pdf --interactive` or `GSLProject.export_pdf(path, interactive=True)` for these links. This mode omits PDF/X metadata and cannot be combined with PDF/X validation. Print PDFs retain the printed references. PDF/X and imposed sheets omit clickable annotations.
 
+## Numbered chapters, indexes and bibliography
+
+The [Reference example](../examples/adaptive/reference.gsl) shows a numbered field guide. Open **Reference** in Rust Studio or export it from the CLI.
+
+- Add `number-headings: true;` to the document to number levels 1–6 in source order. Start at level 1 and avoid skipping levels. A new chapter resets its section counters. Contents, running headers, bookmarks and title references use the numbered titles.
+- Add `index-term: "Curlew";` to a plain text frame. An empty text frame with `index-list: true;` lists terms in case-insensitive alphabetical order with distinct final page numbers. Spelling and case distinguish entries. The index must fit its frame or use automatic height. In Studio choose **More options** on text to set the term.
+- Add an empty top-level `bibliography: true;` frame before using `cite: "Field notebook, 12 April.";` on a text frame. Enclose each source in one string. Matching trimmed strings reuse the same citation number. The bibliography lists sources in first-use order and supports automatic pagination. In Studio use **Field → Bibliography** and **Field → Citation**.
+
+## Fixed-layout EPUB
+
+The Python CLI and SDK can export a single document or combine multiple chapters. Each source compiles independently against its own assets. Printed page numbers, cross-references and note sequences stay local to each source. The EPUB navigation hierarchy follows the document IDs and headings. Page links point to the appropriate chapter in the combined book.
+
+```sh
+python3 -m gsl export examples/adaptive/chapters.gsl --format epub \
+  --chapter examples/adaptive/reference.gsl --title "Coastal guide" --language en --out coast.epub
+```
+
+Use `project.export_epub("coast.epub", chapters=(other_project,), language="en")` in Python. Supply a language tag for readers and assistive technology. The default `und` means undetermined. A fixed `SOURCE_DATE_EPOCH` makes the package timestamp reproducible. The exporter stages the complete book before replacing the destination. It uses trim dimensions, inline SVG artwork and embedded images. The pages preserve their layout when zoomed. Text does not reflow, and shaped glyphs may be outlines. No accessibility certification is implied.
+
 ## Vector geometry and masks
 
 Use `combine: union`, `intersection`, `difference` or `xor` on a group with two or more outlines. Operands are processed in source order. The group supplies paint and transform. Rectangles, ellipses, circles and paths are supported. Rotate the resulting group as a unit. A `mask` takes its first child as a vector clipping outline and applies it to all remaining children. Masks use hard edges. Bitmap luminance masks are outside this implementation.

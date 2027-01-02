@@ -356,6 +356,8 @@
           <option value="">Plain text</option><option value="heading-level">Heading</option>
           <option value="running-heading">Running header</option><option value="page-number">Page number</option>
           <option value="page-ref">Page reference</option><option value="title-ref">Title reference</option>
+          <option value="cite">Citation</option><option value="bibliography">Bibliography</option>
+          <option value="index-list">Subject index</option>
           <option value="toc">Table of contents</option><option value="footnotes">Footnote list</option>
           <option value="endnotes">Endnote list</option><option value="footnote">Footnote</option>
           <option value="endnote">Endnote</option>
@@ -364,6 +366,7 @@
         <datalist id="headingTargets"></datalist><datalist id="pageTargets"></datalist>
         <label>Text <textarea data-key="content" rows="2"></textarea></label>
         <label>Link <input data-key="href" placeholder="#target or https://…"></label>
+        <label>Source <textarea data-key="cite" rows="2" required></textarea></label>
         <label>Footnote <textarea data-key="footnote" rows="2" required></textarea></label>
         <label>Endnote <textarea data-key="endnote" rows="2" required></textarea></label>
         <label>Heading level <input data-key="heading-level" type="number" min="1" max="6" required></label>
@@ -1608,6 +1611,8 @@ function updateField() {
   const reserved = ["toc","title-ref","page-ref"].includes(key);
   link.parentElement.hidden = link.disabled = !typeKeys[objectList.value]?.includes?.("href") || (reserved && !link.dataset.original);
   const hints = {
+    cite:"Create a bibliography first.", bibliography:"Use one empty frame in the document.",
+    "index-list":"Add terms in More options on text frames.",
     toc:"Use an empty frame.", footnotes:"Use an empty frame on the note page.",
     endnotes:"Use one empty frame in the document.", footnote:"Create a footnote list on this page first.",
     endnote:"Create an endnote list first.", "heading-level":"Enter a title in Text.",

@@ -76,6 +76,13 @@ class GSLProject:
         gir = self.compile(strict=True) if strict else self.gir
         return export_svg(gir, out_path, page_index=page_index, include_bleed=include_bleed, strict=strict)
 
+    def export_epub(self, out_path: str | Path, *, title: Optional[str] = None,
+                    language: str = "und", chapters: tuple[GSLProject, ...] = (), strict: bool = False) -> Path:
+        from .exporters.epub_exporter import export_epub
+        gir = self.compile(strict=True) if strict else self.gir
+        others = [project.compile(strict=True) if strict else project.gir for project in chapters]
+        return export_epub(gir, out_path, title=title, language=language, chapters=others, strict=strict)
+
     def export_pdf(self, out_path: str | Path, include_bleed: bool = True, crop_marks: Optional[bool] = None,
                    *, validator: Optional[str] = None, strict: bool = False, interactive: bool = False) -> Path:
         gir = self.compile(strict=True) if strict or validator else self.gir

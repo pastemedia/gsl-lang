@@ -1175,6 +1175,51 @@
       "default": null,
       "description": "Web URL or internal #target for text"
     },
+    "number-headings": {
+      "type": "boolean",
+      "applies_to": [
+        "document"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Number chapter and section headings in document order."
+    },
+    "index-term": {
+      "type": "string",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Include this term in the subject index."
+    },
+    "index-list": {
+      "type": "boolean",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Collect subject terms and final page numbers."
+    },
+    "cite": {
+      "type": "string",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "Append a numbered citation to text."
+    },
+    "bibliography": {
+      "type": "boolean",
+      "applies_to": [
+        "text"
+      ],
+      "inherited": false,
+      "default": null,
+      "description": "List unique cited sources in first-use order."
+    },
     "heading-level": {
       "type": "number",
       "min": 1,

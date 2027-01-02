@@ -10,7 +10,7 @@ from .layout import keyword
 from .typography import layout, wrap
 
 
-NAVIGATION_FIELDS = frozenset({"heading-level", "toc", "page-number", "page-ref", "title-ref", "running-heading"})
+NAVIGATION_FIELDS = frozenset({"index-list", "heading-level", "toc", "page-number", "page-ref", "title-ref", "running-heading"})
 
 
 def valid_web_link(url):
@@ -86,6 +86,7 @@ def repeat_numbers(page, layers, suffix, compiler):
 
 def collect_notes(pages, compiler):
     ends, end_frame = [], None
+    citations, bibliography = {}, None
     for page in pages:
         feet, foot_frame = [], None
         top = [n for layer in page.layers for n in layer.nodes]
@@ -95,26 +96,33 @@ def collect_notes(pages, compiler):
             node = stack.pop()
             stack.extend(reversed(node.children))
             fields = compiler.layout_fields.get(id(node), {})
-            keys = fields.keys() & {"footnote", "endnote", "footnotes", "endnotes"}
+            keys = fields.keys() & {"footnote", "endnote", "footnotes", "endnotes", "cite", "bibliography"}
             if not keys:
                 continue
             key = keys.pop()
             if (keys or fields.keys() & (NAVIGATION_FIELDS | {"columns", "next-frame"}) or node.kind != "text"
-                    or (key != "endnotes" and keyword(fields, "paginate", "false", ("true", "false")) == "true")):
+                    or (key not in ("endnotes", "bibliography") and keyword(fields, "paginate", "false", ("true", "false")) == "true")):
                 reject(node, "Use a plain text frame for notes")
             values = fields[key].values
-            if key in ("footnote", "endnote"):
+            if key in ("footnote", "endnote", "cite"):
                 if len(values) != 1 or not isinstance(values[0], StringValue) or not values[0].value.strip():
                     reject(node, f"Expected a quoted {key}")
-                notes = feet if key == "footnote" else ends
-                number = len(notes) + 1
-                notes.append(f"[{number}] {values[0].value}")
+                if key == "cite":
+                    number = citations.setdefault(values[0].value.strip(), len(citations) + 1)
+                else:
+                    notes = feet if key == "footnote" else ends
+                    number = len(notes) + 1
+                    notes.append(f"[{number}] {values[0].value}")
                 node.content += f" [{number}]"
                 compiler.remeasure(node, final=True)
             else:
                 if id(node) not in local or node.content or keyword(fields, key, "", ("true",)) != "true":
                     reject(node, "Use an empty top-level note collection frame")
-                if key == "footnotes":
+                if key == "bibliography":
+                    if bibliography:
+                        reject(node, "Duplicate bibliography frame")
+                    bibliography = node
+                elif key == "footnotes":
                     if foot_frame:
                         reject(node, "Duplicate footnotes frame")
                     foot_frame = node
@@ -127,6 +135,11 @@ def collect_notes(pages, compiler):
         if foot_frame:
             foot_frame.content = "\n".join(feet)
             compiler.remeasure(foot_frame, final=True)
+    if citations and not bibliography:
+        reject(node, "Missing bibliography frame")
+    if bibliography:
+        bibliography.content = "\n".join(f"[{number}] {entry}" for entry, number in citations.items())
+        compiler.remeasure(bibliography)
     if ends and not end_frame:
         reject(node, "Missing endnotes frame")
     if end_frame:
@@ -210,6 +223,7 @@ def resolve_navigation(pages, compiler):
     ambiguous = set()
     links = []
     titles = {}
+    terms = {}
     running = [""] * 6
     for number, page in enumerate(pages, 1):
         headers = []
@@ -224,6 +238,13 @@ def resolve_navigation(pages, compiler):
                 ambiguous.add(node.id)
             targets[node.id] = number
             fields = compiler.layout_fields.get(id(node), {})
+            if "index-term" in fields:
+                values = fields["index-term"].values
+                if (len(values) != 1 or not isinstance(values[0], StringValue) or not values[0].value.strip()
+                        or re.search(r"[\r\n]", values[0].value) or node.kind != "text" or node.children
+                        or fields.keys() & {"index-list", "columns", "next-frame"}):
+                    reject(node, "Expected a single quoted index term on plain text")
+                terms.setdefault(values[0].value.strip(), set()).add(number)
             if "href" in fields:
                 values = fields["href"].values
                 if (node.kind != "text" or fields.keys() & {"page-ref", "title-ref", "toc"} or len(values) != 1
@@ -276,6 +297,11 @@ def resolve_navigation(pages, compiler):
                 reject(node, "Use toc: true on an empty frame")
             contents_text(node, headings, compiler)
             continue
+        elif key == "index-list":
+            if value != "true" or node.content:
+                reject(node, "Use index-list: true on an empty frame")
+            node.content = "\n".join(f"{term}  ·  {', '.join(map(str, sorted(terms[term])))}"
+                                     for term in sorted(terms, key=lambda t: (t.lower(), t)))
         elif key == "title-ref":
             if value not in titles or value in ambiguous:
                 reject(node, f"Expected a unique heading ID for title-ref '{value}'")
@@ -344,6 +370,8 @@ def paginate(pages, compiler):
                         layers = [replace(layer, id=layer_id, nodes=[node])]
                         repeat_numbers(page, layers, suffix, compiler)
                         result.append(replace(page, id=page.id + suffix, master=None, layers=layers))
+                    if number > 1 and "index-term" in fields:
+                        compiler.layout_fields[id(node)] = {"index-term": fields["index-term"]}
                     node.content = part
                     compiler.remeasure(node, final=True)
                     if end == len(data):
@@ -353,7 +381,31 @@ def paginate(pages, compiler):
     pages[:] = result
 
 
-def thread_frames(pages, compiler):
+def number_headings(pages, compiler):
+    counts = [0] * 6
+    for page in pages:
+        stack = [n for layer in page.layers for n in layer.nodes][::-1]
+        while stack:
+            node = stack.pop()
+            stack.extend(reversed(node.children))
+            decl = compiler.layout_fields.get(id(node), {}).get("heading-level")
+            if not decl:
+                continue
+            level = decl.values[0]
+            if not isinstance(level, NumberValue) or level.raw not in ("1", "2", "3", "4", "5", "6") or not node.content.strip():
+                reject(node, "Expected heading-level 1 through 6 and a title")
+            depth = int(level.value) - 1
+            if depth and not counts[depth - 1]:
+                reject(node, "Numbered headings cannot skip levels")
+            counts[depth] += 1
+            counts[depth + 1:] = [0] * (5 - depth)
+            node.content = ".".join(map(str, counts[:depth+1])) + " " + node.content
+            compiler.remeasure(node, final=True)
+
+
+def thread_frames(pages, compiler, numbered=False):
+    if numbered:
+        number_headings(pages, compiler)
     collect_notes(pages, compiler)
     paginate(pages, compiler)
     expand_contents(pages, compiler)

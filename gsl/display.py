@@ -1,5 +1,7 @@
 """Resolve a page to ordered visible layers, retaining local group coordinate systems."""
+from cmath import rect
 from dataclasses import replace
+from math import radians
 
 from .gir import GIRLayer, GIRNode, GIRPage
 
@@ -28,3 +30,15 @@ def rotation_center(node: GIRNode) -> tuple[float, float]:
     if node.kind in ("circle", "path", "line", "group"):
         return node.x_mm, node.y_mm
     return node.x_mm + node.w_mm / 2, node.y_mm + node.h_mm / 2
+
+
+def text_frames(nodes, origin=0j, axis=1):
+    for node in nodes:
+        if node.opacity <= 0:
+            continue
+        pivot = complex(*rotation_center(node))
+        rotated = axis * rect(1, radians(node.rotate_deg))
+        corner = origin + axis * pivot + rotated * (complex(node.x_mm, node.y_mm) - pivot)
+        if node.kind == "text":
+            yield node, corner, rotated
+        yield from text_frames(node.children, corner, rotated)

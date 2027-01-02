@@ -402,6 +402,7 @@ const advanced = (() => {
       const mode = raw(b, "paginate") === "true" ? "Automatic" : b.props["next-frame"] ? "Linked" : "Single";
       const target = raw(b, "next-frame");
       const fields = [
+        ["term", "Index term", "text", raw(b, "index-term").slice(1, -1)],
         ["mode", "Text flow", ["Single", "Automatic", "Linked"], mode],
         ["next", "Next frame", ["", ...new Set([...allText, target].filter((v) => v && v !== b.id))], target],
       ];
@@ -410,6 +411,7 @@ const advanced = (() => {
         requireThat(v.mode !== "Linked" || v.next, "Choose a destination frame.");
         const changes = [];
         for (const [key, val] of [
+          ["index-term", v.term.trim() ? quote(v.term.trim()) : null],
           ["paginate", v.mode === "Automatic" ? "true" : null],
           ["next-frame", v.mode === "Linked" ? v.next : null],
           ["widows", v.mode !== "Single" && v.widows !== "1" ? v.widows : null],

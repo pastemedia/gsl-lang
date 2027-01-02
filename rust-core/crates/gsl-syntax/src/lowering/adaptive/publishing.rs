@@ -474,6 +474,7 @@ impl Composer {
     }
 
     pub(super) fn stories(&mut self, doc: &mut DocumentAst) -> Result<(), String> {
+        navigation::number_headings(doc)?;
         notes::resolve(doc)?;
         self.paginate(doc)?;
         contents::expand(doc, self)?;

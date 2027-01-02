@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added chapter and section numbering, subject indexes, citations and bibliographies in both compilers.
+- Python CLI and SDK now package fixed-layout EPUB 3 books with multiple source documents and navigable pages.
 - Added native Studio multi-selection, clipboard and grouping operations, layer controls, locking, alignment, distribution, smart guides, shortcuts, zoom, rulers and panning.
 - Added on-canvas text editing, automatic and linked text flow controls, shape creation, gradients and project image adjustments.
 - Rust Studio can add text and rectangle frames, create and switch publishing fields, suggest reference targets and clear hyperlinks.

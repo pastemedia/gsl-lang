@@ -5,7 +5,10 @@ use std::{collections::HashMap, ops::Range};
 
 const PAINT_KEYS: [&str; 3] = ["fill", "opacity", "rotate"];
 const SHAPE_KEYS: [&str; 3] = ["stroke", "stroke-width", "radius"];
-const PUBLISHING_KEYS: [&str; 10] = [
+const PUBLISHING_KEYS: [&str; 13] = [
+    "index-list",
+    "bibliography",
+    "cite",
     "toc",
     "footnotes",
     "endnotes",
@@ -162,7 +165,7 @@ pub(super) fn index(source: &str) -> Result<SourceIndex, String> {
                             .get(i + 2)
                             .is_some_and(|end| matches!(end.kind, K::Semicolon | K::RBrace))
                         && matches!(value.kind, K::Number | K::Ident | K::String | K::ColorHex)
-                        && (!matches!(key, "content" | "footnote" | "endnote" | "href")
+                        && (!matches!(key, "content" | "footnote" | "endnote" | "cite" | "href")
                             || value.kind == K::String)
                     {
                         let width =
@@ -280,7 +283,9 @@ pub(super) fn literals<'a>(
                 .typography
                 .iter()
                 .filter_map(|(&key, range)| {
-                    if PUBLISHING_KEYS.contains(&key) && !matches!(key, "footnote" | "endnote") {
+                    if PUBLISHING_KEYS.contains(&key)
+                        && !matches!(key, "footnote" | "endnote" | "cite")
+                    {
                         return Some((key, source.get(range.clone())?));
                     }
                     let value = source
@@ -313,14 +318,18 @@ fn type_literal(key: &str, raw: &str) -> Result<String, String> {
         {
             Ok(format!("\"{value}\""))
         }
-        "content" | "footnote" | "endnote" if !raw.contains('"') => Ok(format!(r#""{raw}""#)),
+        "content" | "footnote" | "endnote" | "cite" if !raw.contains('"') => {
+            Ok(format!(r#""{raw}""#))
+        }
         "href"
             if !value.contains('"')
                 && (value.starts_with('#') || gsl_syntax::valid_web_link(value)) =>
         {
             Ok(format!(r#""{value}""#))
         }
-        "toc" | "footnotes" | "endnotes" if value == "true" => Ok("true".into()),
+        "toc" | "footnotes" | "endnotes" | "bibliography" | "index-list" if value == "true" => {
+            Ok("true".into())
+        }
         "heading-level" | "running-heading"
             if matches!(value, "1" | "2" | "3" | "4" | "5" | "6") =>
         {

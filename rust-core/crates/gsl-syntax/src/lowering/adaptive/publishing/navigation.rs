@@ -1,7 +1,10 @@
 //! Resolve generated text after pagination and before final text measurement.
 use super::{content, get, set, transformed, DocumentAst, HashMap, NodeAst};
 
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 13] = [
+    "index-list",
+    "cite",
+    "bibliography",
     "footnote",
     "footnotes",
     "endnote",
@@ -28,6 +31,20 @@ pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String>
             return Err("Use a quoted href on text without page-ref, title-ref or toc".into());
         }
     }
+    if let Some(raw) = get(&n.props, "index-term") {
+        let term = crate::string_content(raw);
+        if n.kind != "text"
+            || raw == term
+            || term.trim().is_empty()
+            || term.contains(['"', '\n', '\r'])
+            || has("index-list")
+            || has("columns")
+            || has("next-frame")
+            || !n.children.is_empty()
+        {
+            return Err("Use a single quoted index-term on a plain text frame".into());
+        }
+    }
     let count = FIELDS.iter().filter(|key| has(key)).count();
     if count == 0 {
         return Ok(());
@@ -37,7 +54,10 @@ pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String>
         || !n.children.is_empty()
         || has("columns")
         || has("next-frame")
-        || (get(&n.props, "paginate") == Some("true") && !has("toc") && !has("endnotes"))
+        || (get(&n.props, "paginate") == Some("true")
+            && !has("toc")
+            && !has("endnotes")
+            && !has("bibliography"))
     {
         return Err(format!(
             "Use one publishing field on a plain, unlinked text frame ({})",
@@ -56,6 +76,8 @@ pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String>
         level(raw)?;
     }
     if let Some(value) = get(&n.props, "toc")
+        .or_else(|| get(&n.props, "index-list"))
+        .or_else(|| get(&n.props, "bibliography"))
         .or_else(|| get(&n.props, "footnotes"))
         .or_else(|| get(&n.props, "endnotes"))
     {
@@ -160,19 +182,70 @@ pub(super) fn headings(doc: &DocumentAst) -> Result<Vec<(String, usize)>, String
         .collect())
 }
 
+pub(super) fn number_headings(doc: &mut DocumentAst) -> Result<(), String> {
+    match get(&doc.props, "number-headings") {
+        None | Some("false") => return Ok(()),
+        Some("true") => (),
+        _ => return Err("Expected number-headings: true or false".into()),
+    }
+    let mut counts = [0usize; 6];
+    for layer in doc.pages.iter_mut().flat_map(|p| &mut p.layers) {
+        let mut stack: Vec<_> = layer.nodes.iter_mut().rev().collect();
+        while let Some(n) = stack.pop() {
+            if let Some(raw) = get(&n.props, "heading-level") {
+                let depth = level(raw)?;
+                if depth > 0 && counts[depth - 1] == 0 {
+                    return Err("Numbered headings cannot skip levels".into());
+                }
+                counts[depth] += 1;
+                counts[depth + 1..].fill(0);
+                let label = counts[..=depth]
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let title = format!("\"{label} {}\"", content(n));
+                set(&mut n.props, "content", title);
+            }
+            stack.extend(n.children.iter_mut().rev());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn resolve(doc: &mut DocumentAst) -> Result<(), String> {
     let total = doc.pages.len();
     let mut targets = HashMap::new();
+    let mut terms = std::collections::BTreeMap::new();
     for (i, page) in doc.pages.iter().enumerate() {
         targets.insert(page.id.clone(), i + 1);
         let mut nodes: Vec<_> = page.layers.iter().flat_map(|l| &l.nodes).collect();
         while let Some(n) = nodes.pop() {
+            if let Some(raw) = get(&n.props, "index-term") {
+                let term = crate::string_content(raw).trim();
+                terms
+                    .entry((term.to_lowercase(), term.to_owned()))
+                    .or_insert_with(std::collections::BTreeSet::new)
+                    .insert(i + 1);
+            }
             if !n.id.is_empty() {
                 targets.insert(n.id.clone(), i + 1);
             }
             nodes.extend(&n.children);
         }
     }
+    let index = terms
+        .into_iter()
+        .map(|((_, term), pages)| {
+            let list = pages
+                .into_iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{term}  ·  {list}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let headings = collect_headings(doc)?;
     let titles: HashMap<_, _> = headings.iter().map(|h| (h.id.as_str(), h)).collect();
     let toc = headings
@@ -189,7 +262,10 @@ pub(super) fn resolve(doc: &mut DocumentAst) -> Result<(), String> {
         }
         let mut stack: Vec<_> = page.layers.iter_mut().flat_map(|l| &mut l.nodes).collect();
         while let Some(n) = stack.pop() {
-            if get(&n.props, "footnotes").is_some() || get(&n.props, "endnotes").is_some() {
+            if get(&n.props, "bibliography").is_some()
+                || get(&n.props, "footnotes").is_some()
+                || get(&n.props, "endnotes").is_some()
+            {
                 return Err("Note collectors must be top-level frames".into());
             }
             if let Some(level) = get(&n.props, "heading-level").map(str::to_owned) {
@@ -211,7 +287,9 @@ pub(super) fn resolve(doc: &mut DocumentAst) -> Result<(), String> {
                 }
                 n.props.retain(|p| p.key != "href");
             }
-            let generated = if get(&n.props, "toc").is_some() {
+            let generated = if get(&n.props, "index-list").is_some() {
+                Some(index.clone())
+            } else if get(&n.props, "toc").is_some() {
                 set(&mut n.props, "@toc", "true".into());
                 Some(toc.clone())
             } else if let Some(raw) = get(&n.props, "running-heading") {

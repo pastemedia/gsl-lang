@@ -1011,7 +1011,7 @@ class SemanticCompiler:
                 )
             )
 
-        thread_frames(pages, self)
+        thread_frames(pages, self, keyword(doc_decls, "number-headings", "false", ("true", "false")) == "true")
         for page in pages:
             seen = set()
             for layer in page.layers:

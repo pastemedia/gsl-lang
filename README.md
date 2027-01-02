@@ -98,6 +98,14 @@ python3 -m gsl export examples/adaptive/reader.gsl --format pdf --interactive --
 
 Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnotes: true;` in a separate frame on each page with notes and `endnotes: true;` in a single frame for the document. See [notes and PDF links](spec/gsl-0.8.md#notes-and-pdf-links) for the syntax and print behavior.
 
+### Reference books and EPUB
+
+The [Reference example](examples/adaptive/reference.gsl) generates numbered headings, a subject index and a bibliography. Export a [fixed-layout EPUB](spec/gsl-0.8.md#fixed-layout-epub) with the Python CLI. Repeat `--chapter` for additional sources.
+
+```sh
+python3 -m gsl export examples/adaptive/reference.gsl --format epub --language en --out guide.epub
+```
+
 ## Native variable-data printing
 
 Build one PDF with a personalized copy of every template page for each CSV or JSON record.

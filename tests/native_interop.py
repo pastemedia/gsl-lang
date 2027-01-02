@@ -34,6 +34,17 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_numbered_headings_bibliography_and_index(self):
+        src = ROOT / "examples/adaptive/reference.gsl"
+        pages = json.loads(native("gir", src))["document"]["pages"]
+        py = GSLProject.open(src).compile(True).pages
+        text = [[n["text"]["content"] for n in p["layers"][0]["nodes"]] for p in pages]
+        self.assertEqual(text, [[n.content for n in p.layers[0].nodes] for p in py])
+        self.assertIn("1.1 The rock pool  ·  2", text[0][1])
+        self.assertEqual(text[2][-1], "See also  /  1.1 The rock pool")
+        self.assertEqual(text[-1][1], "[1] Field notebook, 12 April.\n[2] Field notebook, 14 April.")
+        self.assertEqual(text[-1][-1], "Curlew  ·  2, 3\nRedshank  ·  2")
+
     def test_chapters_after_pagination(self):
         src = ROOT / "examples/adaptive/chapters.gsl"
         pages = json.loads(native("gir", src))["document"]["pages"]

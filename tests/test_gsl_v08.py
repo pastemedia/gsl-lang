@@ -125,6 +125,15 @@ class Publishing(unittest.TestCase):
         self.assertEqual([n.content for n in nodes], ["E [1]", "F [2]", "[1] Third", "[1] One"])
         self.assertEqual(doc.pages[2].layers[0].nodes[0].content, "[2] Two")
 
+    def test_references_invalid_fields(self):
+        for setting in ('cite: "missing";', 'index-term: "";', 'index-list: true; content: "manual";',
+                        'bibliography: false;', 'cite: "entry"; endnote: "note";'):
+            with self.subTest(setting=setting), self.assertRaises(GSLError):
+                compile_nodes(f"text t {{size:80mm 10mm; {setting}}}")
+        with self.assertRaises(GSLError):
+            GSLProject(ART.with_name("reference.gsl").read_text().replace(
+                "heading-level: 1;", "heading-level: 2;", 1)).compile(True)
+
     def test_reader_invalid_fields(self):
         for setting in ('footnote: "missing";', 'endnote: "missing";', 'href: "#missing";',
                         'href: "javascript:alert(1)";', 'href: "https://";', 'footnotes: false;',

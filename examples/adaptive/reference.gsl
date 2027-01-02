@@ -1,0 +1,26 @@
+@version 0.8;
+document shorebirds {
+  size: 130mm 110mm;
+  number-headings: true;
+  page contents {
+    text title { at: 10mm 10mm; size: 110mm 14mm; font-size: 23pt; fill: #125c54; content: "Shorebird notebook"; }
+    text list { at: 10mm 35mm; size: 110mm 55mm; toc: true; }
+  }
+  page coast {
+    text flats { at: 10mm 8mm; size: 110mm 12mm; heading-level: 1; content: "Tidal flats"; font-size: 18pt; fill: #125c54; }
+    text morning { at: 10mm 24mm; size: 110mm 16mm; content: "At dawn, two curlews fed by the creek."; index-term: "Curlew"; cite: "Field notebook, 12 April."; }
+    text pool { at: 10mm 45mm; size: 110mm 12mm; heading-level: 2; content: "The rock pool"; font-size: 15pt; }
+    text evening { at: 10mm 60mm; size: 110mm 18mm; content: "A redshank followed the retreating tide."; index-term: "Redshank"; cite: "Field notebook, 12 April."; }
+  }
+  page river {
+    text bank { at: 10mm 8mm; size: 110mm 12mm; heading-level: 1; content: "River bank"; font-size: 18pt; fill: #125c54; }
+    text sighting { at: 10mm 24mm; size: 110mm 16mm; content: "One curlew landed on the mud bank."; index-term: "Curlew"; cite: "Field notebook, 14 April."; }
+    text pointer { at: 10mm 60mm; size: 110mm 10mm; content: "See also  /  "; title-ref: pool; fill: #095694; }
+  }
+  page sources {
+    text label { at: 10mm 8mm; size: 110mm 10mm; content: "Sources"; font-size: 16pt; fill: #125c54; }
+    text references { at: 10mm 22mm; size: 110mm 28mm; bibliography: true; }
+    text subject { at: 10mm 54mm; size: 110mm 10mm; content: "Subject index"; font-size: 16pt; fill: #125c54; }
+    text terms { at: 10mm 68mm; size: 110mm 30mm; index-list: true; }
+  }
+}

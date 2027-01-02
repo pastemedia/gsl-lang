@@ -169,9 +169,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument("--var", action="append")
     p_ren.add_argument("--out", required=True)
 
-    p_exp = sub.add_parser("export", help="Export GSL/GIR to vector SVG or print-native PDF")
+    p_exp = sub.add_parser("export", help="Export GSL/GIR to SVG, PDF or fixed-layout EPUB")
     p_exp.add_argument("input")
-    p_exp.add_argument("--format", choices=["svg", "pdf"], required=True)
+    p_exp.add_argument("--format", choices=["svg", "pdf", "epub"], required=True)
+    p_exp.add_argument("--chapter", action="append", default=[], help="Append a GSL or GIR document to EPUB, in order")
+    p_exp.add_argument("--title", help="EPUB title (defaults to document ID)")
+    p_exp.add_argument("--language", default="und", help="EPUB language tag, e.g. en or fr-CA")
     p_exp.add_argument("--bleed", action="store_true")
     p_exp.add_argument("--crop-marks", action="store_true", default=None)
     p_exp.add_argument("--page", type=int, default=0)
@@ -353,10 +356,20 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "export":
             gir, _ = _load_gir(args.input, variant=args.variant, time_seconds=args.time, strict=args.strict or bool(args.pdfx_validator), variables=_parse_kv_vars(args.var))
+            if args.chapter and args.format != "epub":
+                raise GSLError([Diagnostic("GSL-EXP-002", "error", "Additional chapters require EPUB output")])
             if (args.pdfx_validator or args.interactive) and args.format != "pdf":
                 raise GSLError([Diagnostic("GSL-EXP-002", "error", "PDF options require PDF output")])
             if args.format == "svg":
                 out = export_svg(gir, args.out, page_index=args.page, include_bleed=args.bleed, strict=args.strict)
+            elif args.format == "epub":
+                from .exporters.epub_exporter import export_epub
+                if args.bleed or args.page or args.crop_marks:
+                    raise GSLError([Diagnostic("GSL-EXP-002", "error", "EPUB exports all trim pages without print marks")])
+                chapters = [_load_gir(path, variant=args.variant, time_seconds=args.time, strict=args.strict,
+                                      variables=_parse_kv_vars(args.var))[0] for path in args.chapter]
+                out = export_epub(gir, args.out, title=args.title, language=args.language,
+                                  chapters=chapters, strict=args.strict)
             elif args.format == "pdf":
                 from .icc import output_profile
                 if not args.interactive:
