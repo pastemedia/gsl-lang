@@ -1,0 +1,46 @@
+@version 0.8;
+document journal {
+  size: 120mm 100mm;
+  page cover {
+    group emblem {
+      at: 8mm 8mm;
+      combine: difference;
+      fill: #19786b;
+      rect tile { size: 16mm 16mm; radius: 3mm; }
+      circle hole { at: 8mm 8mm; radius: 5mm; }
+    }
+    text title {
+      at: 30mm 10mm;
+      width: 82mm;
+      height: auto;
+      font-size: 22pt;
+      font-family: "DejaVu Sans";
+      span lead { content: "Field "; }
+      span accent { content: "Notes"; font-weight: 700; fill: #19786b; font-features: "kern=1,liga=1"; }
+    }
+    text intro {
+      at: 8mm 32mm;
+      width: 104mm;
+      height: auto;
+      columns: 2;
+      column-gap: 6mm;
+      font-size: 11pt;
+      content: "At low tide the harbour reveals a second city. Stone steps lead down to the sand. The old moorings cast long shadows over pools of clear water.";
+    }
+    text story {
+      at: 8mm 78mm;
+      size: 104mm 6mm;
+      font-size: 12pt;
+      next-frame: continuation;
+      content: "The first fishing boats return before sunrise. By the time we reach the quay, the market is already open and the air smells of coffee.";
+    }
+  }
+  page inside {
+    text continuation {
+      at: 8mm 8mm;
+      width: 104mm;
+      height: auto;
+      font-size: 12pt;
+    }
+  }
+}

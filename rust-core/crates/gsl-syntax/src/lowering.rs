@@ -243,6 +243,10 @@ fn scope_references(nodes: &mut [NodeAst], id: &str) -> Result<(), String> {
     let names: HashSet<_> = nodes.iter().map(|n| n.id.clone()).collect();
     for n in nodes {
         for p in &mut n.props {
+            if p.key == "next-frame" && names.contains(&p.value) {
+                p.value = format!("{id}__{}", p.value);
+                continue;
+            }
             if !p.value.contains('.') {
                 continue;
             }

@@ -29,6 +29,39 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_direct_v08_journal(self):
+        src = ROOT / "examples/adaptive/journal.gsl"
+        reference = GSLProject.open(src).compile(strict=True)
+        compiled = native("gir", src)
+        actual = GIRDocument.from_json(compiled)
+
+        def stories(doc):
+            _, _, intro, story = doc.pages[0].layers[0].nodes
+            continuation = doc.pages[1].layers[0].nodes[0]
+            return (" ".join(c.content for c in intro.children),
+                    story.content + " " + continuation.content)
+
+        self.assertEqual(stories(reference), stories(actual))
+        emblem, title, intro, story = actual.pages[0].layers[0].nodes
+        self.assertEqual(emblem.kind, "path")
+        self.assertEqual(emblem.path_d.count("M"), 2)
+        lead, accent = title.children
+        self.assertEqual(accent.font_weight, 700)
+        self.assertEqual(accent.font_features, "kern=1,liga=1")
+        self.assertGreater(accent.x_mm, lead.w_mm)
+        left, right = intro.children
+        self.assertEqual((left.w_mm, right.x_mm), (49, 55))
+        self.assertLessEqual(abs(len(left.wrapped_lines) - len(right.wrapped_lines)), 1)
+        self.assertEqual(len(story.wrapped_lines), 1)
+        self.assertTrue(actual.pages[1].layers[0].nodes[0].content)
+        with tempfile.TemporaryDirectory() as folder:
+            gir = Path(folder) / "journal.gir"
+            gir.write_text(compiled)
+            for path in (src, gir):
+                root = ET.fromstring(native("svg", path))
+                self.assertEqual(root.find(".//*[@id='emblem']").get("d"), emblem.path_d)
+                self.assertEqual(root.find(f".//*[@id='{accent.id}']").get("fill"), "#19786b")
+
     def test_direct_v08_poster(self):
         src = ROOT / "examples/adaptive/poster.gsl"
 

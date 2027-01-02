@@ -65,11 +65,17 @@ pub(super) fn outline(
     text: &str,
     size: f64,
 ) -> Option<String> {
+    let lines = prop_val(n, "@lines");
+    let text = lines.unwrap_or(text);
     let direction = prop_val(n, "direction").unwrap_or("auto");
     let features = prop_val(n, "font-features").unwrap_or("").trim_matches('"');
     let names = families(n);
-    let simple =
-        text.is_ascii() && features.is_empty() && direction == "auto" && !names.contains(',');
+    let simple = weight(n) == 400
+        && prop_val(n, "text-align").unwrap_or("left") == "left"
+        && text.is_ascii()
+        && features.is_empty()
+        && direction == "auto"
+        && !names.contains(',');
     if size <= 0. || (simple && prop_val(n, "size").is_none() && !text.contains('\n')) {
         return None;
     }
@@ -110,6 +116,9 @@ pub(super) fn outline(
         .unwrap_or(1.25);
     let mut buffer = Buffer::new(system, Metrics::new(128., 128. * line_height));
     buffer.set_size(system, (width > 0.).then_some(width as f32 / scale), None);
+    if lines.is_some() {
+        buffer.set_wrap(system, cosmic_text::Wrap::None);
+    }
     let mark = match direction {
         "rtl" => "\u{200f}",
         "ltr" => "\u{200e}",
@@ -143,6 +152,21 @@ pub(super) fn outline(
             Some("right") => gap,
             _ => 0.,
         };
+        let decoration = match prop_val(n, "text-decoration") {
+            Some("underline") => Some(0.12),
+            Some("line-through") => Some(-0.3),
+            _ => None,
+        };
+        if let Some(dy) = decoration {
+            let left = x as f32 + shift;
+            let top = y as f32 + (0.85 + i as f32 * line_height + dy) * size as f32;
+            let right = left + run.line_w * scale;
+            let bottom = top + size as f32 * 0.055;
+            let _ = write!(
+                d,
+                "M{left} {top}L{right} {top}L{right} {bottom}L{left} {bottom}Z"
+            );
+        }
         for g in run.glyphs {
             if g.glyph_id == 0 {
                 return None;
@@ -165,22 +189,5 @@ pub(super) fn outline(
 
 pub(super) fn content(n: &NodeAst) -> String {
     let text = prop_val(n, "content").unwrap_or("").trim_matches('"');
-    match prop_val(n, "text-transform") {
-        Some("uppercase") => text.to_uppercase(),
-        Some("lowercase") => text.to_lowercase(),
-        Some("capitalize") => {
-            let mut start = true;
-            let mut out = String::new();
-            for c in text.chars() {
-                if start {
-                    out.extend(c.to_uppercase());
-                } else {
-                    out.extend(c.to_lowercase());
-                }
-                start = !c.is_alphabetic();
-            }
-            out
-        }
-        _ => text.to_owned(),
-    }
+    gsl_syntax::transform_text(text, prop_val(n, "text-transform"))
 }

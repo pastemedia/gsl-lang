@@ -1,0 +1,501 @@
+//! Measure in a 128-unit em, matching the SVG outline renderer. Line offsets
+//! are UTF-8 byte indices into the original story, including paragraph breaks.
+use super::{get, length, pair, set, DocumentAst, NodeAst};
+use cosmic_text::{
+    Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
+};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub(super) struct Composer(Option<FontSystem>);
+
+fn content(n: &NodeAst) -> &str {
+    get(&n.props, "content").unwrap_or("").trim_matches('"')
+}
+fn transformed(n: &NodeAst) -> String {
+    crate::transform_text(content(n), get(&n.props, "text-transform"))
+}
+fn metrics(n: &NodeAst) -> Result<(f64, f64), String> {
+    let size = length(get(&n.props, "font-size").unwrap_or("12pt"))?;
+    let step = size
+        * get(&n.props, "line-height")
+            .unwrap_or("1.25")
+            .parse::<f64>()
+            .map_err(|_| "Invalid line height")?;
+    if size <= 0. || !step.is_finite() || step <= 0. {
+        return Err("Expected positive text metrics".into());
+    }
+    Ok((size, step))
+}
+fn dimensions(n: &NodeAst) -> Result<[f64; 2], String> {
+    Ok(pair(&n.props, "size")?.unwrap_or_default())
+}
+fn resize(n: &mut NodeAst, w: f64, h: f64) {
+    set(&mut n.props, "size", format!("{w}mm {h}mm"))
+}
+fn auto(n: &NodeAst) -> bool {
+    get(&n.props, "@auto").is_some()
+}
+fn check_height(n: &NodeAst, h: f64, used: f64) -> Result<(), String> {
+    if !auto(n) && h > 0. && used > h + 1e-8 && get(&n.props, "overflow") == Some("error") {
+        return Err(format!("Text exceeds frame {}", n.id));
+    }
+    Ok(())
+}
+
+struct Layout {
+    starts: Vec<usize>,
+    width: f64,
+}
+impl Layout {
+    fn lines(&self, text: &str) -> String {
+        self.starts
+            .iter()
+            .enumerate()
+            .map(|(i, &start)| {
+                text[start..self.starts.get(i + 1).copied().unwrap_or(text.len())].trim_end()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+impl Composer {
+    fn layout(&mut self, n: &NodeAst, text: &str, width: f64) -> Result<Layout, String> {
+        let (size, _) = metrics(n)?;
+        let scale = size / 128.;
+        let mut result = Layout {
+            starts: vec![],
+            width: 0.,
+        };
+        let mut offset = 0;
+        let names = get(&n.props, "font-family").unwrap_or("Noto Sans");
+        let weight = match get(&n.props, "font-weight") {
+            Some("bold") => 700,
+            Some(w) => w.parse().unwrap_or(400),
+            None => 400,
+        };
+        let mut settings = FontFeatures::new();
+        for item in get(&n.props, "font-features")
+            .unwrap_or("")
+            .trim_matches('"')
+            .split(',')
+            .filter(|s| !s.is_empty())
+        {
+            let (tag, value) = item.trim().split_once('=').unwrap_or((item.trim(), "1"));
+            settings.set(
+                FeatureTag::new(
+                    tag.as_bytes()
+                        .try_into()
+                        .map_err(|_| "Expected four character feature tag")?,
+                ),
+                value.parse().map_err(|_| "Invalid font feature")?,
+            );
+        }
+        let spacing = length(get(&n.props, "letter-spacing").unwrap_or("0"))?;
+        let system = if cfg!(target_arch = "wasm32") {
+            None
+        } else {
+            Some(self.0.get_or_insert_with(FontSystem::new))
+        };
+        if let Some(fonts) = system.filter(|s| s.db().faces().next().is_some()) {
+            let family = names
+                .split(',')
+                .map(|s| s.trim().trim_matches('"'))
+                .find(|name| {
+                    fonts
+                        .db()
+                        .faces()
+                        .any(|f| f.families.iter().any(|(s, _)| s == name))
+                })
+                .unwrap_or("Noto Sans");
+            let attrs = Attrs::new()
+                .family(Family::Name(family))
+                .weight(Weight(weight))
+                .font_features(settings)
+                .letter_spacing((spacing / size) as f32);
+            let mut buf = Buffer::new(fonts, Metrics::new(128., 160.));
+            buf.set_size(fonts, (width > 0.).then_some((width / scale) as f32), None);
+            for paragraph in text.split('\n') {
+                result.starts.push(offset);
+                buf.set_text(fonts, paragraph, &attrs, Shaping::Advanced);
+                buf.shape_until_scroll(fonts, false);
+                for (i, run) in buf.layout_runs().enumerate() {
+                    result.width = result.width.max(run.line_w as f64 * scale);
+                    if i > 0 {
+                        if let Some(start) = run.glyphs.iter().map(|g| g.start).min() {
+                            if offset + start > *result.starts.last().unwrap() {
+                                result.starts.push(offset + start)
+                            }
+                        }
+                    }
+                }
+                offset += paragraph.len() + 1;
+            }
+        } else {
+            // No font database in the string-only WebAssembly API.
+            for line in text.split('\n') {
+                result.starts.push(offset);
+                let mut used = 0.;
+                for word in line.split_inclusive(char::is_whitespace) {
+                    let w = word.chars().count() as f64 * (size * 0.55 + spacing);
+                    if width > 0. && used > 0. && used + w > width {
+                        result.starts.push(offset);
+                        used = 0.
+                    }
+                    used += w;
+                    result.width = result.width.max(used);
+                    offset += word.len();
+                }
+                offset += 1;
+            }
+        }
+        Ok(result)
+    }
+
+    pub(super) fn reflow(&mut self, n: &mut NodeAst, size: &mut [f64; 2]) -> Result<(), String> {
+        if auto(n) && dimensions(n)?[0] != size[0] {
+            resize(n, size[0], 0.);
+            self.measure(n)?;
+            size[1] = dimensions(n)?[1];
+        }
+        Ok(())
+    }
+    pub(super) fn measure(&mut self, n: &mut NodeAst) -> Result<(), String> {
+        if n.kind != "text" || !auto(n) {
+            return Ok(());
+        }
+        let [w, _] = dimensions(n)?;
+        if !n.children.is_empty() || get(&n.props, "columns").is_some() {
+            let mut preview = n.clone();
+            self.compose(&mut preview)?;
+            resize(n, w, dimensions(&preview)?[1]);
+            return Ok(());
+        }
+        let (_, step) = metrics(n)?;
+        let h = self.layout(n, &transformed(n), w)?.starts.len() as f64 * step;
+        resize(n, w, h);
+        Ok(())
+    }
+
+    pub(super) fn compose(&mut self, n: &mut NodeAst) -> Result<(), String> {
+        let linked = get(&n.props, "next-frame").is_some();
+        let columns = get(&n.props, "columns");
+        if linked && (auto(n) || columns.is_some() || !n.children.is_empty() || n.id.is_empty()) {
+            return Err("Links require named, fixed plain text frames".into());
+        }
+        if !n.children.is_empty() {
+            if !content(n).is_empty()
+                || columns.is_some()
+                || get(&n.props, "direction") == Some("rtl")
+            {
+                return Err("Use spans in a single left-to-right frame without content".into());
+            }
+            return self.inline(n);
+        }
+        if let Some(raw) = columns {
+            let count = raw
+                .parse::<usize>()
+                .ok()
+                .filter(|v| (1..=1024).contains(v))
+                .ok_or("Invalid column count")?;
+            return self.columns(n, count);
+        }
+        Ok(())
+    }
+
+    fn columns(&mut self, n: &mut NodeAst, count: usize) -> Result<(), String> {
+        let [w, h] = dimensions(n)?;
+        let gap = length(get(&n.props, "column-gap").unwrap_or("0"))?;
+        let width = (w - gap * (count - 1) as f64) / count as f64;
+        if gap < 0. || width <= 0. {
+            return Err("Invalid column width or gap".into());
+        }
+        let (_, step) = metrics(n)?;
+        let text = transformed(n);
+        let starts = self.layout(n, &text, width)?.starts;
+        let per = starts.len().div_ceil(count);
+        check_height(n, h, per as f64 * step)?;
+        for (i, chunk) in starts.chunks(per).enumerate() {
+            let end = starts.get((i + 1) * per).copied().unwrap_or(text.len());
+            let mut col = fragment(n, format!("{}_col{}", n.id, i + 1));
+            set(
+                &mut col.props,
+                "content",
+                format!("\"{}\"", text[chunk[0]..end].trim_end()),
+            );
+            set(
+                &mut col.props,
+                "at",
+                format!("{}mm 0mm", i as f64 * (width + gap)),
+            );
+            resize(
+                &mut col,
+                width,
+                if auto(n) || h == 0. {
+                    step * chunk.len() as f64
+                } else {
+                    h
+                },
+            );
+            n.children.push(col);
+        }
+        finish_group(n, w, h, per as f64 * step);
+        Ok(())
+    }
+
+    fn inline(&mut self, n: &mut NodeAst) -> Result<(), String> {
+        let [w, h] = dimensions(n)?;
+        let mut lines = vec![Vec::new()];
+        let (mut used, mut space) = (0., 0.);
+        let mut index = 0;
+        for span in std::mem::take(&mut n.children) {
+            if span.kind != "span" || span.id.is_empty() || !span.children.is_empty() {
+                return Err("Expected named text spans".into());
+            }
+            let mut run = fragment(n, span.id);
+            for p in span.props {
+                set(&mut run.props, &p.key, p.value)
+            }
+            let (size, step) = metrics(&run)?;
+            let text = transformed(&run);
+            let mut rest = text.as_str();
+            while let Some(c) = rest.chars().next() {
+                if c == '\n' {
+                    lines.push(vec![]);
+                    used = 0.;
+                    space = 0.;
+                    rest = &rest[1..];
+                    continue;
+                }
+                let end = rest
+                    .find(|v: char| v == '\n' || v.is_whitespace() != c.is_whitespace())
+                    .unwrap_or(rest.len());
+                let word = &rest[..end];
+                rest = &rest[end..];
+                let width = self.layout(&run, word, 0.)?.width;
+                if c.is_whitespace() {
+                    space += width;
+                    continue;
+                }
+                if w > 0. && used > 0. && used + space + width > w {
+                    lines.push(vec![]);
+                    used = 0.;
+                    space = 0.
+                }
+                let mut part = fragment(&run, format!("{}__{index}", run.id));
+                index += 1;
+                set(&mut part.props, "content", format!("\"{word}\""));
+                set(&mut part.props, "text-align", "left".into());
+                resize(&mut part, width, step);
+                lines
+                    .last_mut()
+                    .unwrap()
+                    .push((part, used + space, width, size, step));
+                used += space + width;
+                space = 0.;
+            }
+        }
+        let align = match get(&n.props, "text-align") {
+            Some("center") => 0.5,
+            Some("right") => 1.,
+            _ => 0.,
+        };
+        let mut y = 0.;
+        for line in lines {
+            let max = line.iter().map(|r| r.3).fold(0., f64::max);
+            let height = line
+                .iter()
+                .map(|r| r.4)
+                .reduce(f64::max)
+                .unwrap_or(metrics(n)?.1);
+            let shift = (w - line.last().map_or(0., |r| r.1 + r.2)).max(0.) * align;
+            for (mut part, x, _, size, _) in line {
+                set(
+                    &mut part.props,
+                    "at",
+                    format!("{}mm {}mm", x + shift, y + (max - size) * 0.85),
+                );
+                n.children.push(part);
+            }
+            y += height;
+        }
+        check_height(n, h, y)?;
+        finish_group(n, w, h, y);
+        Ok(())
+    }
+
+    pub(super) fn stories(&mut self, doc: &mut DocumentAst) -> Result<(), String> {
+        let mut frames = HashMap::new();
+        let mut links = HashMap::new();
+        let mut incoming = HashSet::new();
+        let mut pending: Vec<_> = doc
+            .pages
+            .iter_mut()
+            .flat_map(|p| &mut p.layers)
+            .flat_map(|l| &mut l.nodes)
+            .collect();
+        while let Some(n) = pending.pop() {
+            if let Some(target) = get(&n.props, "next-frame") {
+                if n.kind != "text" || target.is_empty() || !incoming.insert(target.to_owned()) {
+                    return Err(format!("Invalid or duplicate link to {target}"));
+                }
+                links.insert(n.id.clone(), target.to_owned());
+            }
+            if n.kind == "text" {
+                if n.id.is_empty() {
+                    self.finish(n)?
+                } else {
+                    frames.insert(n.id.clone(), n);
+                }
+            } else {
+                pending.extend(&mut n.children)
+            }
+        }
+        for target in &incoming {
+            if !frames.get(target).is_some_and(|n| content(n).is_empty()) {
+                return Err(format!("Expected empty text frame {target}"));
+            }
+        }
+        let mut visited = 0;
+        for head in links.keys().filter(|name| !incoming.contains(*name)) {
+            let mut name = head;
+            let story = content(frames[name]).to_owned();
+            let mut rest = story.as_str();
+            while let Some(next) = links.get(name) {
+                let frame = frames.get_mut(name).unwrap();
+                let [w, h] = dimensions(frame)?;
+                let capacity = (h / metrics(frame)?.1 + 1e-8) as usize;
+                if capacity == 0 || w <= 0. {
+                    return Err(format!("Frame {name} must fit at least one line"));
+                }
+                let layout = self.layout(frame, rest, w)?;
+                let split = layout.starts.get(capacity).copied().unwrap_or(rest.len());
+                set(
+                    &mut frame.props,
+                    "content",
+                    format!("\"{}\"", rest[..split].trim_end()),
+                );
+                rest = &rest[split..];
+                name = next;
+                visited += 1;
+            }
+            set(
+                &mut frames.get_mut(name).unwrap().props,
+                "content",
+                format!("\"{rest}\""),
+            );
+        }
+        if visited != links.len() {
+            return Err("Cycle in text frame links".into());
+        }
+        for n in frames.into_values() {
+            self.finish(n)?
+        }
+        Ok(())
+    }
+    fn finish(&mut self, n: &mut NodeAst) -> Result<(), String> {
+        let [w, h] = dimensions(n)?;
+        let layout = self.layout(n, &transformed(n), w)?;
+        let height = metrics(n)?.1 * layout.starts.len() as f64;
+        check_height(n, h, height)?;
+        if auto(n) {
+            resize(n, w, height)
+        }
+        let lines = layout.lines(&transformed(n));
+        n.props
+            .retain(|p| !matches!(p.key.as_str(), "@auto" | "next-frame"));
+        set(&mut n.props, "@lines", lines);
+        Ok(())
+    }
+}
+
+fn fragment(n: &NodeAst, id: String) -> NodeAst {
+    let props = n
+        .props
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.key.as_str(),
+                "fill"
+                    | "direction"
+                    | "text-align"
+                    | "text-transform"
+                    | "letter-spacing"
+                    | "text-decoration"
+                    | "line-height"
+                    | "overflow"
+            ) || p.key.starts_with("font-")
+        })
+        .cloned()
+        .collect();
+    NodeAst {
+        kind: "text".into(),
+        id,
+        props,
+        children: vec![],
+    }
+}
+fn finish_group(n: &mut NodeAst, w: f64, h: f64, used: f64) {
+    if auto(n) || h == 0. {
+        resize(n, w, used)
+    }
+    n.kind = "group".into();
+    n.props.retain(|p| {
+        !matches!(
+            p.key.as_str(),
+            "@auto" | "content" | "columns" | "column-gap" | "fill"
+        )
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse_document;
+    fn compile(body: &str) -> Result<DocumentAst, String> {
+        parse_document(&format!(
+            "@version 0.8; document d {{ page p {{ {body} }} }}"
+        ))
+    }
+    #[test]
+    fn reject_invalid_threads() {
+        for other in [
+            "",
+            "text b {content:\"busy\";}",
+            "text b {next-frame:a;size:20mm 10mm;}",
+            "text b {} text c {size:20mm 10mm;next-frame:b;}",
+        ] {
+            assert!(compile(&format!("text a {{size:20mm 10mm;next-frame:b;}} {other}")).is_err());
+        }
+        for fields in [
+            "size:20mm 1mm;",
+            "width:20mm;height:auto;",
+            "size:20mm 20mm;columns:2;",
+        ] {
+            assert!(compile(&format!("text a {{{fields}next-frame:b;}} text b {{}}")).is_err());
+        }
+    }
+    #[test]
+    fn preserve_unicode_and_paragraphs() {
+        let doc=compile("text a {size:90mm 6mm;content:\"Été 東京\nمرحبا\nΚαλημέρα\";next-frame:b;} text b {width:90mm;height:auto;}").unwrap();
+        let nodes = &doc.pages[0].layers[0].nodes;
+        assert_eq!(content(&nodes[0]), "Été 東京");
+        assert_eq!(content(&nodes[1]), "مرحبا\nΚαλημέρα");
+        assert_eq!(
+            dimensions(&nodes[1]).unwrap()[1],
+            metrics(&nodes[1]).unwrap().1 * 2.
+        );
+    }
+    #[test]
+    fn remeasure_after_shrink() {
+        let doc=compile("group g {size:30mm 90mm;layout:flex;align:center;text story {width:90mm;height:auto;content:\"Words in a very narrow frame that should wrap.\";}}").unwrap();
+        let child = &doc.pages[0].layers[0].nodes[0].children[0];
+        let [w, h] = dimensions(child).unwrap();
+        assert_eq!(w, 30.);
+        assert!(h > metrics(child).unwrap().1);
+        assert_eq!(
+            pair(&child.props, "at").unwrap().unwrap()[1],
+            (90. - h) / 2.
+        );
+    }
+}

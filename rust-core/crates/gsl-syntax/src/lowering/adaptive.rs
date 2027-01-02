@@ -5,6 +5,8 @@ use super::{
 };
 use crate::length_mm as length;
 mod placement;
+mod publishing;
+use publishing::Composer;
 mod vector;
 
 fn get<'a>(props: &'a [Prop], key: &str) -> Option<&'a str> {
@@ -104,6 +106,7 @@ fn viewport(props: &mut [Prop], base: [f64; 2], seconds: f64) -> Result<[f64; 2]
     Ok(size)
 }
 pub(crate) fn lower(doc: &mut DocumentAst, seconds: f64) -> Result<(), String> {
+    let mut composer = Composer::default();
     let base = viewport(&mut doc.props, [210., 297.], seconds)?;
     for page in &mut doc.pages {
         let viewport = viewport(&mut page.props, base, seconds)?;
@@ -120,32 +123,44 @@ pub(crate) fn lower(doc: &mut DocumentAst, seconds: f64) -> Result<(), String> {
             }
             frames::resolve(&mut layer.nodes, Some(ctx))?;
             for n in &mut layer.nodes {
-                lower_node(n, ctx)?
+                lower_node(n, ctx, &mut composer)?
             }
         }
     }
-    Ok(())
+    composer.stories(doc)?;
+    crate::validate_ids(doc)
 }
-fn lower_node(n: &mut NodeAst, ctx: Context) -> Result<(), String> {
-    if n.kind == "slot"
-        || n.kind == "span"
-        || get(&n.props, "next-frame").is_some()
-        || (n.kind == "text" && get(&n.props, "columns").is_some())
-    {
-        return Err(format!("Unsupported native composition on {}", n.id));
+fn lower_node(n: &mut NodeAst, ctx: Context, composer: &mut Composer) -> Result<(), String> {
+    if matches!(n.kind.as_str(), "slot" | "span") {
+        return Err(format!("Unexpected {}", n.kind));
     }
     let ctx = Context {
         parent: pair(&n.props, "size")?,
         ..ctx
     };
     frames::resolve(&mut n.children, Some(ctx))?;
+    if n.kind == "text" {
+        return composer.compose(n);
+    }
+    for child in &mut n.children {
+        if child.kind == "text" && !child.children.is_empty() {
+            frames::resolve(
+                &mut child.children,
+                Some(Context {
+                    parent: pair(&child.props, "size")?,
+                    ..ctx
+                }),
+            )?;
+        }
+        composer.measure(child)?
+    }
     if get(&n.props, "layout").is_some() {
-        placement::arrange(n, ctx.parent.ok_or("Layout needs a size")?)?;
+        placement::arrange(n, ctx.parent.ok_or("Layout needs a size")?, composer)?;
     } else {
         legacy::flow(n)?;
     }
     for child in &mut n.children {
-        lower_node(child, ctx)?
+        lower_node(child, ctx, composer)?
     }
     vector::lower(n)
 }
@@ -248,12 +263,20 @@ mod tests {
         assert!(parse_document(&src.replace("slot icon {rect", "slot typo {rect")).is_err());
     }
     #[test]
+    fn sampled_angles_and_percentages() {
+        let doc=parse_document_with_options("@version 0.8; document d {page p { rect box {rotate:tween(0deg,90deg,0,2);opacity:tween(10%,50%,0,2);} }}",None,1.).unwrap();
+        let props = &doc.pages[0].layers[0].nodes[0].props;
+        assert_eq!(get(props, "rotate"), Some("45deg"));
+        assert_eq!(get(props, "opacity"), Some("30%"));
+        assert!(nodes("rect box { rotate:tween(0deg,1rad,0,2); }").is_err());
+    }
+    #[test]
     fn invalid_options_and_unsupported_composition() {
         let src = "@version 0.8; document d {}";
         assert!(parse_document_with_options(src, Some("typo"), 0.).is_err());
         assert!(parse_document_with_options(src, None, f64::NAN).is_err());
         assert!(parse_document("@version 0.7; @variant square {} document d {}").is_err());
         assert!(nodes("group g {combine:union; circle a {} circle b {}}").is_err());
-        assert!(nodes("text t {span a {content:\"hello\";}}").is_err());
+        assert!(nodes("text t {direction:rtl; span a {content:\"hello\";}}").is_err());
     }
 }

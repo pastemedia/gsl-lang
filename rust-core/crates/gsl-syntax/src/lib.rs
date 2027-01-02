@@ -1,4 +1,4 @@
-//! Zero-dependency GSL lexer and recursive-descent AST parser in Rust.
+//! GSL lexer and recursive-descent AST parser in Rust.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
@@ -392,6 +392,28 @@ pub fn length_mm(raw: &str) -> Result<f64, String> {
         }
     }
     Err(format!("Expected length, got {raw}"))
+}
+
+/// Apply the same case mapping before text measurement and rendering.
+pub fn transform_text(text:&str, transform:Option<&str>)->String {
+    match transform {
+        Some("uppercase") => text.to_uppercase(),
+        Some("lowercase") => text.to_lowercase(),
+        Some("capitalize") => {
+            let mut start = true;
+            let mut out = String::new();
+            for c in text.chars() {
+                if start {
+                    out.extend(c.to_uppercase());
+                } else {
+                    out.extend(c.to_lowercase());
+                }
+                start = !c.is_alphabetic();
+            }
+            out
+        }
+        _ => text.to_owned(),
+    }
 }
 
 pub fn parse_document(src: &str) -> Result<DocumentAst, String> {

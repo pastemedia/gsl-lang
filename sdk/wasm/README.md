@@ -19,7 +19,7 @@ const svg = renderGir(gir);
 document.querySelector("img").src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 ```
 
-The browser supplies fonts for SVG text. The renderer uses GIR line breaks and does not embed fonts. Linked images need a filesystem asset root and are unsupported in these string-only bindings. `renderSource(source, page)` accepts the [native 0.8 subset](../../spec/gsl-0.8.md#native-rust-source) at time zero using the base design.
+The browser supplies fonts for SVG text. Direct source compilation estimates character advances because WebAssembly cannot inspect browser fonts. For measured columns and linked stories, use GIR compiled with installed fonts. The renderer uses GIR line breaks and does not embed fonts. Linked images need a filesystem asset root and are unsupported in these string-only bindings. `renderSource(source, page)` accepts the [native 0.8 subset](../../spec/gsl-0.8.md#native-rust-source) at time zero using the base design.
 
 ## Node smoke test
 

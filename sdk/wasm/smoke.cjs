@@ -12,5 +12,10 @@ assert.match(wasm.renderSource("document d {size: 10mm 10mm; page p {rect r {siz
 const source = name => fs.readFileSync(path.join(__dirname, "../../examples/adaptive", name + ".gsl"), "utf8");
 assert.match(wasm.renderSource(source("poster")), /id="ochre"[^>]*width="35"/);
 assert.match(wasm.renderSource(source("motion")), /clip-path="url\(#mask_window\)"/);
+const journal = wasm.renderSource(source("journal"));
+assert.match(journal, /id="emblem"/);
+assert.match(journal, /id="intro_col2"/);
+assert.match(journal, /id="accent__1"/);
+assert.match(wasm.renderSource(source("journal"), "inside"), /id="continuation"/);
 assert.throws(() => wasm.renderGir("{}"));
 console.log("WebAssembly SVG smoke test passed");

@@ -11,18 +11,20 @@ cargo run --manifest-path rust-core/Cargo.toml -p gsl-cli -- svg square.gir > sq
 
 ## Native Rust source
 
-Run these commands from the repository root. Both commands read GSL directly.
+Run these commands from the repository root to compile GSL directly.
 
 ```sh
 cargo run --manifest-path rust-core/Cargo.toml -p gsl-cli -- gir examples/adaptive/poster.gsl --variant square > square.gir
 cargo run --manifest-path rust-core/Cargo.toml -p gsl-cli -- svg examples/adaptive/motion.gsl --time 1 > frame.svg
+cargo run --manifest-path rust-core/Cargo.toml -p gsl-cli -- svg examples/adaptive/journal.gsl --page inside > inside.svg
 ```
 
 Both `gir` and `svg` accept `--variant` and `--time` for source files. Defaults are the base design and zero seconds. Rust callers can use `gsl_syntax::parse_document_with_options(source, variant, seconds)` and `gsl_gir::compile_with_options(source, base_dir, variant, seconds)`.
 
-- Rust resolves length arithmetic, viewport units, parent and sibling constraints, flex and grid layout, named variants, direct component slots and scalar or length tweens.
-- Native automatic text height counts explicit lines using the font size and line height. Use Python for measured wrapping, styled spans, linked text frames and measured columns.
-- Native masks accept unrotated circles, ellipses, square-cornered rectangles and paths at the origin. Native `difference` accepts two circles when the second lies inside the first. Compile more complex vector operations with Python and render the resulting GIR with Rust.
+- Rust resolves length arithmetic, viewport units, parent and sibling constraints, flex and grid layout, named variants, direct component slots and tweens of lengths, numbers, percentages and angles.
+- The [two-page journal](../examples/adaptive/journal.gsl) demonstrates styled words, measured columns and linked frames. The native compiler measures text with cosmic-text and installed fonts. GIR records the resulting lines. Font selection and line breaks can differ from Python’s Pango output. With no installed fonts, including WebAssembly, direct source compilation estimates advances. Use precompiled GIR to preserve line breaks in the browser.
+- Rust supports masks and all four boolean operations on rectangles, rounded rectangles, circles, ellipses and SVG paths. General boolean operations flatten curves with a 0.001 mm tolerance before polygon clipping. A contained circular cutout in a circle retains exact SVG arcs. Rotate the resulting group instead of individual operands.
+- The native CLI exports sampled frames as SVG or GIR. Use the Python CLI for animated GIF export and Studio.
 
 ## Expressions
 

@@ -328,6 +328,10 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             }
         }
         "text" => {
+            if prop_val(n,"overflow")==Some("clip") && w>0. && h>0. {
+                out.push_str(&format!(r#"<clipPath id="text_clip_{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath>"#));
+                extra.push_str(&format!(r#" clip-path="url(#text_clip_{id})""#));
+            }
             let content = &shaping::content(n);
             let fs_mm = prop_val(n, "font-size")
                 .and_then(|s| gsl_syntax::length_mm(s).ok().or_else(|| s.parse::<f64>().ok().map(|pt| pt * 25.4 / 72.0)))
@@ -338,6 +342,9 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
                 out.push_str(&format!(r#"{indent}<path id="{id}" aria-label="{}" font-family="{}" data-direction="{direction}" fill="{}" d="{path}"{extra}/>
 "#,xml_escape(content),xml_escape(&families),xml_escape(fill)));
                 return Ok(());
+            }
+            if let Some(decoration @ ("underline" | "line-through"))=prop_val(n,"text-decoration") {
+                extra.push_str(&format!(r#" text-decoration="{decoration}""#));
             }
             if cfg!(target_arch = "wasm32") {
                 let weight = shaping::weight(n);

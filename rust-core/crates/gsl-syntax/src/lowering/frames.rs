@@ -133,6 +133,7 @@ pub(super) fn resolve(nodes: &mut [NodeAst], ctx: Option<math::Context>) -> Resu
         active: HashSet::new(),
         cache: HashMap::new(),
     };
+    let mut automatic = vec![];
     let mut updates = vec![];
     for (i, node) in nodes.iter().enumerate() {
         for (pair, a, b) in [("at", "left", "top"), ("size", "width", "height")] {
@@ -146,15 +147,11 @@ pub(super) fn resolve(nodes: &mut [NodeAst], ctx: Option<math::Context>) -> Resu
             let auto =
                 ctx.is_some() && b == "height" && node.kind == "text" && f.get(b) == Some(&"auto");
             let unbounded = b == "height" && node.kind == "text" && (!f.contains_key(b) || auto);
-            let font = f.get("font-size").copied().unwrap_or("12pt");
-            let line = f.get("line-height").copied().unwrap_or("1.25");
-            let lines = f.get("content").map_or(1, |s| s.lines().count());
+            if auto {
+                automatic.push(i);
+            }
             let x = frames.get(&keys[i], a)?;
-            let y = if auto {
-                length(&frames.rewrite(font)?)?
-                    * line.parse::<f64>().map_err(|_| "Invalid line height")?
-                    * lines as f64
-            } else if unbounded {
+            let y = if unbounded {
                 0.
             } else {
                 frames.get(&keys[i], b)?
@@ -179,6 +176,12 @@ pub(super) fn resolve(nodes: &mut [NodeAst], ctx: Option<math::Context>) -> Resu
         for (p, value) in nodes.iter_mut().flat_map(|n| &mut n.props).zip(values) {
             p.value = value;
         }
+    }
+    for i in automatic {
+        nodes[i].props.push(Prop {
+            key: "@auto".into(),
+            value: "true".into(),
+        })
     }
     for (i, a, b, p) in updates {
         nodes[i].props.retain(|v| v.key != a && v.key != b);

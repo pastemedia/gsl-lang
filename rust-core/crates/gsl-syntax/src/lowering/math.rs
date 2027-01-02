@@ -142,6 +142,37 @@ pub(super) fn rewrite(
             && p.tokens.get(1).is_some_and(|t| t.kind == TokenKind::LParen))
             || (t.kind == TokenKind::Number && (s.ends_with("vw") || s.ends_with("vh")))
         {
+            // Preserve angle and percent units outside arithmetic. The expression
+            // evaluator otherwise normalizes all percentages to scalar factors.
+            if s == "tween" && p.tokens.len() >= 10 {
+                let args = &p.tokens[..10];
+                if let Some(unit) = ["deg", "rad", "%"]
+                    .into_iter()
+                    .find(|u| args[2].lexeme.ends_with(u) || args[4].lexeme.ends_with(u))
+                {
+                    let mut values = args.to_vec();
+                    for i in [2, 4] {
+                        values[i].lexeme = values[i]
+                            .lexeme
+                            .strip_suffix(unit)
+                            .ok_or("Incompatible tween units")?
+                            .to_owned();
+                    }
+
+                    let mut parser = Parser {
+                        tokens: &values,
+                        ctx,
+                        lookup: |_: &str, _: &str| Err("Expected numeric tween".into()),
+                    };
+                    let result = parser.expr(3, 0)?;
+                    if !parser.tokens.is_empty() || result.1 {
+                        return Err("Expected numeric tween".into());
+                    }
+                    p.tokens = &p.tokens[10..];
+                    out.push(format!("{}{unit}", result.0));
+                    continue;
+                }
+            }
             let q = p.expr(3, 0)?;
             out.push(format!("{}{}", q.0, if q.1 { "mm" } else { "" }));
         } else {

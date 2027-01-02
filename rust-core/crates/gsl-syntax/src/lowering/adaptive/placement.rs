@@ -1,4 +1,4 @@
-use super::{get, length, pair, set, NodeAst, Prop};
+use super::{get, length, pair, set, Composer, NodeAst, Prop};
 
 struct Item<'a> {
     node: &'a mut NodeAst,
@@ -11,7 +11,11 @@ struct BoxLayout<'a> {
     pad: f64,
     gap: f64,
 }
-pub(super) fn arrange(n: &mut NodeAst, mut extent: [f64; 2]) -> Result<(), String> {
+pub(super) fn arrange(
+    n: &mut NodeAst,
+    mut extent: [f64; 2],
+    composer: &mut Composer,
+) -> Result<(), String> {
     let props = &n.props;
     if n.kind != "group" || get(props, "flow").is_some() {
         return Err("Layout requires a group without flow".into());
@@ -43,8 +47,8 @@ pub(super) fn arrange(n: &mut NodeAst, mut extent: [f64; 2]) -> Result<(), Strin
         });
     }
     match get(props, "layout") {
-        Some("grid") => layout.grid(&mut items)?,
-        Some("flex") => layout.flex(&mut items)?,
+        Some("grid") => layout.grid(&mut items, composer)?,
+        Some("flex") => layout.flex(&mut items, composer)?,
         _ => return Err("Unknown layout".into()),
     }
     for item in items {
@@ -96,7 +100,7 @@ fn tracks(raw: &str) -> Result<Vec<&str>, String> {
     Ok(result)
 }
 impl BoxLayout<'_> {
-    fn grid(&self, items: &mut [Item]) -> Result<(), String> {
+    fn grid(&self, items: &mut [Item], composer: &mut Composer) -> Result<(), String> {
         let columns = tracks(get(self.props, "columns").unwrap_or("2"))?;
         let count = columns.len();
         let mut rows = get(self.props, "rows")
@@ -149,11 +153,14 @@ impl BoxLayout<'_> {
                 if item.size[axis] == 0. {
                     item.size[axis] = sizes[j]
                 }
+                if axis == 0 {
+                    composer.reflow(item.node, &mut item.size)?
+                }
             }
         }
         Ok(())
     }
-    fn flex(&self, mut items: &mut [Item]) -> Result<(), String> {
+    fn flex(&self, mut items: &mut [Item], composer: &mut Composer) -> Result<(), String> {
         let direction = get(self.props, "direction").unwrap_or("row");
         let main = match direction {
             "row" | "row-reverse" => 0,
@@ -169,6 +176,12 @@ impl BoxLayout<'_> {
         let align = get(self.props, "align").unwrap_or("start");
         let justify = get(self.props, "justify").unwrap_or("start");
         let available = self.extent[main];
+        if main == 1 && align == "stretch" && !wrap {
+            for item in items.iter_mut() {
+                item.size[0] = self.extent[0];
+                composer.reflow(item.node, &mut item.size)?
+            }
+        }
         let mut offset = self.pad;
         while !items.is_empty() {
             let mut used = 0.;
@@ -213,6 +226,11 @@ impl BoxLayout<'_> {
                 free = available
                     - self.gap * (n - 1) as f64
                     - line.iter().map(|i| i.size[main]).sum::<f64>();
+            }
+            if main == 0 {
+                for item in line.iter_mut() {
+                    composer.reflow(item.node, &mut item.size)?
+                }
             }
             let span = if wrap {
                 line.iter().map(|i| i.size[cross]).fold(0., f64::max)

@@ -109,6 +109,7 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     let props = n
         .props
         .iter()
+        .filter(|p| !p.key.starts_with('@'))
         .map(|p| (p.key.clone(), json!(p.value)))
         .collect::<Map<_, _>>();
     let rotate = get("rotate").unwrap_or("0");
@@ -159,6 +160,7 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
     match n.kind.as_str() {
         "text" => {
             result["text"] = json!({"content":shaping::content(n),"text_transform":get("text-transform").unwrap_or("none"),
+              "wrapped_lines":get("@lines").map(|s|s.split('\n').collect::<Vec<_>>()).unwrap_or_default(),
               "font_family":shaping::families(n),"font_weight":shaping::weight(n),
               "font_size_pt":parse_one_mm(get("font-size"),12.*25.4/72.)*72./25.4,
               "letter_spacing_pt":parse_one_mm(get("letter-spacing"),0.)*72./25.4,

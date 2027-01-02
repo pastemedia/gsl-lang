@@ -210,7 +210,14 @@ fn node(v: &Value) -> Result<NodeAst, String> {
                 t["content"].as_str().ok_or("Missing text content")?
             ),
         ));
-        for key in ["font_family", "direction", "font_features", "text_align"] {
+        for key in [
+            "font_family",
+            "direction",
+            "font_features",
+            "text_align",
+            "text_decoration",
+            "overflow",
+        ] {
             if let Some(s) = t[key].as_str() {
                 props.push(field(&key.replace('_', "-"), s));
             }
