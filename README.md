@@ -102,7 +102,7 @@ Use `toc: true; paginate: true;` for a contents list that can grow. Put `footnot
 
 Open [Fieldnotes](examples/adaptive/fieldnotes.gsl) in Studio and choose **story / ebb** in the span editor to edit a footnote. Rust and Python keep each note on the page containing its marker and restart numbering on the next page. Reserve space for a separate notes frame.
 
-Open [Harbour](examples/adaptive/harbour.gsl) in Studio to wrap styled English and French text around a curved sailboat outline across two columns.
+Open [Harbour](examples/adaptive/harbour.gsl) in Studio and select the `sails` path. Choose **Edit nodes** and drag a control point to reshape the boat. Release it to reflow the English and French text around the new outline across two columns.
 
 Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual hyphenation and per-span dictionary controls in Studio.
 

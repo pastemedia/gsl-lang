@@ -271,7 +271,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
         host: server.server_addr().to_string(),
         root: input.as_deref().and_then(Path::parent),
         html,
-        script: script.replace("/* ADVANCED_STUDIO */", include_str!("studio/advanced.js")),
+        script: script.replace("/* ADVANCED_STUDIO */", concat!(include_str!("studio/paths.js"), "\n", include_str!("studio/advanced.js"))),
         config: json!({"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
             .to_string(),
     };

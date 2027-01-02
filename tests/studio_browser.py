@@ -30,6 +30,83 @@ document art {
 """
 
 
+def exercise_nodes(page):
+    editor = page.locator("#editor")
+    source = ART.replace('rect a {', 'path curve {at:12mm 10mm; d:"M0 10 c5 -8 15 -8 20 0 q10 10 20 0 Z"; fill:#218679;}\n      rect a {')
+    editor.fill(source)
+    curve = page.locator("#canvasFrame #curve")
+    curve.wait_for()
+    page.select_option("#objectList", "curve")
+    page.click("#editNodes")
+    overlay = page.locator("#canvasFrame .pathOverlay")
+    expect(overlay.locator("rect")).to_have_count(3)
+    expect(overlay.locator("circle")).to_have_count(3)
+    expect(overlay.locator("line")).to_have_count(4)
+    page.select_option("#zoom", "2")
+    page.select_option("#snapStep", "1")
+    handle = overlay.locator("circle").first
+
+    assert handle.evaluate("""el => {
+      const path = document.querySelector("#canvasFrame #curve");
+      const start = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+      const anchor = el.parentNode.querySelector("rect").getScreenCTM();
+      return Math.hypot(start.x - anchor.e, start.y - anchor.f) < 0.01;
+    }""")
+
+    def drag():
+        handle.scroll_into_view_if_needed()
+        x, y, dx, dy = handle.evaluate("""el => {
+          const m = el.getScreenCTM();
+          return [m.e, m.f, 3 * m.a, 4 * m.d];
+        }""")
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=4)
+        expect(curve).to_have_attribute("d", "M 0 10 C 8 6 15 2 20 10 Q 30 20 40 10 Z")
+
+    drag()
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(editor).to_have_value(source)
+    expect(curve).to_have_attribute("d", "M0 10 c5 -8 15 -8 20 0 q10 10 20 0 Z")
+    drag()
+    page.mouse.up()
+    expect(editor).not_to_have_value(source)
+    edited = editor.input_value()
+    assert edited == source.replace("M0 10 c5 -8 15 -8 20 0 q10 10 20 0 Z", "M 0 10 C 8 6 15 2 20 10 Q 30 20 40 10 Z")
+    expect(overlay.locator("circle").first).to_be_focused()
+    overlay.locator("rect").nth(1).press("ArrowRight")
+    moved = edited.replace("15 2 20 10", "16 2 21 10")
+    expect(editor).to_have_value(moved)
+    expect(overlay.locator("rect").nth(1)).to_be_focused()
+    page.keyboard.press("Insert")
+    split = moved.replace("C 8 6 16 2 21 10", "C 4 8 8 6 11.625 5.5 C 15.25 5 18.5 6 21 10")
+    expect(editor).to_have_value(split)
+    expect(overlay.locator("rect")).to_have_count(4)
+    page.click("#btnUndo")
+    expect(editor).to_have_value(moved)
+    page.click("#btnUndo")
+    expect(editor).to_have_value(edited)
+    page.click("#btnUndo")
+    expect(editor).to_have_value(source)
+    page.select_option("#templateSelect", "Harbour")
+    word = page.locator("#canvasFrame #english__2")
+    word.wait_for()
+    before = word.get_attribute("d")
+    page.select_option("#objectList", "sails")
+    if page.locator("#editNodes").get_attribute("aria-pressed") == "false":
+        page.click("#editNodes")
+    # Extend the second sail towards the first line of body text.
+    overlay.locator("rect").nth(3).press("Shift+ArrowUp")
+    expect(word).not_to_have_attribute("d", before)
+    assert "M 18 -5 L 26 23" in editor.input_value()
+    page.select_option("#editAction", "Lock / unlock")
+    expect(page.locator("#editNodes")).to_be_disabled()
+    expect(overlay).to_have_count(0)
+    page.reload()
+    page.wait_for_selector("#objectPanel")
+
+
 def exercise_ranges(page):
     editor = page.locator("#editor")
     area = page.locator('[name="storyRange"]')
@@ -411,6 +488,7 @@ def main():
             errors = []
             page.on("pageerror", errors.append)
             page.goto(url)
+            exercise_nodes(page)
             exercise_ranges(page)
             exercise(page)
             assert not errors, errors

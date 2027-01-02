@@ -15,6 +15,7 @@ tempfile = "3"
 tiny_http = "0.12"
 serde_json = "1"
 sha2 = "0.10"
+svgtypes = "0.15"
 svg2pdf = "0.13"
 pdf-writer = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

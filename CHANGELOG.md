@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added on-canvas path editing in native Studio. Drag anchors and Bézier controls, nudge points with the keyboard and split line or curve segments without changing their shape.
 - Added Studio range editing for literal text. Select across styled spans to change typography, preview the selection or replace words within a span. Edits preserve footnotes and support undo and redo.
 - Added page-local footnotes on styled spans in Rust, Python and Studio. Markers follow text through linked frames and generated pages. See the bilingual Fieldnotes example.
 - Fixed a Python column lookup error when styled text wrapped around a shape continued on another page.

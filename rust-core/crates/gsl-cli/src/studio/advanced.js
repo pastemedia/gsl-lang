@@ -22,6 +22,7 @@ const advanced = (() => {
     <button id="pan" type="button" aria-pressed="false">Pan</button>
     <select id="layerPick" aria-label="Source layer"></select>
     <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
+    <button type="button" id="editNodes" aria-pressed="false" disabled>Edit nodes</button>
     <button type="button" id="editRange" disabled>Edit text</button>
     <button type="button" id="properties">More options</button>
     <button type="button" id="readingOrder">Reading order</button>
@@ -122,6 +123,7 @@ const advanced = (() => {
     canvasFrame
       .querySelectorAll("[id]")
       .forEach((el) => el.classList.toggle("inspected", selected.includes(el.id)));
+    if (selected.length > 1) syncNodes();
     if (selected.length > 1) canvasFrame.querySelectorAll(".frameTool").forEach((el) => el.remove());
   }
   function toggle(id) {
@@ -134,6 +136,7 @@ const advanced = (() => {
     byId("picked").textContent = "";
     const b = index.get(id);
     const isLocked = locked(b);
+    syncNodes(b);
     byId("editRange").disabled = b?.kind !== "text" || isLocked;
     byId("properties").disabled = !b || isLocked;
     if (isLocked) {
@@ -775,6 +778,35 @@ const advanced = (() => {
   }
   document.addEventListener("keydown", keyboard);
   const svg = () => canvasFrame.querySelector("svg");
+  const nodeButton = byId("editNodes");
+  let nodeMode = false, overlay;
+  function syncNodes(b) {
+    if (overlay) message("");
+    overlay?.remove();
+    overlay = null;
+    const path = b?.kind === "path" && svg()?.querySelector("path#" + CSS.escape(b.id));
+    nodeButton.disabled = !path || locked(b);
+    nodeButton.setAttribute("aria-pressed", String(nodeMode && !nodeButton.disabled));
+    if (nodeButton.disabled || !nodeMode) return;
+    if (!b.segments || raw(b, "d") !== '"' + path.getAttribute("d") + '"') {
+      nodeMode = false;
+      nodeButton.setAttribute("aria-pressed", "false");
+      message("Choose a literal path of up to 512 segments without arcs. Use More options for other paths.");
+      return;
+    }
+    const snapshot = source;
+    overlay = pathOverlay(svg(), path, b.segments, (value, focus) => run(async () => {
+      requireThat(snapshot === source, "Preview changed. Select the path again.");
+      await commit([prop(b, "d", quote(value))], [b.id]);
+      overlay?.focus(focus);
+    }), message, () => nodeButton.click());
+  }
+  nodeButton.onclick = () => {
+    message("");
+    nodeMode = !nodeMode;
+    syncNodes(index.get(objectList.value));
+    overlay?.focus(0);
+  };
   function guidesOff() {
     svg()
       ?.querySelectorAll(".smartGuide")
@@ -860,7 +892,11 @@ const advanced = (() => {
         }
     }
   }
-  byId("zoom").onchange = byId("rulers").onchange = view;
+  byId("zoom").onchange = () => {
+    view();
+    if (overlay) syncNodes(index.get(objectList.value));
+  };
+  byId("rulers").onchange = view;
   let panning = false,
     origin,
     lastText;

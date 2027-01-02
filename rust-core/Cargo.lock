@@ -536,6 +536,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "svg2pdf",
+ "svgtypes",
  "tempfile",
  "tiny_http",
 ]
