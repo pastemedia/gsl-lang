@@ -1,0 +1,22 @@
+@version 0.8;
+document waves {
+  size: 110mm 110mm;
+  page tide {
+    rect paper { at: 0mm 0mm; size: 110mm 110mm; fill: #faf4e5; }
+    text story {
+      at: 12mm 12mm; size: 86mm 86mm;
+      font-family: "Noto Sans CJK JP"; font-size: 7mm; line-height: 2;
+      language: "ja"; writing-mode: vertical-rl; fill: #163649;
+      wrap-around: swell; wrap-gap: 3mm;
+      span shore { content: "海辺"; ruby: "うみべ"; fill: #a43c2b; }
+      span dawn { content: "の町に朝が来た。遠くから聞こえる波の音に耳を澄ます。"; }
+      span foam { content: "白波"; ruby: "しらなみ"; fill: #a43c2b; }
+      span sand { content: "が砂浜に小さな貝殻を残して、ゆっくりと引いていく。"; }
+    }
+    path swell {
+      at: 48mm 10mm; fill: #14716f;
+      d: "M0 0 H52 V32 C39 34 32 28 30 19 C35 24 40 23 43 20 C32 19 21 20 12 12 Z";
+      alt: "青緑色の波";
+    }
+  }
+}

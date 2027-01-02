@@ -112,8 +112,28 @@ text story {
 - Each extended grapheme cluster within a span occupies an upright em square. In vertical frames the compiler requests the font's `vert` and `vrt2` alternates. Latin text stays upright. Use a font with Japanese vertical forms. A line separator (U+2028) starts another line or column.
 - A quoted `ruby` reading sits above horizontal text or to the right of vertical text in half-size type. Keep both base and reading free of spaces and breaks. The pair moves together and the shorter sequence is centered along the longer one. Line or column pitch follows `line-height` with a minimum of 1 em, or 1.6 em throughout a frame with readings.
 - Automatic breaks avoid common opening brackets at line or column ends and closing punctuation, small kana and prolonged sound marks at the beginning. These are basic Japanese break rules. Full vertical font metrics and mixed sideways text remain future work.
-- Use one base type size. Set `text-align` to `start`, `center` or `end` to align each line or column after wrapping. Horizontal frames also accept `left` and `right`. Notes, shape exclusions, explicit column counts and paragraph spacing controls are unsupported in this mode. Each story can contain up to 10,000 clusters including readings.
+- Use one base type size. Set `text-align` to `start`, `center` or `end` to align each line or column after wrapping. Horizontal frames also accept `left` and `right`. Notes, explicit column counts and paragraph spacing controls are unsupported in this mode. Each story can contain up to 10,000 clusters including readings.
 - GIR keeps source order with `writing_mode` on the group and `ruby_id` and `ruby_role` on annotated glyphs. Tagged PDF groups each base and reading under `Ruby` as `RB` then `RT`. PDF 1.7 provides `TbRl` for vertical right-to-left columns and has no equivalent for vertical left-to-right columns. Test pronunciation and navigation with the intended reader.
+
+### Wrapping CJK text around artwork
+
+Use `wrap-around` on the first frame to keep upright text and ruby clear of a sibling rectangle, circle, ellipse, image or closed path. Use an unrotated frame and shape. The shape can appear later in the source. The [Waves example](../examples/adaptive/waves.gsl) places a curved path above the first columns.
+
+```gsl
+text story {
+  at: 12mm 12mm; size: 86mm 86mm;
+  font-family: "Noto Sans CJK JP"; font-size: 7mm;
+  language: "ja"; writing-mode: vertical-rl;
+  wrap-around: sun; wrap-gap: 3mm;
+  span shore { content: "海辺"; ruby: "うみべ"; }
+  span dawn { content: "の町に朝が来た。"; }
+}
+circle sun { at: 88mm 24mm; radius: 10mm; fill: #c14627; }
+```
+
+The composer measures the full line or column including its ruby lane, applies the nonnegative gap and chooses the longest continuous clear interval. Alignment uses that interval. A blocked column or one too short for the next group is skipped. Skipped columns do not count toward widow and orphan limits. The exclusion applies only on the first frame. Linked frames and generated continuation pages use their full dimensions.
+
+In Studio, choose **Wrap around** in the story settings and edit **wrap-gap**. Both compilers approximate curves with short line segments, so positions near curved boundaries can differ slightly.
 
 ### Continuing CJK stories
 

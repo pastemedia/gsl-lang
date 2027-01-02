@@ -540,7 +540,11 @@ def thread_frames(pages, compiler, numbered=False):
                     fields = compiler.layout_fields[id(n)]
                     compiler.exclusions[id(n)] = exclusion(n, compiler, fields, siblings)
                     if id(n) not in compiler.linked_spans:
-                        inline(n, compiler.wrap_spans[id(n)], compiler)
+                        if n.writing_mode:
+                            from .cjk import compose_grid
+                            compose_grid(n, compiler.wrap_spans[id(n)], compiler, n.writing_mode)
+                        else:
+                            inline(n, compiler.wrap_spans[id(n)], compiler)
                 elif n.children:
                     groups.append(n.children)
     if numbered:

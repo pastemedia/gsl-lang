@@ -368,18 +368,26 @@ impl Composer {
             }
         }
         if grid {
-            if get(&n.props, "next-frame").is_some() {
-                if n.id.is_empty() || get(&n.props, "paginate").is_some_and(|v| v != "false") {
-                    return Err("Use a named linked CJK story without pagination".into());
+            let linked = get(&n.props, "next-frame").is_some();
+            let wrapped = get(&n.props, "wrap-around").is_some();
+            if !wrapped && get(&n.props, "wrap-gap").is_some() {
+                return Err("wrap-gap needs wrap-around".into());
+            }
+            if wrapped && get(&n.props, "rotate").is_some() {
+                return Err("CJK wrapping needs an unrotated frame".into());
+            }
+            if linked || wrapped {
+                if n.id.is_empty()
+                    || (linked && get(&n.props, "paginate").is_some_and(|v| v != "false"))
+                {
+                    return Err(
+                        "Use a named CJK frame and choose either links or pagination".into(),
+                    );
                 }
                 set(&mut n.props, "@grid-mode", mode);
                 return Ok(());
             }
-            let breaks = cjk::compose(n, &mode, &mut [])?;
-            if !breaks.is_empty() {
-                self.inline_breaks.insert(n.id.clone(), breaks);
-            }
-            return Ok(());
+            return self.compose_grid(n, &mode, &mut []);
         }
         if n.children.is_empty() {
             apply_kerning(n)?;
@@ -707,8 +715,7 @@ impl Composer {
                     visited += 1;
                 }
                 if let Some(mode) = get(&source.props, "@grid-mode").map(str::to_owned) {
-                    source.props.retain(|p| p.key != "@grid-mode");
-                    cjk::compose(source, &mode, &mut targets)?;
+                    self.compose_grid(source, &mode, &mut targets)?;
                 } else {
                     self.inline(source, &mut targets)?;
                 }

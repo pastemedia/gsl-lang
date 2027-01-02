@@ -9,7 +9,7 @@ from .publishing import paragraph_limits, reject
 
 _OPEN = "「『（［【〈《〔"
 _CLOSE = "」』）］】〉》〕。、！？：；ーぁぃぅぇぉっゃゅょァィゥェォッャュョ"
-_UNSUPPORTED = {"columns", "wrap-around", "wrap-gap", "footnote",
+_UNSUPPORTED = {"columns", "footnote",
                 "endnote", "href", "hyphens", "baseline-grid", "paragraph-gap", "first-line-indent",
                 "hanging-indent", "letter-spacing", "text-justify", "text-wrap", "optical-margin"}
 
@@ -44,16 +44,32 @@ def _line(units, start, measure, em, *, lookahead=False):
     return end, end + (end < len(units))
 
 
-def _rows(units, start, measure, extent, em, thickness, step, limits):
+def _rows(units, start, measure, extent, em, thickness, step, limits, frame, exclusion):
     """Choose the break before placing glyphs, using the outgoing measure."""
     rows = []
     pos = start
     first = 0
-    while pos < len(units) and len(rows) * step + thickness <= extent + 1e-8:
-        end, after = _line(units, pos, measure, em)
+    slot = 0
+    while pos < len(units) and slot * step + thickness <= extent + 1e-8:
+        origin = slot * step
+        if frame.writing_mode == "vertical-rl":
+            origin = extent - thickness - origin
+        slot += 1
+        inset, available = 0., measure
+        if exclusion:
+            from .composition import interval
+            if slot > 50000:
+                reject(frame, "Excessive blocked CJK lines")
+            shape, gap = exclusion
+            inset, available = interval(frame, shape, origin, thickness, gap, width=measure)
+            if available <= 0:
+                continue
+        end, after = _line(units, pos, available, em)
         if after == pos:
+            if available < measure - 1e-8:
+                continue
             break
-        rows.append((end, after))
+        rows.append((end, after, origin, inset, available))
         pos = after
         if after > end and units[end][1][0] in _PARAGRAPH:
             first = len(rows)
@@ -77,10 +93,13 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
     paginate = keyword(fields, "paginate", "false", ("true", "false")) == "true"
     if paginate and (targets or not frame.id):
         reject(frame, "Use a named CJK story with either pagination or linked frames")
+    frame.writing_mode = mode
     frames = [frame, *targets]
     regions = []
     for region in frames:
         props = compiler.layout_fields[id(region)]
+        if region is not frame and {"wrap-around", "wrap-gap"} & props.keys():
+            reject(region, "Set wrap-around on the first CJK frame")
         if (min(region.w_mm, region.h_mm) <= 0 or _UNSUPPORTED & props.keys()
                 or "auto-height" in props or region.direction == "rtl"):
             reject(region, "Use a fixed CJK frame without paragraph flow options")
@@ -100,7 +119,7 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
     for run in runs:
         fields = compiler.layout_fields[id(run)]
         if (abs(run.font_size_pt - frame.font_size_pt) > 1e-7 or run.direction == "rtl"
-                or (_UNSUPPORTED | {"next-frame", "paginate", "widows", "orphans"}) & fields.keys() or not run.content):
+                or (_UNSUPPORTED | {"next-frame", "paginate", "widows", "orphans", "wrap-around", "wrap-gap"}) & fields.keys() or not run.content):
             reject(run, "Use nonempty upright spans at the frame font size")
         base = regex.findall(r"\X", run.content)
         count += len(base)
@@ -126,15 +145,16 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
     pending = ""
     while start < len(units):
         measure, extent, limits = regions[region]
-        rows = _rows(units, start, measure, extent, em, thickness, step, limits)
+        # The sibling artwork belongs only to the authored source frame.
+        exclusion = compiler.exclusions.get(id(frame)) if len(breaks) == 1 else None
+        rows = _rows(units, start, measure, extent, em, thickness, step, limits, frame, exclusion)
         paragraph = True
-        for line, (end, after) in enumerate(rows):
-            origin = extent - thickness - line * step if mode == "vertical-rl" else line * step
+        for end, after, origin, inset, available in rows:
             base_axis = origin + .6 * em if horizontal else origin
             ruby_axis = origin if horizontal else origin + 1.1 * em
             # Recompute after backtracking over prohibited punctuation breaks.
             row = units[start:end]
-            cursor = (measure - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
+            cursor = inset + (available - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
             for run, base, reading, cells in row:
                 advance = cells * em / 2
                 features = (run.font_features or "kern=1") if horizontal else (run.font_features + ",vert=1,vrt2=1").strip(",")
@@ -165,7 +185,7 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
         if start < len(units):
             if region + 1 < len(regions):
                 region += 1
-            elif not paginate or not rows:
+            elif not paginate or (not rows and not exclusion):
                 reject(frames[region], "CJK text cannot fit the frame and paragraph limits")
             breaks.append(len(children))
     if not children:

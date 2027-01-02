@@ -31,19 +31,27 @@ struct Line {
     paragraph_end: bool,
 }
 
+struct Slot {
+    line: Line,
+    origin: f64,
+    inset: f64,
+    available: f64,
+}
+
 struct Region {
+    reverse: bool,
     measure: f64,
     extent: f64,
     limits: [usize; 2],
 }
 
 impl Region {
-    fn line(&self, units: &[Unit], start: usize, em: f64, lookahead: bool) -> Line {
+    fn line(measure: f64, units: &[Unit], start: usize, em: f64, lookahead: bool) -> Line {
         let mut end = start;
         let mut used = 0.;
         while end < units.len() && !units[end].newline() {
             used += units[end].advance(em);
-            if used > self.measure + 1e-8 {
+            if used > measure + 1e-8 {
                 while end > start && !units[end].can_follow(&units[end - 1]) {
                     end -= 1;
                 }
@@ -76,25 +84,58 @@ impl Region {
 
     // Fit whole lines before emitting glyphs. As in styled flow, measure
     // widow lines at the outgoing width (height for vertical writing).
-    fn rows(&self, units: &[Unit], start: usize, em: f64, thickness: f64, step: f64) -> Vec<Line> {
+    fn rows(
+        &self,
+        units: &[Unit],
+        start: usize,
+        em: f64,
+        thickness: f64,
+        step: f64,
+        exclusion: Option<&composition::Exclusion>,
+    ) -> Result<Vec<Slot>, String> {
         let mut rows = vec![];
         let mut pos = start;
         let mut first = 0;
-        while pos < units.len() && rows.len() as f64 * step + thickness <= self.extent + 1e-8 {
-            let line = self.line(units, pos, em, false);
+        let mut slot = 0;
+        while pos < units.len() && slot as f64 * step + thickness <= self.extent + 1e-8 {
+            let offset = slot as f64 * step;
+            let origin = if self.reverse {
+                self.extent - thickness - offset
+            } else {
+                offset
+            };
+            slot += 1;
+            if slot > 50000 {
+                return Err("Excessive blocked CJK lines".into());
+            }
+            let (inset, available) = exclusion.map_or((0., self.measure), |shape| {
+                shape.interval(0., self.measure, origin, thickness)
+            });
+            if available <= 0. {
+                continue;
+            }
+            let line = Self::line(available, units, pos, em, false);
             if line.after == pos {
+                if available < self.measure - 1e-8 {
+                    continue;
+                }
                 break;
             }
             pos = line.after;
             if line.paragraph_end {
                 first = rows.len() + 1;
             }
-            rows.push(line);
+            rows.push(Slot {
+                line,
+                origin,
+                inset,
+                available,
+            });
         }
         if pos < units.len() && first < rows.len() {
             let [orphans, mut need] = self.limits;
             while need > 0 && pos < units.len() {
-                let line = self.line(units, pos, em, true);
+                let line = Self::line(self.measure, units, pos, em, true);
                 need -= 1;
                 pos = line.after;
                 if line.paragraph_end {
@@ -104,7 +145,7 @@ impl Region {
             let keep = (rows.len() - first).saturating_sub(need);
             rows.truncate(first + if keep >= orphans { keep } else { 0 });
         }
-        rows
+        Ok(rows)
     }
 }
 
@@ -131,10 +172,29 @@ fn incompatible(n: &NodeAst) -> bool {
     }) || !matches!(get(&n.props, "direction"), None | Some("auto" | "ltr"))
 }
 
-pub(super) fn compose(
+impl Composer {
+    pub(super) fn compose_grid(
+        &mut self,
+        n: &mut NodeAst,
+        mode: &str,
+        targets: &mut [&mut NodeAst],
+    ) -> Result<(), String> {
+        let exclusion = self.exclusions.remove(&n.id);
+        n.props
+            .retain(|p| !matches!(p.key.as_str(), "@grid-mode" | "wrap-around" | "wrap-gap"));
+        let breaks = compose(n, mode, targets, exclusion.as_ref())?;
+        if !breaks.is_empty() {
+            self.inline_breaks.insert(n.id.clone(), breaks);
+        }
+        Ok(())
+    }
+}
+
+fn compose(
     n: &mut NodeAst,
     mode: &str,
     targets: &mut [&mut NodeAst],
+    exclusion: Option<&composition::Exclusion>,
 ) -> Result<Vec<usize>, String> {
     let paginate = match get(&n.props, "paginate") {
         Some("true") if !n.id.is_empty() && targets.is_empty() => true,
@@ -159,6 +219,7 @@ pub(super) fn compose(
         }
         let (measure, extent) = if horizontal { (w, h) } else { (h, w) };
         regions.push(Region {
+            reverse: mode == "vertical-rl",
             measure,
             extent,
             limits: minima(frame)?,
@@ -262,19 +323,19 @@ pub(super) fn compose(
     let mut children = vec![];
     let mut pending = String::new();
     while start < units.len() {
-        let Region {
-            measure, extent, ..
-        } = regions[region];
-        let rows = regions[region].rows(&units, start, em, thickness, step);
+        // Only the first authored frame has the sibling artwork.
+        let shape = if ends.is_empty() { exclusion } else { None };
+        let rows = regions[region].rows(&units, start, em, thickness, step, shape)?;
         let mut paragraph = true;
-        for (index, line) in rows.iter().enumerate() {
-            let offset = index as f64 * step;
+        for Slot {
+            line,
+            origin,
+            inset,
+            available,
+        } in &rows
+        {
+            let origin = *origin;
             let end = line.end;
-            let origin = if mode == "vertical-rl" {
-                extent - thickness - offset
-            } else {
-                offset
-            };
             let (base_axis, ruby_axis) = if horizontal {
                 (origin + 0.6 * em, origin)
             } else {
@@ -282,7 +343,8 @@ pub(super) fn compose(
             };
             // Recompute after backtracking over prohibited punctuation breaks.
             let row = &units[start..end];
-            let mut cursor = (measure - row.iter().map(|u| u.advance(em)).sum::<f64>()) * align;
+            let mut cursor =
+                inset + (available - row.iter().map(|u| u.advance(em)).sum::<f64>()) * align;
             for unit in row {
                 let run = &runs[unit.run];
                 let advance = unit.advance(em);
@@ -338,7 +400,7 @@ pub(super) fn compose(
         if start < units.len() {
             if region + 1 < regions.len() {
                 region += 1;
-            } else if !paginate || rows.is_empty() {
+            } else if !paginate || (rows.is_empty() && shape.is_none()) {
                 return Err("CJK text cannot fit the frame and paragraph limits".into());
             }
             ends.push(children.len());
@@ -511,6 +573,73 @@ mod tests {
             })
             .collect();
         assert_eq!(pages, ["がき", "くけ", "こ"]);
+    }
+
+    #[test]
+    fn wrap_reserves_ruby_lane_on_source_only() {
+        let compile = |body: &str| {
+            crate::parse_document(&format!(
+                "@version 0.8; document d {{page p {{ {body} }} }}"
+            ))
+        };
+        let story = r#"text t {at:5mm 5mm; size:8mm 20mm; font-size:5mm; writing-mode:vertical-lr;
+            wrap-around:block; wrap-gap:1mm; paginate:true;
+            span a {content:"京都";ruby:"きょうと";} span b {content:"一二三四";}}
+            rect block {at:11mm 5mm;size:1mm 6mm;}"#;
+        let doc = compile(story).unwrap();
+        assert_eq!(doc.pages.len(), 2);
+        let first = &doc.pages[0].layers[0].nodes[0].children;
+        let second = &doc.pages[1].layers[0].nodes[0].children;
+        assert_eq!(first.len(), 6);
+        assert_eq!(pair(&first[0].props, "at").unwrap(), Some([0., 7.]));
+        assert_eq!(pair(&second[0].props, "at").unwrap(), Some([0., 0.]));
+        let linked = format!(
+            "{} text u {{size:8mm 20mm;}}",
+            story.replace("paginate:true", "next-frame:u")
+        );
+        let doc = compile(&linked).unwrap();
+        assert_eq!(
+            doc.pages[0].layers[0].nodes[2]
+                .children
+                .iter()
+                .map(content)
+                .collect::<String>(),
+            "一二三四"
+        );
+        for bad in [
+            story.replace("block;", "missing;"),
+            story.replace("wrap-around:block;", ""),
+            story
+                .replace("1mm 6mm", "1mm 20mm")
+                .replace("paginate:true;", ""),
+            story.replace("1mm; paginate", "-1mm; paginate"),
+        ] {
+            assert!(compile(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn wrap_skips_blocked_columns_and_offsets_horizontal_ruby() {
+        let doc = crate::parse_document(
+            r#"@version 0.8; document d {page p {
+            text t {size:15mm 20mm; font-size:5mm; line-height:1; writing-mode:vertical-rl;
+                wrap-around:bar; content:"一二三四";}
+            rect bar {at:10mm 0mm;size:5mm 20mm;}
+            text h {at:5mm 30mm;size:16mm 20mm; font-size:5mm; wrap-around:block;wrap-gap:1mm;
+                span a {content:"京都";ruby:"きょうと";} span b {content:"一二三";}}
+            rect block {at:5mm 30mm;size:5mm 2mm;}
+        }}"#,
+        )
+        .unwrap();
+        let nodes = &doc.pages[0].layers[0].nodes;
+        assert_eq!(
+            pair(&nodes[0].children[0].props, "at").unwrap(),
+            Some([5., 0.])
+        );
+        assert_eq!(
+            pair(&nodes[2].children[0].props, "at").unwrap(),
+            Some([6., 3.])
+        );
     }
 
     #[test]

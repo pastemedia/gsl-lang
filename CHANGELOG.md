@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added wrapping around sibling artwork for vertical CJK and horizontal ruby text in Rust, Python and Studio. The Waves example keeps base characters and readings clear of a curved path.
 - Added widow and orphan controls to vertical CJK and horizontal ruby stories across pages and linked frames. Forced line breaks now stay inside their paragraph. See the Harvest example in Studio.
 - Added linked frames and automatic pagination for vertical CJK text and horizontal ruby stories in Rust, Python and Studio. The River example carries annotated spans across pages with different frame sizes.
 - Added horizontal ruby readings and start, center and end alignment for upright CJK text in Rust, Python and Studio. Fixed strict validation of annotated spans. See the Ruby example.

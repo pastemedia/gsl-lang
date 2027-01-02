@@ -46,6 +46,10 @@ class PathBands:
                     raise ValueError("Excessive wrap path")
                 points.append(point)
         self.contours = [p for p in self.contours if len(p) >= 3]
+        if frame.writing_mode in ("vertical-rl", "vertical-lr"):
+            # Project vertical columns using the same horizontal band algorithm.
+            self.width = frame.h_mm
+            self.contours = [[complex(p.imag, p.real) for p in contour] for contour in self.contours]
         if not self.contours:
             raise ValueError("Wrap path needs an outline")
 

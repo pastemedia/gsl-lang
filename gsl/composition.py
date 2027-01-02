@@ -53,7 +53,10 @@ def interval(frame, shape, y, height, gap, offset=0., width=None):
     if min(rx, ry) <= 0:
         reject(frame, "Empty wrap shape")
     cy -= frame.y_mm
-    x -= frame.x_mm + offset
+    x -= frame.x_mm
+    if frame.writing_mode in ("vertical-rl", "vertical-lr"):
+        x, cy, rx, ry = cy, x, ry, rx
+    x -= offset
     distance = max(0., y - cy - gap, cy - y - height - gap)
     if distance >= ry:
         return 0., width

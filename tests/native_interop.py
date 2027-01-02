@@ -240,6 +240,7 @@ class NativeInterop(unittest.TestCase):
             paged.write_text((examples / "ruby.gsl").read_text().replace("102mm 56mm;", "102mm 16mm; paginate:true;"))
             pdf = Path(tmp) / "reader.pdf"
             for src, expected in (
+                (examples / "waves.gsl", ["海辺うみべの町に朝が来た。遠くから聞こえる波の音に耳を澄ます。白波しらなみが砂浜に小さな貝殻を残して、ゆっくりと引いていく。"]),
                 (examples / "harvest.gsl", ["秋の夕暮れ、田園でんえんの向こうの空を、群れ", "をなした渡り鳥わたりどりが南へ飛んでいく。"]),
                 (examples / "river.gsl", ["川に朝が来る。", "日本橋にほんばしをくぐり、小さな舟が東京湾とうきょうわんへ向かう。"]),
                 (paged, ["古池ふるいけや", "蛙かわず飛びこむ", "水みずの音"]),
@@ -275,7 +276,16 @@ class NativeInterop(unittest.TestCase):
 
                     collect(reader.trailer["/Root"]["/StructTreeRoot"])
                     self.assertEqual([v.strip() for v in readings.values()], expected)
-                self.assertEqual(*layouts)
+                if src.name == "waves.gsl":
+                    # Kurbo and Python flatten cubics independently. Compare
+                    # the projected boundary within the 0.01 mm path tolerance.
+                    self.assertEqual(len(layouts[0]), len(layouts[1]))
+                    self.assertAlmostEqual(layouts[0][0][2], 33.395, delta=.01)
+                    for (a, x, y), (b, u, v) in zip(*layouts):
+                        self.assertEqual((a, x), (b, u))
+                        self.assertAlmostEqual(y, v, delta=.01)
+                else:
+                    self.assertEqual(*layouts)
 
     def test_vertical_ruby(self):
         self.check_ruby("vertical", "vertical-rl", "/TbRl", 2, "東京とうきょう")

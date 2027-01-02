@@ -110,6 +110,8 @@ Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual h
 
 Open [Thread](examples/adaptive/thread.gsl) to see styled Arabic and English text flow between linked frames of different widths across two pages.
 
+Open [Waves](examples/adaptive/waves.gsl) to try [CJK text wrapping around artwork](spec/gsl-0.8.md#wrapping-cjk-text-around-artwork). Change the gap in Studio to see how both vertical text and ruby clear a curved outline.
+
 Try [Harvest](examples/adaptive/harvest.gsl) to see how widow and orphan limits distribute vertical Japanese text across pages. Open [River](examples/adaptive/river.gsl) in Studio to follow a vertical story across two pages. Use **Text flow** to switch between [linked frames and automatic pagination](spec/gsl-0.8.md#continuing-cjk-stories).
 
 Try [Ruby](examples/adaptive/ruby.gsl) for horizontal readings or [Vertical](examples/adaptive/vertical.gsl) for vertical columns in Studio with Noto Sans CJK JP installed. Change **Writing mode** in the story settings or select a span to edit its **Ruby reading**. See [vertical writing and ruby](spec/gsl-0.8.md#vertical-writing-and-ruby).

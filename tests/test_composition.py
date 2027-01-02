@@ -87,6 +87,37 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(["".join(g.content for g in page.layers[0].nodes[0].children)
                           for page in pages], ["がき", "くけ", "こ"])
 
+    def test_wrap_reserves_ruby_lane_on_source_only(self):
+        story = """text t {at:5mm 5mm; size:8mm 20mm; font-size:5mm; writing-mode:vertical-lr;
+                    wrap-around:block; wrap-gap:1mm; paginate:true;
+                    span a {content:"京都";ruby:"きょうと";} span b {content:"一二三四";}}
+                    rect block {at:11mm 5mm;size:1mm 6mm;}"""
+        pages = project(story).compile(True).pages
+        first, second = [page.layers[0].nodes[0].children for page in pages]
+        self.assertEqual(len(first), 6)
+        self.assertAlmostEqual(first[0].y_mm, 7)
+        self.assertEqual(second[0].y_mm, 0)
+        linked = story.replace("paginate:true", "next-frame:u") + "text u {size:8mm 20mm;}"
+        tail = project(linked).compile(True).pages[0].layers[0].nodes[2]
+        self.assertEqual("".join(g.content for g in tail.children), "一二三四")
+        for bad in (story.replace("block;", "missing;"), story.replace("wrap-around:block;", ""),
+                    story.replace("1mm 6mm", "1mm 20mm").replace("paginate:true;", ""),
+                    story.replace("1mm; paginate", "-1mm; paginate")):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                project(bad).compile(True)
+
+    def test_wrap_skips_blocked_columns_and_offsets_horizontal_ruby(self):
+        story = """text t {size:15mm 20mm; font-size:5mm; line-height:1; writing-mode:vertical-rl;
+                    wrap-around:bar; content:"一二三四";}
+                    rect bar {at:10mm 0mm;size:5mm 20mm;}
+                    text h {at:5mm 30mm;size:16mm 20mm; font-size:5mm; wrap-around:block;wrap-gap:1mm;
+                    span a {content:"京都";ruby:"きょうと";} span b {content:"一二三";}}
+                    rect block {at:5mm 30mm;size:5mm 2mm;}"""
+        vertical, _, horizontal, _ = project(story).compile(True).pages[0].layers[0].nodes
+        self.assertAlmostEqual(vertical.children[0].x_mm, 5)
+        self.assertAlmostEqual(horizontal.children[0].x_mm, 6)
+        self.assertAlmostEqual(horizontal.children[0].y_mm, 3)
+
     def test_vertical_columns_and_limits(self):
         frame = 'text t {size:40mm 15mm; font-size:5mm; writing-mode:vertical-lr; content:"がきく。";}'
         group = project(frame).compile(True).pages[0].layers[0].nodes[0]

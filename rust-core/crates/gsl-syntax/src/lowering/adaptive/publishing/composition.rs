@@ -67,6 +67,14 @@ struct Shape {
 }
 
 impl Shape {
+    fn transpose(&mut self) {
+        std::mem::swap(&mut self.x, &mut self.y);
+        std::mem::swap(&mut self.rx, &mut self.ry);
+        for point in self.contours.iter_mut().flatten() {
+            point.swap(0, 1);
+        }
+    }
+
     fn new(shape: &NodeAst, frame: &NodeAst) -> Result<Self, String> {
         if get(&shape.props, "rotate").is_some() {
             return Err("Rotated wrap shape".into());
@@ -153,7 +161,7 @@ impl Composer {
             if n.kind == "text" && !n.children.is_empty() {
                 // The frame may precede its artwork. All sibling geometry is now resolved.
                 if let Some(target) = prop("wrap-around") {
-                    let shape = Shape::new(
+                    let mut shape = Shape::new(
                         nodes
                             .iter()
                             .find(|s| s.id == target)
@@ -161,10 +169,18 @@ impl Composer {
                         n,
                     )?;
                     let gap = nonnegative(prop("wrap-gap").unwrap_or("0mm"))?;
+                    let grid = prop("@grid-mode").map(str::to_owned);
+                    if matches!(grid.as_deref(), Some("vertical-rl" | "vertical-lr")) {
+                        shape.transpose();
+                    }
                     self.exclusions
                         .insert(n.id.clone(), Exclusion { shape, gap });
                     if prop("next-frame").is_none() {
-                        self.inline(&mut nodes[i], &mut [])?;
+                        if let Some(mode) = grid {
+                            self.compose_grid(&mut nodes[i], &mode, &mut [])?;
+                        } else {
+                            self.inline(&mut nodes[i], &mut [])?;
+                        }
                     }
                 } else if prop("wrap-gap").is_some() {
                     return Err("wrap-gap needs wrap-around".into());

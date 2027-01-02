@@ -814,14 +814,14 @@ class SemanticCompiler:
                     from .cjk import compose_grid
                     if self.gsl_version != "0.8" or incompatible & decls.keys():
                         reject(gn, "Use a fixed GSL 0.8 text frame for CJK composition")
-                    if "next-frame" in decls:
+                    if {"next-frame", "wrap-around", "wrap-gap"} & decls.keys():
                         gn.writing_mode = mode
                     else:
                         compose_grid(gn, runs, self, mode)
                 else:
                     for run in runs:
                         mark_span(run, self)
-                if not grid and {"wrap-around", "wrap-gap"} & decls.keys():
+                if {"wrap-around", "wrap-gap"} & decls.keys():
                     if gn.rotate_deg or gn.content:
                         reject(gn, "Use an unrotated styled frame without content")
                     self.wrap_spans[id(gn)] = runs
