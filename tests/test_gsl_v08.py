@@ -100,6 +100,16 @@ class Publishing(unittest.TestCase):
         self.assertEqual(a.content + " " + b.content, story)
         self.assertGreater(b.h_mm, 0)
 
+    def test_linked_paragraph_minima(self):
+        story = "One two three four five six seven eight nine ten."
+        for setting in ("orphans: 2;", "widows: 50;"):
+            a, b = compile_nodes(f'text a {{size: 32mm 5mm; font-size: 10pt; {setting} '
+                                 f'content: "{story}"; next-frame: b;}} text b {{width: 70mm; height: auto;}}')
+            self.assertEqual((a.content, b.content), ("", story))
+        for bad in ("widows: 0;", "orphans: 1.5;"):
+            with self.assertRaises(GSLError):
+                compile_nodes(f"text a {{size: 20mm 10mm; {bad} next-frame: b;}} text b {{}}")
+
     def test_invalid_threads(self):
         for other in ("", "text b {content: \"busy\";}", "text b {next-frame: a;}"):
             with self.subTest(other=other), self.assertRaises(GSLError):

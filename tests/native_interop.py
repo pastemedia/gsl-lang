@@ -34,6 +34,20 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_linked_paragraph_minima(self):
+        story = "One two three four five six seven eight nine ten."
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "story.gsl"
+            for setting in ("orphans: 2;", "widows: 50;"):
+                src.write_text(f"""@version 0.8; document d {{size: 100mm 60mm;
+                    page p {{text a {{size: 32mm 5mm; font-size: 10pt; {setting}
+                        content: "{story}"; next-frame: b;}}}}
+                    page q {{text b {{width: 70mm; height: auto;}}}}
+                }}""")
+                pages = json.loads(native("gir", src))["document"]["pages"]
+                self.assertEqual([p["layers"][0]["nodes"][0]["text"]["content"] for p in pages],
+                                 ["", story])
+
     def test_native_record_sheets(self):
         with tempfile.TemporaryDirectory() as folder:
             src = Path(folder) / "cards.gsl"

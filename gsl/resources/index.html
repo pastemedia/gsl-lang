@@ -192,6 +192,11 @@
   #artboardControls { flex-wrap: wrap; gap: 6px; }
   .rust #btnFormat, .rust .toggle, .rust #aiTools,
   .rust [data-view="critique"], [hidden] { display: none !important; }
+  #objectPanel { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); font-size:12px; }
+  #objectPanel input { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; width:82px; padding:6px; }
+  #objectList { max-width:180px; }
+  #objectSize { color:var(--muted); }
+  .canvas-frame .inspected { outline:2px dashed #0284c7; outline-offset:2px; }
   .rust .canvas-frame svg { touch-action: none; }
   #artboardControls input { vertical-align: middle; accent-color: var(--accent); }
   #artVariant { background: var(--bg); color: var(--text); padding: 4px; border: 1px solid var(--border); }
@@ -300,6 +305,13 @@
         <output id="artSeconds">0.00 s</output></label>
       <button hidden id="playTime">Play</button>
     </div>
+    <form id="objectPanel" hidden>
+      <label>Layers <select id="objectList"></select></label>
+      <label>X (mm) <input id="objectX" type="number" step="any" required></label>
+      <label>Y (mm) <input id="objectY" type="number" step="any" required></label>
+      <button class="primary" id="moveObject">Apply</button>
+      <output id="objectSize"></output>
+    </form>
     <div id="previewWrap" class="preview-wrap">
       <div id="canvasFrame" class="canvas-frame"></div>
     </div>
@@ -796,6 +808,7 @@ function pushHistory(val) {
 function showTab(v) {
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.view === v));
   document.getElementById("previewWrap").style.display = v === "preview" ? "flex" : "none";
+  objectPanel.hidden = !nativeStudio || v !== "preview" || !renderedSource;
   girOut.style.display = v === "gir" ? "block" : "none";
   preflightOut.style.display = v === "preflight" ? "block" : "none";
   if (nativeStudio && v === "preflight") printRequest(false);
@@ -1200,6 +1213,7 @@ async function compileViaServerOrOffline() {
   const variant = variantInput.value.trim();
   const seconds = Number(timeInput.value);
   renderedSource = null;
+  objectPanel.hidden = true;
   if (nativeStudio) svgExport.disabled = true;
   if (location.protocol.startsWith("http")) {
     try {
@@ -1240,6 +1254,7 @@ async function compileViaServerOrOffline() {
           page.layers.forEach(l => l.nodes.forEach(indexFrame));
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
+          if (nativeStudio) listObjects(page);
           girOut.textContent = JSON.stringify(j.gir, null, 2);
           const doc = j.gir && j.gir.document ? j.gir.document : null;
           if (doc && doc.size_mm) {
@@ -1400,6 +1415,68 @@ document.getElementById("btnAiCritique").addEventListener("click", async () => {
   }
 });
 
+const objectPanel = document.getElementById("objectPanel");
+const objectList = document.getElementById("objectList");
+const objectX = document.getElementById("objectX");
+const objectY = document.getElementById("objectY");
+function inspectObject(id) {
+  objectList.value = id;
+  const frame = id && framePositions.get(id);
+  const locked = !frame || !editable.has(id);
+  objectX.disabled = objectY.disabled = document.getElementById("moveObject").disabled = locked;
+  objectX.value = frame ? frame.x_mm : "";
+  objectY.value = frame ? frame.y_mm : "";
+  document.getElementById("objectSize").textContent = frame ?
+    [frame.w_mm,frame.h_mm].map(n => Number((n ?? 0).toFixed(3))).join(" × ") + " mm" + (locked ? " · Read only" : "") : "";
+  canvasFrame.querySelectorAll("[id]").forEach(el => el.classList.toggle("inspected", !!id && el.id === id));
+}
+function listObjects(page) {
+  const previous = objectList.value;
+  objectList.replaceChildren(new Option("Select object", ""));
+  for (const layer of page.layers) {
+    const group = document.createElement("optgroup");
+    group.label = layer.id || "Page";
+    function add(node, prefix) {
+      if (node.id) group.append(new Option(prefix + node.id, node.id));
+      for (const child of node.children || []) add(child, prefix + "↳ ");
+    }
+    layer.nodes.forEach(node => add(node, ""));
+    objectList.append(group);
+  }
+  objectPanel.hidden = !document.querySelector('[data-view="preview"].active');
+  inspectObject(framePositions.has(previous) ? previous : "");
+}
+objectList.onchange = () => inspectObject(objectList.value);
+objectPanel.onsubmit = event => {
+  event.preventDefault();
+  const id = objectList.value;
+  if (editor.value !== renderedSource || !editable.has(id) || variantInput.value.trim() || Number(timeInput.value)) return;
+  moveFrame({id, request:previewRequest, source:renderedSource, revision:renderedRevision,
+    curX:objectX.valueAsNumber, curY:objectY.valueAsNumber});
+};
+async function moveFrame(st) {
+  if (!location.protocol.startsWith("http")) return;
+  try {
+    const r = await fetch("/api/patch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source: st.source, expected_revision: st.revision, page: Number(pageInput.value),
+        patches: [{ op: "set-prop", node_id: st.id, property: "at", value: `${st.curX}mm ${st.curY}mm` }],
+      }),
+    });
+    const j = await r.json();
+    if (st.request !== previewRequest || editor.value !== st.source) return;
+    if (!j.ok) { statusText.textContent = j.error || "Cannot move this object"; return; }
+    if (renderedRevision === st.revision && editor.value === st.source && j.ok && j.source) {
+      editor.value = j.source;
+      pushHistory(editor.value);
+      await compileViaServerOrOffline();
+      statusText.textContent = `Moved '${st.id}' -> at: ${st.curX}mm ${st.curY}mm`;
+    }
+  } catch (_) { statusText.textContent = "Move failed. Check the Studio server."; }
+}
+
 // Interactive click-to-drag SVG node repositioning (persists back to .gsl via /api/patch)
 function attachCanvasDrag() {
   const svg = canvasFrame.querySelector("svg");
@@ -1427,6 +1504,7 @@ function attachCanvasDrag() {
       const start = clientToSvgMm(evt, el);
       const frame = framePositions.get(id);
       if (!frame || renderedSource !== editor.value) return;
+      if (nativeStudio) inspectObject(id);
       const bx = frame.x_mm, by = frame.y_mm;
       dragState = { request: previewRequest, source: editor.value, revision: renderedRevision, id, el, transform: el.getAttribute("transform") || "",
                     startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
@@ -1456,26 +1534,7 @@ function attachCanvasDrag() {
       el.style.cursor = "grab";
       el.setAttribute("transform", st.transform);
       if (Math.abs(st.curX - st.origX) < 0.25 && Math.abs(st.curY - st.origY) < 0.25) return;
-      if (!location.protocol.startsWith("http")) return;
-      try {
-        const r = await fetch("/api/patch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            source: st.source, expected_revision: st.revision, page: Number(pageInput.value),
-            patches: [{ op: "set-prop", node_id: st.id, property: "at", value: `${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm` }],
-          }),
-        });
-        const j = await r.json();
-        if (st.request !== previewRequest || editor.value !== st.source) return;
-        if (!j.ok) { statusText.textContent = j.error || "Cannot move this object"; return; }
-        if (renderedRevision === st.revision && editor.value === st.source && j.ok && j.source) {
-          editor.value = j.source;
-          pushHistory(editor.value);
-          await compileViaServerOrOffline();
-          statusText.textContent = `Moved '${st.id}' -> at: ${st.curX.toFixed(1)}mm ${st.curY.toFixed(1)}mm`;
-        }
-      } catch (_) { statusText.textContent = "Move failed. Check the Studio server."; }
+      await moveFrame(st);
     });
   });
 }

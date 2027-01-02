@@ -1,59 +1,99 @@
 //! Multi-record jobs use the same preflight, profiles and PDF writer as a single document.
 use super::{DocumentAst, Result, Value};
 use gsl_syntax::{BatchTemplate, NodeAst};
+use serde::de::{Deserializer, Error, SeqAccess, Visitor};
 use std::collections::{HashMap, HashSet};
+use std::io::{self, BufReader, Read};
 
 type Row = HashMap<String, String>;
 
 // The csv crate accepts unclosed quotes and trailing bytes after a quoted
 // field. Reject both so a damaged row cannot silently consume later records.
-fn validate_quotes(data: &str) -> Result<()> {
-    enum State {
-        Start,
-        Bare,
-        Quoted,
-        Close,
+struct CheckedCsv<R> {
+    inner: R,
+    state: State,
+    offset: usize,
+}
+enum State {
+    Start,
+    Bare,
+    Quoted,
+    Close,
+}
+impl<R: Read> Read for CheckedCsv<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use State::*;
+        let len = self.inner.read(buf)?;
+        if len == 0 && !buf.is_empty() && matches!(self.state, Quoted) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unclosed quoted CSV field",
+            ));
+        }
+        for &b in &buf[..len] {
+            self.offset += 1;
+            self.state = match (&self.state, b) {
+                (Quoted, b'"') => Close,
+                (Quoted, _) => Quoted,
+                (_, b',' | b'\n' | b'\r') => Start,
+                (Start | Close, b'"') => Quoted,
+                (Bare, b'"') | (Close, _) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Invalid CSV quote at byte {}", self.offset),
+                    ))
+                }
+                _ => Bare,
+            };
+        }
+        Ok(len)
     }
-    use State::*;
-    let mut state = Start;
-    for (i, b) in data.bytes().enumerate() {
-        state = match (state, b) {
-            (Quoted, b'"') => Close,
-            (Quoted, _) => Quoted,
-            (_, b',' | b'\n' | b'\r') => Start,
-            (Start | Close, b'"') => Quoted,
-            (Bare, b'"') | (Close, _) => {
-                return Err(format!("Invalid CSV quote at byte {}", i + 1).into())
-            }
-            _ => Bare,
-        };
-    }
-    if matches!(state, Quoted) {
-        return Err("Unclosed quoted CSV field".into());
-    }
-    Ok(())
 }
 
-fn select_records(
-    data: &str,
+// A JSON array is one document. A stream of top-level values would
+// accept a different file format and still allocate the entire array.
+struct JsonRows<F>(F);
+
+impl<'de, F: FnMut(usize, Value) -> Result<()>> Visitor<'de> for JsonRows<F> {
+    type Value = usize;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an array of records")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> std::result::Result<usize, A::Error> {
+        let mut count = 0;
+        while let Some(value) = seq.next_element::<Value>()? {
+            (self.0)(count, value).map_err(A::Error::custom)?;
+            count += 1;
+        }
+        Ok(count)
+    }
+}
+
+fn visit_records(
+    mut input: impl Read,
     json: bool,
     first: usize,
     limit: Option<usize>,
-) -> Result<(usize, Vec<Row>)> {
+    mut visit: impl FnMut(usize, &Row) -> Result<()>,
+) -> Result<usize> {
     if first == 0 || limit == Some(0) {
         return Err("Expected a valid one-based start record and positive limit".into());
     }
     let start = first - 1;
     let selected = |i: usize| i >= start && i - start < limit.unwrap_or(usize::MAX);
     let mut available = 0;
-    let data = data.strip_prefix('\u{feff}').unwrap_or(data);
-    let mut rows = Vec::new();
+    // Read up to three bytes even when the input arrives in short chunks.
+    let mut prefix = Vec::new();
+    input.by_ref().take(3).read_to_end(&mut prefix)?;
+    if prefix == [0xef, 0xbb, 0xbf] {
+        prefix.clear();
+    }
+    let input = prefix.as_slice().chain(input);
     if json {
-        for (i, value) in serde_json::from_str::<Vec<Value>>(data)?
-            .into_iter()
-            .enumerate()
-        {
-            available += 1;
+        let mut decoder = serde_json::Deserializer::from_reader(BufReader::new(input));
+        let rows = JsonRows(|i: usize, value: Value| -> Result<()> {
             let object = value
                 .as_object()
                 .ok_or_else(|| format!("Record {} must be an object", i + 1))?;
@@ -72,12 +112,18 @@ fn select_records(
                 row.insert(key.clone(), field);
             }
             if selected(i) {
-                rows.push(row);
+                visit(i + 1, &row)?;
             }
-        }
+            Ok(())
+        });
+        available = decoder.deserialize_seq(rows)?;
+        decoder.end()?;
     } else {
-        validate_quotes(data)?;
-        let mut csv = csv::Reader::from_reader(data.as_bytes());
+        let mut csv = csv::Reader::from_reader(CheckedCsv {
+            inner: input,
+            state: State::Start,
+            offset: 0,
+        });
         let headers = csv.headers()?.clone();
         let mut seen = HashSet::new();
         for name in &headers {
@@ -85,28 +131,33 @@ fn select_records(
                 return Err(format!("Blank or duplicate CSV header '{name}'").into());
             }
         }
-        for (i, record) in csv.records().enumerate() {
-            let record = record.map_err(|err| format!("Record {}: {err}", i + 1))?;
+        let mut record = csv::StringRecord::new();
+        while csv
+            .read_record(&mut record)
+            .map_err(|err| format!("Record {}: {err}", available + 1))?
+        {
+            let i = available;
             available += 1;
             if !selected(i) {
                 continue;
             }
-            rows.push(
-                headers
+            visit(
+                i + 1,
+                &headers
                     .iter()
                     .zip(record.iter())
                     .map(|(key, value)| (key.trim().into(), value.into()))
                     .collect(),
-            );
+            )?;
         }
     }
     if available == 0 {
         return Err("Batch dataset contains zero records".into());
     }
-    if rows.is_empty() {
+    if start >= available {
         return Err(format!("Start record {first} exceeds {available} available records").into());
     }
-    Ok((available, rows))
+    Ok(available)
 }
 
 pub(super) struct Batch {
@@ -160,7 +211,7 @@ impl Batch {
             src,
             variant,
             seconds,
-            data,
+            data.as_bytes(),
             json,
             number("start")?.unwrap_or(1),
             if preview { Some(1) } else { number("limit")? },
@@ -171,17 +222,16 @@ impl Batch {
         src: &str,
         variant: Option<&str>,
         seconds: f64,
-        data: &str,
+        data: impl Read,
         json: bool,
         first: usize,
         limit: Option<usize>,
     ) -> Result<Self> {
-        let (available, rows) = select_records(data, json, first, limit)?;
         let mut template = BatchTemplate::parse(src, variant, seconds)?;
-        let records = rows.len();
+        let mut records = 0;
         let mut combined: Option<DocumentAst> = None;
-        for (i, row) in rows.iter().enumerate() {
-            let number = first + i;
+        let available = visit_records(data, json, first, limit, |number, row| {
+            records += 1;
             let mut doc = template
                 .record(row, number)
                 .map_err(|err| format!("Record {number}: {err}"))?;
@@ -199,7 +249,8 @@ impl Batch {
             } else {
                 combined = Some(doc);
             }
-        }
+            Ok(())
+        })?;
         Ok(Self {
             document: combined.ok_or("No batch pages")?,
             records,
@@ -219,6 +270,31 @@ impl Batch {
 mod tests {
     use super::*;
 
+    fn select_records(
+        data: &str,
+        json: bool,
+        first: usize,
+        limit: Option<usize>,
+    ) -> Result<(usize, Vec<Row>)> {
+        let mut rows = Vec::new();
+        let available = visit_records(data.as_bytes(), json, first, limit, |_, row| {
+            rows.push(row.clone());
+            Ok(())
+        })?;
+        Ok((available, rows))
+    }
+
+    #[test]
+    fn csv_validates_quotes_across_buffers() {
+        let value = "x".repeat(8191);
+        let csv = format!("id\n\"{value}\"\"end\"\n");
+        assert_eq!(
+            records(&csv, false).unwrap()[0]["id"],
+            format!("{value}\"end")
+        );
+        assert!(select_records(&format!("id\n1\n\"{value}"), false, 1, Some(1)).is_err());
+    }
+
     fn records(data: &str, json: bool) -> Result<Vec<Row>> {
         Ok(select_records(data, json, 1, None)?.1)
     }
@@ -228,6 +304,10 @@ mod tests {
         let (count, rows) = select_records("id\n1\n2\n3", false, 2, Some(1)).unwrap();
         assert_eq!((count, rows.len(), rows[0]["id"].as_str()), (3, 1, "2"));
         assert!(select_records("id\n1\n2,3", false, 1, Some(1)).is_err());
+        assert!(select_records(r#"[{},{"bad":[]}]"#, true, 1, Some(1)).is_err());
+        assert!(select_records("[{}] [{}]", true, 1, Some(1)).is_err());
+        let (count, rows) = select_records(r#"[{},{"id":2},{}]"#, true, 2, Some(1)).unwrap();
+        assert_eq!((count, rows.len(), rows[0]["id"].as_str()), (3, 1, "2"));
     }
 
     #[test]

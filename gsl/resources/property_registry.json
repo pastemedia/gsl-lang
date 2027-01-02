@@ -1115,6 +1115,22 @@
       "default": false,
       "description": "Fit text frame height to wrapped lines."
     },
+    "orphans": {
+      "type": "number",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": 1,
+      "min": 1,
+      "description": "Minimum lines kept before a paragraph split in linked text."
+    },
+    "widows": {
+      "type": "number",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": 1,
+      "min": 1,
+      "description": "Minimum lines reserved after a paragraph split in linked text."
+    },
     "next-frame": {
       "type": "ident",
       "applies_to": [

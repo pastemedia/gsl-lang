@@ -1,9 +1,10 @@
 """Compose linked text frames and inline runs into self-contained GIR nodes."""
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 import math
 import re
 
-from .ast_nodes import IdentValue
+from .ast_nodes import IdentValue, NumberValue
 from .diagnostics import Diagnostic, GSLError
 from .typography import layout, wrap
 
@@ -16,7 +17,7 @@ def line_mm(node):
     return node.font_size_pt * node.line_height * 25.4 / 72
 
 
-def take_lines(frame, text, capacity):
+def take_lines(frame, text, capacity, orphans=1, widows=1):
     """Split at Pango's UTF-8 line boundaries, preserving paragraph separators."""
     frame.font_features = frame.font_features or "kern=1"
     frame.content = text
@@ -26,6 +27,13 @@ def take_lines(frame, text, capacity):
         return text, ""
     data = text.encode()
     split = starts[capacity]
+    if (orphans > 1 or widows > 1) and not data[:split].endswith(b"\n"):
+        start = data.rfind(b"\n", 0, split) + 1
+        end = data.find(b"\n", split)
+        first = bisect_left(starts, start)
+        after = bisect_right(starts, len(data) if end < 0 else end)
+        keep = min(capacity, after - widows)
+        split = start if keep - first < orphans else starts[keep]
     return data[:split].decode().rstrip(" \r\n"), data[split:].decode()
 
 
@@ -37,7 +45,10 @@ def thread_frames(pages, compiler):
     while pending:
         frame = pending.pop()
         pending.extend(frame.children)
-        decl = compiler.layout_fields.get(id(frame), {}).get("next-frame")
+        fields = compiler.layout_fields.get(id(frame), {})
+        decl = fields.get("next-frame")
+        if not decl and ("widows" in fields or "orphans" in fields):
+            reject(frame, "Widows and orphans require next-frame")
         if frame.kind == "text":
             frames[frame.id] = frame
         if not decl:
@@ -66,7 +77,16 @@ def thread_frames(pages, compiler):
             capacity = math.floor(frame.h_mm / line_mm(frame) + 1e-8)
             if not capacity:
                 reject(frame, "Linked frame is shorter than one line")
-            frame.content, remaining = take_lines(frame, remaining, capacity)
+            minima = {}
+            for key in ("orphans", "widows"):
+                decl = compiler.layout_fields[id(frame)].get(key)
+                if decl:
+                    if (len(decl.values) != 1 or not isinstance(decl.values[0], NumberValue)
+                            or decl.values[0].unit or not decl.values[0].raw.isdecimal()
+                            or decl.values[0].value < 1):
+                        reject(frame, f"Expected positive integer {key}")
+                    minima[key] = int(decl.values[0].value)
+            frame.content, remaining = take_lines(frame, remaining, capacity, **minima)
             compiler.remeasure(frame, final=True)
             name = links[name]
         frames[name].content = remaining

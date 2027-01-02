@@ -49,6 +49,27 @@ struct Layout {
     width: f64,
 }
 impl Layout {
+    // Evaluate both minima on the source frame's measured lines. The
+    // continuation may subsequently rewrap at a different width.
+    fn split(&self, text: &str, capacity: usize, orphans: usize, widows: usize) -> usize {
+        let Some(&cut) = self.starts.get(capacity) else {
+            return text.len();
+        };
+        if (orphans == 1 && widows == 1) || text[..cut].ends_with('\n') {
+            return cut;
+        }
+        let start = text[..cut].rfind('\n').map_or(0, |i| i + 1);
+        let end = text[cut..].find('\n').map_or(text.len(), |i| cut + i);
+        let first = self.starts.partition_point(|&x| x < start);
+        let after = self.starts.partition_point(|&x| x <= end);
+        let keep = capacity.min(after.saturating_sub(widows));
+        if keep.saturating_sub(first) < orphans {
+            start
+        } else {
+            self.starts[keep]
+        }
+    }
+
     fn lines(&self, text: &str) -> String {
         self.starts
             .iter()
@@ -182,6 +203,13 @@ impl Composer {
 
     pub(super) fn compose(&mut self, n: &mut NodeAst) -> Result<(), String> {
         let linked = get(&n.props, "next-frame").is_some();
+        if !linked
+            && ["widows", "orphans"]
+                .iter()
+                .any(|k| get(&n.props, k).is_some())
+        {
+            return Err("Widows and orphans require next-frame".into());
+        }
         let columns = get(&n.props, "columns");
         if linked && (auto(n) || columns.is_some() || !n.children.is_empty() || n.id.is_empty()) {
             return Err("Links require named, fixed plain text frames".into());
@@ -372,7 +400,15 @@ impl Composer {
                     return Err(format!("Frame {name} must fit at least one line"));
                 }
                 let layout = self.layout(frame, rest, w)?;
-                let split = layout.starts.get(capacity).copied().unwrap_or(rest.len());
+                let minimum = |key: &str| {
+                    get(&frame.props, key)
+                        .unwrap_or("1")
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&n| n > 0)
+                        .ok_or_else(|| format!("Expected positive integer {key} on {name}"))
+                };
+                let split = layout.split(rest, capacity, minimum("orphans")?, minimum("widows")?);
                 set(
                     &mut frame.props,
                     "content",
@@ -405,8 +441,12 @@ impl Composer {
             resize(n, w, height)
         }
         let lines = layout.lines(&transformed(n));
-        n.props
-            .retain(|p| !matches!(p.key.as_str(), "@auto" | "next-frame"));
+        n.props.retain(|p| {
+            !matches!(
+                p.key.as_str(),
+                "@auto" | "next-frame" | "widows" | "orphans"
+            )
+        });
         if layout.missing_glyphs > 0 {
             set(
                 &mut n.props,
@@ -485,6 +525,22 @@ mod tests {
             assert!(compile(&format!("text a {{{fields}next-frame:b;}} text b {{}}")).is_err());
         }
     }
+    #[test]
+    fn paragraph_minima_respect_utf8_boundaries() {
+        let text = "É\n南 北 東 西";
+        let layout = Layout {
+            starts: vec![0, 3, 7, 11, 15],
+            missing_glyphs: 0,
+            width: 1.,
+        };
+        assert_eq!(layout.split(text, 4, 2, 2), 11);
+        assert_eq!(layout.split(text, 2, 2, 1), 3);
+        assert_eq!(layout.split(text, 4, 3, 2), 3);
+        assert_eq!(layout.split(text, 1, 3, 2), 3);
+        assert!(compile("text a {size:20mm 10mm;widows:0;next-frame:b;} text b {}").is_err());
+        assert!(compile("text a {orphans:2;}").is_err());
+    }
+
     #[test]
     fn preserve_unicode_and_paragraphs() {
         let doc=compile("text a {size:90mm 6mm;content:\"Été 東京\nمرحبا\nΚαλημέρα\";next-frame:b;} text b {width:90mm;height:auto;}").unwrap();

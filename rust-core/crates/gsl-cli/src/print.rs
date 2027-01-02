@@ -380,7 +380,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             &src,
             variant,
             time.unwrap_or(0.),
-            &fs::read_to_string(path)?,
+            fs::File::open(path)?,
             is_json,
             first.unwrap_or(1),
             limit,

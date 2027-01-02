@@ -121,6 +121,8 @@ page second {
 }
 ```
 
+Set `orphans: 2;` and `widows: 2;` on a frame with `next-frame` to keep at least two lines on either side of a paragraph split. Both properties accept positive integers and default to 1. Each explicit newline starts a paragraph. The composer moves the break earlier or passes the entire paragraph to the next frame if both minima cannot fit. It counts lines at the current frame width. A continuation with different metrics can rewrap those lines. Set the properties on each outgoing link where needed.
+
 For balanced columns within one frame use `columns: 3; column-gap: 4mm;` and specify a width. GSL 0.8 distributes measured lines across columns. Earlier documents retain the legacy word-count split. Styled spans, linked stories and multi-column frames are separate composition modes. Use ordinary text frames for bidirectional paragraphs. The compiler emits positioned text nodes for styled runs and columns, so edit the original source to change the story.
 
 ## Vector geometry and masks
@@ -170,7 +172,7 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 - Choose **Poster** and select the `square` variant to see the grid reflow. Clear the variant to return to the base design.
 - Choose **Motion** and press **Play**, pause or scrub the ten-second timeline. The gold band crosses the center at one second.
-- Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Edit computed positions and managed children in the source pane.
+- Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Use **Layers** to select a named object on the current page and inspect its dimensions. Enter X and Y in millimetres and choose **Apply** to place it precisely. Both dragging and numeric edits update the source and share its undo history. Edit computed positions and managed children in the source pane.
 
 Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
 
@@ -263,7 +265,7 @@ Write `content: "Awarded to {{recipient}}";` in a text node. An optional top-lev
 
 Bindings apply to text and span `content`, QR code and barcode `data` or `content`, and image `src`. CLI image paths resolve relative to the template. Values are inserted once as literals before adaptive layout. Each expanded property is limited to 1 MiB.
 
-Use one-based `--start` and a positive `--limit` to select records. The reader checks dataset structure across all rows. The exporter holds the selected pages in memory, so use smaller ranges for large jobs. The JSON report includes `first_record`, `records`, `available_records`, `pages` and ordered `page_ids`. Page IDs end in `_recN` for record N.
+Use one-based `--start` and a positive `--limit` to select records. The Rust CLI reads CSV rows or JSON array entries incrementally and checks dataset structure across all rows, including rows after the selected range. Studio sends the entire file in its request. The exporter holds the selected pages in memory, so use smaller ranges for large jobs. The JSON report includes `first_record`, `records`, `available_records`, `pages` and ordered `page_ids`. Page IDs end in `_recN` for record N.
 
 The batch uses the native PDF preflight and export settings, including `--crop-marks`, `--no-bleed`, `--convert-cmyk` and `--proof`. A failed record or blocking preflight error leaves the previous output intact.
 

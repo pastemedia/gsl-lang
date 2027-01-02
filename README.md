@@ -30,7 +30,7 @@ gsl render examples/packaging_label/label.gsl --ppi 300 --verify-codes --out lab
 
 ## Rust Studio
 
-Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the printed address to preview source, switch pages and variants, play the timeline and drag explicitly positioned artwork. Download the edited source before closing the tab.
+Run the [local editor](spec/gsl-0.8.md#rust-studio) with stable Rust. Open the printed address to preview source, switch pages and variants, play the timeline and drag explicitly positioned artwork. Use **Layers** to select an object and edit its X and Y coordinates in millimetres. Download the edited source before closing the tab.
 
 ```bash
 cargo run --locked --manifest-path rust-core/Cargo.toml -p gsl-cli -- studio examples/adaptive/journal.gsl
@@ -62,7 +62,7 @@ rust-core/target/debug/gsl-cli batch examples/vdp_certificates/certificate.gsl \
   --data examples/vdp_certificates/recipients.csv --out certificates.pdf --json
 ```
 
-Add `--start 2 --limit 1` to print only the second certificate. In Rust Studio, open the certificate template, choose **Batch**, load the recipients file and preview any record before downloading the full PDF. See [batch fields and print options](spec/gsl-0.8.md#native-variable-data-printing).
+Add `--start 2 --limit 1` to print only the second certificate. The Rust CLI streams CSV rows and JSON array entries. Use ranges to bound the number of pages held in memory. In Rust Studio, open the certificate template, choose **Batch**, load the recipients file and preview any record before downloading the full PDF. See [batch fields and print options](spec/gsl-0.8.md#native-variable-data-printing).
 
 ## Native print imposition
 
