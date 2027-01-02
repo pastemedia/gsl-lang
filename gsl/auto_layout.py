@@ -136,6 +136,65 @@ def _placements(index, boxes, panels, safe, gap):
         yield dx, dy
 
 
+def _joint_plans(collisions, objects, boxes, panels, fixed, limits, parents, safe, gap):
+    """Project each collision component onto a non-overlapping row or column."""
+    adjacency = {}
+    for i, j, _ in collisions:
+        adjacency.setdefault(i, set()).add(j)
+        adjacency.setdefault(j, set()).add(i)
+    visited = set()
+    for seed in adjacency:
+        if seed in visited:
+            continue
+        component, stack = set(), [seed]
+        while stack:
+            current = stack.pop()
+            if current not in component:
+                component.add(current)
+                stack.extend(adjacency[current])
+        visited.update(component)
+        if any(i in fixed or objects[i][2] or objects[i][0].kind in {"barcode", "qrcode"}
+               for i in component):
+            continue
+        for axis in (0, 1):
+            def edges(b):
+                return (b.top, b.bottom) if axis else (b.left, b.right)
+
+            order = sorted(component, key=lambda i: (sum(edges(boxes[i])), i))
+            # Subtract cumulative lengths and gap, then solve isotonic least
+            # squares by pooling adjacent violators. This preserves order and
+            # minimises total squared displacement on the chosen axis.
+            desired, blocks = [], []
+            offset = 0.
+            for index in order:
+                start, end = edges(boxes[index])
+                desired.append(start - offset)
+                offset += end - start + gap
+                blocks.append((desired[-1], 1))
+                while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
+                    b, m = blocks.pop()
+                    a, n = blocks.pop()
+                    blocks.append(((a*n + b*m)/(n+m), n+m))
+            low, high = edges(limits) if limits else (-float("inf"), float("inf"))
+            high -= offset - gap
+            if low > high + .000001:
+                continue
+            solved = [min(high, max(low, value)) for value, count in blocks for _ in range(count)]
+            moves = []
+            for i, delta in zip(order, (round(a-b, 6) for a, b in zip(solved, desired))):
+                shift = [0., delta] if axis else [delta, 0.]
+                box = boxes[i].shift(*shift)
+                if (not _fits(box, parents, safe) or any(not boxes[j].contains(box) for j in panels[i])
+                        or any(box.intersects(other) for j, other in enumerate(boxes)
+                               if j not in component and j not in panels[i])):
+                    break
+                if delta:
+                    moves.append({"node_id": objects[i][0].id, "move_mm": shift})
+            else:
+                if len(moves) >= 2:
+                    yield seed, moves
+
+
 def _scope_check(page, base_dir, inset, parents, objects, allowed, preserved):
     width, height = page.trim_box.w_mm, page.trim_box.h_mm
     trim = Box(0, 0, width, height)
@@ -234,6 +293,10 @@ def _scope_check(page, base_dir, inset, parents, objects, allowed, preserved):
                    "message": f"Mask clips text {node.id} on {page.id}",
                    "clip": {"page": page.id, "group_path": path, "lost_pixels": lost, "move_mm": move}}
 
+    joint = {}
+    if not managed:
+        for seed, moves in _joint_plans(collisions, objects, boxes, panels, fixed, limits, parents, safe, gap):
+            joint.setdefault(seed, []).append(moves)
     proposals = {}
     for i, j, pixels in collisions:
         first, second = objects[i][0], objects[j][0]
@@ -251,10 +314,13 @@ def _scope_check(page, base_dir, inset, parents, objects, allowed, preserved):
                 dx, dy = proposals[k]
                 options.append({"node_id": node.id, "move_mm": [round(dx, 6), round(dy, 6)]})
         options.sort(key=lambda o: sum(map(abs, o["move_mm"])))
+        plans = joint.pop(i, [])
+        plans.sort(key=lambda plan: sum(d*d for move in plan for d in move["move_mm"]))
         yield {"code": "GSL-AUTO-001", "severity": "error", "node_id": second.id,
                "message": f"Painted overlap between {first.id} and {second.id} on {page.id}",
                "overlap": {"page": page.id, "first": first.id, "second": second.id,
-                           "group_path": path, "pixels": pixels, "options": options}}
+                           "group_path": path, "pixels": pixels, "options": options,
+                           "joint_plans": plans if not options or len(collisions) > 1 else []}}
 
 
 def inspect_overlaps(gir, inset=0., *, allowed=(), preserved=None):

@@ -165,6 +165,43 @@ def _edits(project, report):
     return source, changes
 
 
+def _joint_repair(project, report, brief, profile, seen):
+    """Apply a coordinated plan atomically and reject regressive candidates."""
+    from .reflow import _apply, _errors, _replacement, _review
+
+    pairs = [d["overlap"] for d in report["diagnostics"] if d.get("overlap", {}).get("joint_plans")]
+    if not pairs:
+        return None
+    targets, _ = _targets(project)
+    starts = [0] + [i + 1 for i, ch in enumerate(project.source) if ch == "\n"]
+    errors = _errors(report)
+    for pair in pairs[:6]:
+        for plan in pair["joint_plans"]:
+            patches, changes = [], []
+            for move in plan:
+                key = pair["page"], move["node_id"]
+                if key not in targets:
+                    break
+                owner, parents, paint = targets[key]
+                fields = {d.name: d for d in owner.body if isinstance(d, Declaration)}
+                at = fields.get("at")
+                if (parents != tuple(pair["group_path"]) or not at or len(at.values) != 2
+                        or any(not isinstance(v, NumberValue) or v.unit != "mm" or abs(v.value - pos) > .001
+                               for v, pos in zip(at.values, (paint.x_mm, paint.y_mm)))):
+                    break
+                value = " ".join(f"{v.value + d:.6f}mm" for v, d in zip(at.values, move["move_mm"]))
+                patch = _replacement(project.source, starts, owner, fields, "at", value)
+                if not patch:
+                    break
+                patches.append(patch)
+                changes.append({**move, "page": key[0], "group_path": list(parents), "reason": "joint-overlap"})
+            else:
+                checked = _review(project, _apply(project.source, *patches), brief, profile, seen)
+                if checked and _errors(checked[1]) < errors:
+                    return checked[0], checked[1], changes
+    return None
+
+
 @detection_session()
 def repair(project, *, brief=None, profile=None, expected_revision=None, auto_layout=False):
     """Return a separate verified project or None, together with a JSON-ready report."""
@@ -203,6 +240,13 @@ def repair(project, *, brief=None, profile=None, expected_revision=None, auto_la
                 continue
             if report["passed"]:
                 break
+        if auto_layout:
+            joint = _joint_repair(current, report, brief, profile, seen)
+            if joint:
+                current, report, edits = joint
+                changes.extend(edits)
+                seen.add(current.revision)
+                continue
         source, edits = _edits(current, report)
         if not edits:
             break

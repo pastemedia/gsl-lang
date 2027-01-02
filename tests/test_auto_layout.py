@@ -103,3 +103,22 @@ class AutoLayout(unittest.TestCase):
             copy, report = art.repair(brief=brief, auto_layout=True)
             self.assertIsNone(copy)
             self.assertFalse(report["passed"])
+
+    def test_joint_move_when_neither_side_can_escape(self):
+        art = project(rect("left", 15, 5, 43, 70) + rect("right", 40, 5, 43, 70))
+        pair = art.review(auto_layout=True)["diagnostics"][0]["overlap"]
+        self.assertFalse(pair["options"])
+        self.assertEqual(len(pair["joint_plans"][0]), 2)
+        fixed, result = art.repair(auto_layout=True)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["passes"], 1)
+        self.assertEqual([c["reason"] for c in result["attempted_changes"]], ["joint-overlap"]*2)
+        self.assertTrue(fixed.review(auto_layout=True)["passed"])
+
+    def test_atomic_move_rejects_locked_or_computed_participant(self):
+        for first in ("layer lock {locked:true;" + rect("left", 15, 5, 43, 70) + "}",
+                      rect("left", 15, 5, 43, 70).replace("15mm", "1.5cm")):
+            art = project(first + rect("right", 40, 5, 43, 70))
+            fixed, result = art.repair(auto_layout=True)
+            self.assertIsNone(fixed)
+            self.assertFalse(result["attempted_changes"])
