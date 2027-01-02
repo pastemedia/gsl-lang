@@ -70,17 +70,17 @@ class GSLProject:
         self._gir = None
         return self
 
-    def review(self, *, brief=None, profile=None, previews=None) -> dict:
+    def review(self, *, brief=None, profile=None, previews=None, auto_layout=False) -> dict:
         """Compile strictly and check the current source, returning the CLI review report."""
         from .brief import review_design
         gir = self.compile(strict=True)
         return review_design(gir, self._diagnostics, Path(brief) if brief else None,
-                             Path(previews) if previews else None, profile)
+                             Path(previews) if previews else None, profile, auto_layout=auto_layout)
 
-    def repair(self, *, brief, profile=None, expected_revision=None):
+    def repair(self, *, brief=None, profile=None, expected_revision=None, auto_layout=False):
         """Return (verified copy or None, review report) without modifying the source."""
         from .repair import repair
-        return repair(self, brief=brief, profile=profile, expected_revision=expected_revision)
+        return repair(self, brief=brief, profile=profile, expected_revision=expected_revision, auto_layout=auto_layout)
 
     def preflight(self, *, profile=None, **kwargs) -> PreflightReport:
         from .brand import preflight_options, read_profile

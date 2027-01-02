@@ -9,7 +9,7 @@ from .exporters.raster_exporter import render_raster
 from .sdk import GSLProject
 
 
-def make_server(art: Path, brief: Path, profile: Path | None = None):
+def make_server(art: Path, brief: Path | None = None, profile: Path | None = None, *, auto_layout=False):
     from mcp.server.fastmcp import FastMCP, Image
 
     server = FastMCP("GSL", instructions="Read the design, review it and inspect each page. "
@@ -20,7 +20,7 @@ def make_server(art: Path, brief: Path, profile: Path | None = None):
         """Get the editable source, original brief, brand rules and source revision."""
         project = GSLProject.open(art)
         return {"source": project.source, "revision": project.revision,
-                "brief": brief.read_text(encoding="utf-8"),
+                "brief": brief.read_text(encoding="utf-8") if brief else None, "auto_layout": auto_layout,
                 "profile": profile.read_text(encoding="utf-8") if profile else None}
 
     @server.tool()
@@ -28,7 +28,7 @@ def make_server(art: Path, brief: Path, profile: Path | None = None):
         """Check current artwork against the brief and return measurements and diagnostics."""
         project = GSLProject.open(art)
         try:
-            return project.review(brief=brief, profile=profile)
+            return project.review(brief=brief, profile=profile, auto_layout=auto_layout)
         except GSLError as error:
             return {"revision": project.revision, "passed": False,
                     "diagnostics": [d.to_dict() for d in error.diagnostics]}
@@ -37,7 +37,7 @@ def make_server(art: Path, brief: Path, profile: Path | None = None):
     def gsl_repair(expected_revision: str) -> dict[str, object]:
         """Return corrected GSL only if all required checks pass. Use the reviewed source revision."""
         project = GSLProject.open(art)
-        candidate, report = project.repair(brief=brief, profile=profile, expected_revision=expected_revision)
+        candidate, report = project.repair(brief=brief, profile=profile, expected_revision=expected_revision, auto_layout=auto_layout)
         return {"source": candidate.source if candidate else None, "review": report}
 
     @server.tool()
@@ -47,7 +47,7 @@ def make_server(art: Path, brief: Path, profile: Path | None = None):
         if project.revision != expected_revision:
             raise ValueError("Stale source revision")
         if repaired:
-            project, _ = project.repair(brief=brief, profile=profile, expected_revision=expected_revision)
+            project, _ = project.repair(brief=brief, profile=profile, expected_revision=expected_revision, auto_layout=auto_layout)
             if project is None:
                 raise ValueError("No verified repair available")
         gir = project.compile(strict=True)
@@ -65,12 +65,15 @@ def make_server(art: Path, brief: Path, profile: Path | None = None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("art", type=Path)
-    parser.add_argument("--brief", required=True, type=Path)
+    parser.add_argument("--brief", type=Path)
+    parser.add_argument("--auto-layout", action="store_true")
     parser.add_argument("--profile", type=Path)
     args = parser.parse_args()
+    if not args.brief and not args.auto_layout:
+        parser.error("Specify --brief or --auto-layout")
     try:
-        server = make_server(args.art.resolve(strict=True), args.brief.resolve(strict=True),
-                             args.profile.resolve(strict=True) if args.profile else None)
+        server = make_server(args.art.resolve(strict=True), args.brief.resolve(strict=True) if args.brief else None,
+                             args.profile.resolve(strict=True) if args.profile else None, auto_layout=args.auto_layout)
     except OSError as error:
         parser.error(str(error))
     except ModuleNotFoundError as error:

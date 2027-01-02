@@ -146,14 +146,16 @@ def build_parser() -> argparse.ArgumentParser:
     review = sub.add_parser("review", help="Check artwork against a design brief and render page previews for AI review")
     review.add_argument("input")
     review.add_argument("--brief", type=Path)
+    review.add_argument("--auto-layout", action="store_true", help="Detect painted overlaps without pair rules")
     review.add_argument("--previews", type=Path, help="New directory for PNG previews")
     review.add_argument("--profile", type=Path, help="Reusable .gslbrand tokens or JSON preflight profile")
     review.add_argument("--variant")
     review.set_defaults(as_json=True)
 
-    repair = sub.add_parser("repair", help="Correct explicit spacing and contrast failures into a verified copy")
+    repair = sub.add_parser("repair", help="Correct layout and contrast failures into a verified copy")
     repair.add_argument("input", type=Path)
-    repair.add_argument("--brief", type=Path, required=True)
+    repair.add_argument("--brief", type=Path)
+    repair.add_argument("--auto-layout", action="store_true", help="Resolve painted overlaps with or without a brief")
     repair.add_argument("--profile", type=Path)
     repair.add_argument("--expected-revision")
     repair.add_argument("--out", type=Path, required=True, help="New .gsl file beside the source")
@@ -331,14 +333,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "repair":
             from .repair import repair_file
             result = repair_file(args.input, args.out, brief=args.brief, profile=args.profile,
-                                 expected_revision=args.expected_revision)
+                                 expected_revision=args.expected_revision, auto_layout=args.auto_layout)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 
         if args.command == "review":
             from .brief import review_design
             gir, diags = _load_gir(args.input, variant=args.variant, strict=True)
-            result = review_design(gir, diags, args.brief, args.previews, args.profile)
+            result = review_design(gir, diags, args.brief, args.previews, args.profile, auto_layout=args.auto_layout)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 

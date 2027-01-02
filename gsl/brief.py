@@ -240,7 +240,7 @@ def require_pdf_review(gir, diagnostics, brief, profile=None, expected_revision=
     return issues
 
 
-def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path=None):
+def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path=None, *, auto_layout=False):
     from .ai_design import critique_gir
     from .exporters.raster_exporter import render_raster
 
@@ -259,14 +259,18 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
             pages.append(entry)
     except OSError as exc:
         raise GSLError([Diagnostic("GSL-REVIEW-001", "error", str(exc))]) from exc
+    overlaps = []
+    if auto_layout:
+        from .auto_layout import inspect_overlaps
+        overlaps = inspect_overlaps(gir, brief.inset if brief else 0.)
     return {
-        "passed": not any(d.severity == "error" for d in issues),
+        "passed": not overlaps and not any(d.severity == "error" for d in issues),
         "revision": gir.source_hash,
         "intent": brief.intent if brief else None,
         "profile": profile,
         "pages": pages,
         "contrast": measurements,
         "visible_area": visibility,
-        "diagnostics": [d.to_dict() for d in issues],
+        "diagnostics": [d.to_dict() for d in issues] + overlaps,
         "advisory": critique_gir(gir, measured={(m["page"], m["node_id"]) for m in measurements})["findings"],
     }

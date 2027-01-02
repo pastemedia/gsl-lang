@@ -55,6 +55,26 @@ def _edits(project, report):
 
     # Geometry can change the painted background. Recheck it before choosing colors.
     moved = set()
+
+    def relocate(key, move):
+        if key not in targets or key in moved:
+            return False
+        node, direct, _ = targets[key]
+        at = declarations(node, "at")
+        if not direct or len(at) != 1 or len(at[0].values) != 2:
+            return False
+        values = at[0].values
+        if any(not isinstance(v, NumberValue) or v.unit != "mm" for v in values):
+            return False
+        for value, delta in zip(values, move):
+            if delta:
+                start, _ = bounds(value.span)
+                number = f"{value.value + delta:.6f}".rstrip("0").rstrip(".")
+                edits.append((start, start + len(value.raw), number))
+        moved.add(key)
+        changes.append({"page": key[0], "node_id": key[1], "move_mm": move})
+        return True
+
     for diagnostic in report["diagnostics"]:
         rule = diagnostic.get("spacing")
         layout = diagnostic.get("composition")
@@ -70,22 +90,22 @@ def _edits(project, report):
             move = rule["move_second_mm"]
         else:
             continue
-        if key not in targets or key in moved:
-            continue
-        node, direct, _ = targets[key]
-        at = declarations(node, "at")
-        if not direct or len(at) != 1 or len(at[0].values) != 2:
-            continue
-        values = at[0].values
-        if any(not isinstance(v, NumberValue) or v.unit != "mm" for v in values):
-            continue
-        for value, delta in zip(values, move):
-            if delta:
-                start, _ = bounds(value.span)
-                number = f"{value.value + delta:.6f}".rstrip("0").rstrip(".")
-                edits.append((start, start + len(value.raw), number))
-        moved.add(key)
-        changes.append({"page": key[0], "node_id": key[1], "move_mm": move})
+        relocate(key, move)
+
+    # Choose one collision per page, then render again before planning the
+    # next move. Independent suggestions may compete for the same space.
+    if not moved:
+        planned = set()
+        for diagnostic in report["diagnostics"]:
+            overlap = diagnostic.get("overlap")
+            if not overlap or overlap["page"] in planned:
+                continue
+            for option in overlap["options"]:
+                key = overlap["page"], option["node_id"]
+                if relocate(key, option["move_mm"]):
+                    planned.add(key[0])
+                    changes[-1]["reason"] = "overlap"
+                    break
 
     if not moved:
         for measurement in report["contrast"]:
@@ -122,19 +142,19 @@ def _edits(project, report):
     return source, changes
 
 
-def repair(project, *, brief, profile=None, expected_revision=None):
+def repair(project, *, brief=None, profile=None, expected_revision=None, auto_layout=False):
     """Return a separate verified project or None, together with a JSON-ready report."""
     from .sdk import GSLProject
 
-    if not brief:
-        _fail("Repair requires a design brief")
+    if not brief and not auto_layout:
+        _fail("Repair requires a design brief or --auto-layout")
     if expected_revision is not None and expected_revision != project.revision:
         _fail("Stale source revision")
     current = project
     seen = {project.revision}
     changes = []
-    report = current.review(brief=brief, profile=profile)
-    for _ in range(4):
+    report = current.review(brief=brief, profile=profile, auto_layout=auto_layout)
+    for _ in range(12 if auto_layout else 4):
         if report["passed"]:
             break
         source, edits = _edits(current, report)
@@ -147,7 +167,7 @@ def repair(project, *, brief, profile=None, expected_revision=None):
         seen.add(candidate.revision)
         changes.extend(edits)
         current = candidate
-        report = current.review(brief=brief, profile=profile)
+        report = current.review(brief=brief, profile=profile, auto_layout=auto_layout)
 
     report["passes"] = len(seen) - 1
     report["input_revision"] = project.revision

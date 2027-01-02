@@ -76,6 +76,26 @@ gsl export art.gsl --format pdf --bleed --out invitation.pdf
 
 `review` runs strict compilation and preflight. It works without a brief too. Use `--variant NAME` to review a named layout. The JSON includes the source revision, trim sizes, diagnostics, and advisory findings. Previews are trimmed PNGs with a 1200 px long edge. Use a new directory for each pass. For a targeted change, edit the named node directly or use `gsl patch art.gsl --ops edits.json --expected-revision HASH --out revised.gsl` with the reported source revision and a JSON array such as `[{"op":"set-prop","node_id":"title","property":"font-size","value":"40pt"}]`.
 
+## Resolve overlaps without a brief
+
+Use the Python CLI's opt-in `--auto-layout` mode on an existing GSL draft. No pair rules, grid, object list or brief file are required. For a reproducible example, copy [the press card](../examples/a4_poster/press-card.gsl) beside the original as `draft.gsl` and change the mark's position to `80mm 82mm`. The circle will obscure part of the heading.
+
+```bash
+cd examples/a4_poster
+gsl review draft.gsl --auto-layout --previews before
+gsl repair draft.gsl --auto-layout --out corrected.gsl
+gsl review corrected.gsl --auto-layout --previews after
+```
+
+Read the JSON when review exits with status 5. Each `GSL-AUTO-001` diagnostic includes the page, two object IDs, overlapping pixel count and possible `move_mm` translations. The repair report records accepted attempts with `reason` set to `overlap`. Compare the previews for intentional overlaps before adopting the new file.
+
+- The detector compares independent top-level frames on each page. It checks intersecting boxes against isolated alpha masks at a 1200 pixel long edge. Pixels with alpha below 16 out of 255 are ignored. Empty frame space alone does not trigger a collision. Only artwork within trim is sampled.
+- Unrotated rectangles and images behind other objects are treated as backgrounds when they cover the page or fully contain the other frame with at least 25% more area. The search keeps contained items within those panels. Group intentionally overlapping elements in a sized group to move them together.
+- The search tests nearby horizontal, vertical and diagonal positions against the other frame boxes. It favors short moves and alignment with the other object's edges or center. It respects safe margins and locked layers. Source edits require independent objects with literal millimeter positions. Groups are inspected as units. Internal collisions, unsized groups, lines and artwork extending past declared bounds can escape detection.
+- Repair replans after one automatic move per page per pass, for up to 12 passes. A crowded page may have no solution within this search. If any required check still fails, the command leaves the original untouched and writes no corrected copy. Optional `--brief` and `--profile` checks still apply. Run the usual visual and production checks before delivery.
+
+Python callers can use `project.review(auto_layout=True)` and `project.repair(auto_layout=True)`. For a local MCP client, launch `python -m gsl.mcp_server draft.gsl --auto-layout`. The same mode applies to review, repair and the repaired preview.
+
 ## Automatically repair a reviewed draft
 
 Use the Python CLI when a brief specifies text spacing or rendered contrast. Keep the original brief and the same brand profile throughout. Use a fresh output filename beside the source so relative assets and imports keep working.
