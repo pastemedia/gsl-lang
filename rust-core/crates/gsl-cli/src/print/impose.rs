@@ -32,9 +32,24 @@ fn stock(spec: &str) -> Result<[f64; 2]> {
     Ok(size)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Run {
+    pub first: usize,
+    pub count: usize,
+}
+
+#[derive(Clone, Copy, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Order {
+    #[default]
+    Sequential,
+    CutAndStack,
+}
+
 #[derive(Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Options {
+    pub order: Option<Order>,
     pub mode: Option<String>,
     pub sheet: Option<String>,
     pub gutter: Option<f64>,
@@ -76,6 +91,8 @@ impl Slot {
 pub(super) struct Plan {
     sheet: [f64; 2],
     sides: Vec<Vec<Slot>>,
+    run: Option<Run>,
+    order: Order,
     booklet: bool,
     pub(super) duplex: bool,
     mirror_x: bool,
@@ -161,6 +178,7 @@ impl Options {
         &self,
         gir: &Value,
         selected: Option<usize>,
+        run: Option<Run>,
         crop: bool,
         bleed: bool,
     ) -> Result<Plan> {
@@ -172,10 +190,28 @@ impl Options {
         let pages = gir["document"]["pages"].as_array().ok_or("Missing pages")?;
         let duplex = self.duplex || booklet;
         let start = selected.unwrap_or(0);
-        let end = if booklet {
+        let stride = if duplex { 2 } else { 1 };
+        let order = self.order.unwrap_or_default();
+        let end = if let Some(job) = run {
+            if selected.is_some() || booklet || self.copies.is_some() {
+                return Err("Variable data uses one piece per record. Omit page, copies and booklet settings".into());
+            }
+            if job.count == 0 || job.count > MAX_ITEMS {
+                return Err("Select between 1 and 100000 records".into());
+            }
+            if pages.len() != job.count * stride {
+                return Err(format!(
+                    "Expected {stride} template page(s) per record for this layout"
+                )
+                .into());
+            }
+            pages.len()
+        } else if self.order.is_some() {
+            return Err("Record order requires a dataset".into());
+        } else if booklet {
             pages.len()
         } else {
-            start.saturating_add(if duplex { 2 } else { 1 })
+            start.saturating_add(stride)
         };
         if booklet
             && (selected.is_some()
@@ -232,12 +268,21 @@ impl Options {
         let reserve = bleed + if crop { 6. } else { 0. };
         let margin = self.offset.map(|v| margin.max(reserve + v.abs()));
         let gutter = if booklet { 0. } else { gap.max(2. * bleed) };
-        let spec = self
-            .sheet
-            .as_deref()
-            .unwrap_or(if booklet { "SRA3-LANDSCAPE" } else { "SRA3" });
+        let spec = self.sheet.as_deref().unwrap_or(if run.is_some() {
+            "auto"
+        } else if booklet {
+            "SRA3-LANDSCAPE"
+        } else {
+            "SRA3"
+        });
         let auto = spec.trim().eq_ignore_ascii_case("auto");
-        let candidates = if auto {
+        let quantity = run.map(|job| job.count).or(self.copies);
+        let candidates = if auto && run.is_some() {
+            STOCK
+                .into_iter()
+                .flat_map(|(_, [w, h])| [[w, h], [h, w]])
+                .collect()
+        } else if auto {
             STOCK
                 .into_iter()
                 .map(|(_, [w, h])| if booklet { [h, w] } else { [w, h] })
@@ -246,7 +291,7 @@ impl Options {
             vec![stock(spec)?]
         };
         let mut best = None;
-        let mut cost = f64::INFINITY;
+        let mut cost = (f64::INFINITY, usize::MAX);
         for sheet in candidates {
             let [sw, sh] = sheet;
             let layout = if booklet {
@@ -263,17 +308,18 @@ impl Options {
             }
             let unit_cost = if booklet {
                 sw * sh
-            } else if let Some(n) = self.copies {
+            } else if let Some(n) = quantity {
                 sw * sh * n.div_ceil(capacity) as f64
             } else {
                 sw * sh / capacity as f64
             };
+            let unit_cost = (unit_cost, run.map_or(0, |job| job.count.div_ceil(capacity)));
             if unit_cost < cost {
                 cost = unit_cost;
                 best = Some((sheet, layout, capacity));
             }
         }
-        let (sheet, mut layout, capacity) =
+        let (sheet, layout, capacity) =
             best.ok_or("Artwork, bleed and marks do not fit on the sheet")?;
         let [sw, sh] = sheet;
         let mirror_x = match self.flip.as_deref() {
@@ -313,24 +359,34 @@ impl Options {
                 }
             }
         } else {
-            let copies = self.copies.unwrap_or(capacity);
+            let copies = quantity.unwrap_or(capacity);
             if copies == 0 || copies > MAX_ITEMS {
                 return Err("Copies must be between 1 and 100000".into());
             }
-            for item in &mut layout {
-                item.page = Some(start);
-            }
-            for i in (0..copies).step_by(capacity) {
-                let items = &layout[..capacity.min(copies - i)];
-                sides.push(items.to_vec());
-                if duplex {
-                    sides.push(
-                        items
-                            .iter()
-                            .map(|slot| slot.back(sheet, mirror_x, self.offset))
-                            .collect(),
-                    );
+            let sheets = copies.div_ceil(capacity);
+            for sheet_index in 0..sheets {
+                // Keep slot positions fixed across sheets. Piles collected in
+                // slot order then reproduce the original dataset after cutting.
+                let mut items = Vec::new();
+                for (slot_index, mut slot) in layout.iter().copied().enumerate() {
+                    let index = match order {
+                        Order::Sequential => sheet_index * capacity + slot_index,
+                        Order::CutAndStack => slot_index * sheets + sheet_index,
+                    };
+                    if index >= copies {
+                        break;
+                    }
+                    slot.page = Some(if run.is_some() { index * stride } else { start });
+                    items.push(slot);
                 }
+                let back = duplex.then(|| {
+                    items
+                        .iter()
+                        .map(|slot| slot.back(sheet, mirror_x, self.offset))
+                        .collect()
+                });
+                sides.push(items);
+                sides.extend(back);
             }
         }
         for slot in sides.iter().flatten() {
@@ -343,6 +399,8 @@ impl Options {
             }
         }
         Ok(Plan {
+            run,
+            order,
             sheet,
             sides,
             booklet,
@@ -360,7 +418,7 @@ impl Options {
 
 impl Plan {
     pub fn select(&self, options: &mut gsl_gir::preflight::Options) {
-        if !self.booklet {
+        if !self.booklet && self.run.is_none() {
             options.page.get_or_insert(0);
             options.include_back = self.duplex;
         }
@@ -390,22 +448,37 @@ impl Plan {
             .map(|side| {
                 side.iter()
                     .map(|s| {
-                        json!({
+                        let mut item = json!({
                             "page":s.page,"trim_mm":[s.x,s.y,s.w,s.h],
                             "rotation_deg":s.rotation,"shift_x_mm":s.shift
-                        })
+                        });
+                        if let (Some(run), Some(page)) = (self.run, s.page) {
+                            item["record"] = json!(run.first + page / n);
+                        }
+                        item
                     })
                     .collect::<Vec<_>>()
             })
             .collect();
-        json!({
+        let mut summary = json!({
             "mode":if self.booklet {"saddle-stitch"} else {"step-and-repeat"},
             "sheet_mm":self.sheet,"sheets_generated":self.sides.len(),"physical_sheets":self.sides.len()/n,
             "items_per_sheet":self.capacity,"duplex":self.duplex,"flip":self.duplex.then_some(flip),
             "gutter_mm":self.gutter,"crop_marks":self.crop,"back_offset_mm":self.offset,"creep_mm":self.creep,
             "trim_utilization_percent":100.*first.w*first.h*self.capacity as f64/(w*h),
             "sides":placements
-        })
+        });
+        if let Some(job) = self.run {
+            summary["mode"] = json!("variable-data");
+            summary["order"] = json!(self.order);
+            summary["records"] = json!(job.count);
+            summary["first_record"] = json!(job.first);
+            summary["job_utilization_percent"] = json!(
+                100. * first.w * first.h * job.count as f64
+                    / (w * h * (self.sides.len() / n) as f64)
+            );
+        }
+        summary
     }
 
     pub fn preferences(&self, cat: &mut pdf_writer::writers::Catalog, pdfx: bool) {
@@ -534,6 +607,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cut_piles_restore_record_order_including_partial_rotated_sheets() {
+        let page = json!({"trim_box":{"w_mm":45,"h_mm":30}});
+        for count in 1..=35 {
+            for duplex in [false, true] {
+                let stride = if duplex { 2 } else { 1 };
+                let gir = json!({"document":{"pages":vec![page.clone();count*stride]}});
+                let options = Options {
+                    order: Some(Order::CutAndStack),
+                    sheet: Some("120x130".into()),
+                    margin: Some(10.),
+                    gutter: Some(0.),
+                    optimize: true,
+                    duplex,
+                    flip: duplex.then(|| "short-edge".into()),
+                    ..Default::default()
+                };
+                let plan = options
+                    .plan(&gir, None, Some(Run { first: 4, count }), true, true)
+                    .unwrap();
+                assert_eq!(plan.capacity, 7);
+                let mut next = 0;
+                for slot in 0..plan.capacity {
+                    for sheet in plan.sides.chunks(stride) {
+                        let Some(face) = sheet[0].get(slot) else {
+                            continue;
+                        };
+                        assert_eq!(face.page, Some(next * stride));
+                        if duplex {
+                            let back = sheet[1][slot];
+                            assert_eq!(back.page, Some(next * stride + 1));
+                            assert_eq!(back.rotation, -face.rotation);
+                            assert_eq!(back.x, face.x);
+                            assert_eq!(face.y + face.h + back.y, 130.);
+                        }
+                        next += 1;
+                    }
+                }
+                assert_eq!(next, count);
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_stock_minimizes_whole_job_area() {
+        let page = json!({"trim_box":{"w_mm":90,"h_mm":55},"bleed_mm":3});
+        for count in [1, 9, 10, 23, 47, 100] {
+            let gir = json!({"document":{"pages":vec![page.clone();count]}});
+            let run = Some(Run { first: 1, count });
+            let plan = Options::default()
+                .plan(&gir, None, run, true, true)
+                .unwrap();
+            let cost = |p: &Plan| {
+                (
+                    p.sheet[0] * p.sheet[1] * p.sides.len() as f64,
+                    p.sides.len(),
+                )
+            };
+            for (name, _) in STOCK {
+                for suffix in ["", "-LANDSCAPE"] {
+                    let other = Options {
+                        sheet: Some(format!("{name}{suffix}")),
+                        optimize: true,
+                        ..Default::default()
+                    }
+                    .plan(&gir, None, run, true, true)
+                    .unwrap();
+                    assert!(cost(&plan) <= cost(&other));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn optimized_bands_preserve_trim_spacing_and_margins() {
         for sheet in [[120., 130.], [130., 120.], [210., 297.], [450., 320.]] {
             for trim in [
@@ -579,7 +725,7 @@ mod tests {
             gutter: Some(0.),
             ..Default::default()
         };
-        let plan = settings.plan(&gir, None, true, true).unwrap();
+        let plan = settings.plan(&gir, None, None, true, true).unwrap();
         assert_eq!(plan.capacity, 2);
         assert_eq!(plan.gutter, 10.);
         assert_eq!(plan.sides[0][0].x, 11.);

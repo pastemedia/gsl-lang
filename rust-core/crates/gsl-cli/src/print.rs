@@ -179,9 +179,13 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
         .get("time")
         .map_or(Some(0.), Value::as_f64)
         .ok_or("Expected numeric time")?;
-    let doc = if route == "/api/batch" || (route == "/api/pdf" && payload.get("batch").is_some()) {
-        if payload.get("impose").is_some() {
-            return Err("Batch PDF and imposition are separate exports".into());
+    let mut run = None;
+    let doc = if route == "/api/batch"
+        || (matches!(route, "/api/pdf" | "/api/layout" | "/api/preflight")
+            && payload.get("batch").is_some())
+    {
+        if route == "/api/batch" && payload.get("impose").is_some() {
+            return Err("Use /api/layout to preview imposed records".into());
         }
         let batch = batch::Batch::from_payload(
             source,
@@ -202,6 +206,7 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
             )?);
             return Ok(serde_json::to_vec(&report)?);
         }
+        run = Some(batch.run());
         batch.document
     } else {
         gsl_syntax::parse_document_with_options(source, variant, time)?
@@ -238,7 +243,7 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
     let layout = if let Some(settings) = payload.get("impose") {
         let request: impose::Options = serde_json::from_value(settings.clone())?;
         options.page = payload["page"].as_u64().map(|n| n as usize);
-        let layout = request.plan(&gir, options.page, payload["crop"] != false, true)?;
+        let layout = request.plan(&gir, options.page, run, payload["crop"] != false, true)?;
         layout.select(&mut options);
         Some(layout)
     } else {
@@ -278,7 +283,7 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Resul
 
 pub(super) fn run(args: &[String]) -> Result<bool> {
     let batching = args[0] == "batch";
-    let (mut data, mut first, mut limit) = (None, 1, None);
+    let (mut data, mut first, mut limit) = (None, None, None);
     let imposing = args[0] == "impose";
     let mut sheet = impose::Options::default();
     let export = args[0] == "pdf" || imposing || batching;
@@ -302,10 +307,17 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
                 .ok_or_else(|| format!("Expected value for {flag}"))
         };
         match flag.as_str() {
-            "--data" if batching => data = Some(Path::new(value()?)),
-            "--start" if batching => first = value()?.parse()?,
-            "--limit" if batching => limit = Some(value()?.parse()?),
+            "--data" if batching || imposing => data = Some(Path::new(value()?)),
+            "--start" if batching || imposing => first = Some(value()?.parse()?),
+            "--limit" if batching || imposing => limit = Some(value()?.parse()?),
             "--bleed" if batching => bleed = true,
+            "--order" if imposing => {
+                sheet.order = Some(match value()? {
+                    "sequential" => impose::Order::Sequential,
+                    "cut-and-stack" => impose::Order::CutAndStack,
+                    _ => return Err("Expected sequential or cut-and-stack".into()),
+                })
+            }
             "--mode" if imposing => sheet.mode = Some(value()?.into()),
             "--sheet" if imposing => sheet.sheet = Some(value()?.into()),
             "--duplex" if imposing => sheet.duplex = true,
@@ -350,7 +362,8 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
     }
     let src = fs::read_to_string(&input)?;
     let mut batch_report = None;
-    let (doc, gir) = if batching {
+    let mut run = None;
+    let (doc, gir) = if batching || data.is_some() || first.is_some() || limit.is_some() {
         if input.extension().is_some_and(|s| s == "gir") {
             return Err("Batch requires a GSL source template".into());
         }
@@ -369,10 +382,14 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             time.unwrap_or(0.),
             &fs::read_to_string(path)?,
             is_json,
-            first,
+            first.unwrap_or(1),
             limit,
         )?;
-        batch_report = Some(batch.report());
+        if imposing {
+            run = Some(batch.run());
+        } else {
+            batch_report = Some(batch.report());
+        }
         let doc = batch.document;
         let gir = serde_json::from_str(&gsl_gir::validated_gir(&doc, &src, ".")?)?;
         (doc, gir)
@@ -446,7 +463,7 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         return Ok(true);
     }
     let layout = if imposing {
-        let plan = sheet.plan(&gir, options.page, crop.unwrap_or(true), bleed)?;
+        let plan = sheet.plan(&gir, options.page, run, crop.unwrap_or(true), bleed)?;
         plan.select(&mut options);
         Some(plan)
     } else {

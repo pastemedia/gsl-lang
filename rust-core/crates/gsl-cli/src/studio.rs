@@ -219,6 +219,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
         }
     }
     let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,
+        "Workshop pass":include_str!("../../../../examples/vdp_certificates/pass.gsl"),
         "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
         if !path.is_file() || path.metadata()?.len() > LIMIT as u64 {

@@ -340,13 +340,17 @@
       <label>Layout<select name="layout">
         <option value="simplex">Repeat current page</option>
         <option value="duplex">Duplex · current and next</option>
+        <option value="records">Records · single-sided</option>
+        <option value="pairs">Records · duplex</option>
         <option value="booklet">Saddle-stitch · all pages</option>
       </select></label>
+      <label data-variable>CSV or JSON<input name="datasetFile" type="file" accept=".csv,.json" required></label>
+      <label data-variable>Record order<select name="ordering"><option value="sequential">Sequential</option><option value="cut-and-stack">Cut and stack</option></select></label>
       <label>Sheet or WxH in mm<input name="stock" list="sheetSizes" value="auto" required></label>
       <datalist id="sheetSizes"><option>auto</option><option>SRA3</option><option>SRA3-LANDSCAPE</option><option>A4</option><option>A3</option><option>A2</option><option>B2</option></datalist>
       <label>Margin (mm)<input type="number" name="margin" value="12" min="0" step="any" required></label>
       <label data-repeat>Gutter (mm)<input type="number" name="gutter" value="6" min="0" step="any" required></label>
-      <label data-repeat>Copies<input type="number" name="copies" placeholder="Fill one sheet" min="1" max="100000"></label>
+      <label data-copies>Copies<input type="number" name="copies" placeholder="Fill one sheet" min="1" max="100000"></label>
       <label data-duplex>Flip<select name="flip"><option value="long-edge">Long edge</option><option value="short-edge">Short edge</option></select></label>
       <label data-booklet>Creep per sheet (mm)<input type="number" name="creep" value="0" step="any" required></label>
       <label data-back>Back X (mm)<input type="number" name="dx" value="0" step="any" required></label>
@@ -925,7 +929,7 @@ function drawSheet() {
     ctx.rotate(-slot.rotation_deg*Math.PI/180);
     ctx.font = "600 " + Math.min(24/scale, Math.min(a,b)/4) + "px sans-serif";
     ctx.fillStyle = "#134e4a";
-    ctx.fillText(slot.page === null ? "Blank" : "↑ " + (slot.page+1),0,0);
+    ctx.fillText(slot.page === null ? "Blank" : "↑ " + (slot.record ?? slot.page+1),0,0,Math.min(a,b)*0.95);
     ctx.restore();
   }
   const back = sheetData.duplex && sheetIndex%2;
@@ -943,8 +947,9 @@ function planSheets() {
   const revision = ++sheetRevision;
   clearTimeout(sheetTimer);
   const f = sheetForm.elements;
-  const booklet = f.layout.value === "booklet", duplex = f.layout.value === "duplex";
-  for (const [key, show] of Object.entries({booklet, duplex, repeat: !booklet, back: booklet || duplex})) {
+  const variable = ["records","pairs"].includes(f.layout.value);
+  const booklet = f.layout.value === "booklet", duplex = ["duplex","pairs"].includes(f.layout.value);
+  for (const [key, show] of Object.entries({booklet, duplex, variable, copies: !booklet && !variable, repeat: !booklet, back: booklet || duplex})) {
     for (const label of sheetForm.querySelectorAll("[data-" + key + "]")) {
       label.hidden = !show;
       label.querySelector("input,select").disabled = !show;
@@ -956,7 +961,9 @@ function planSheets() {
   downloadSheet.disabled = true;
   document.getElementById("sheetReview").hidden = true;
   if (!sheetForm.checkValidity()) {
-    sheetStatus.textContent = "Check the sheet dimensions and quantities.";
+    sheetStatus.textContent = variable && !f.datasetFile.files.length ?
+      "Choose CSV or JSON for a " + (duplex ? "two-page" : "one-page") + " template." :
+      "Check the sheet dimensions and quantities.";
     return;
   }
   const impose = {sheet:f.stock.value.trim(), margin:+f.margin.value, duplex,
@@ -967,15 +974,23 @@ function planSheets() {
   } else {
     impose.gutter = +f.gutter.value;
     impose.optimize = f.optimize.checked;
-    if (f.copies.value) impose.copies = +f.copies.value;
+    if (variable) impose.order = f.ordering.value;
+    else if (f.copies.value) impose.copies = +f.copies.value;
     if (duplex) impose.flip = f.flip.value;
   }
-  const body = JSON.stringify({source:editor.value, time:Number(timeInput.value),
-    variant:variantInput.value.trim(), page:booklet ? undefined : Number(pageInput.value),
-    crop:f.crop.checked, impose});
+  const payload = {source:editor.value, time:Number(timeInput.value),
+    variant:variantInput.value.trim(), page:booklet || variable ? undefined : Number(pageInput.value),
+    crop:f.crop.checked, impose};
   sheetStatus.textContent = "Checking layout…";
   sheetTimer = setTimeout(async () => {
     try {
+      if (variable) {
+        const file = f.datasetFile.files[0];
+        payload.batch = {format:file.name.toLowerCase().endsWith(".json") ? "json" : "csv",
+          data:await file.text()};
+        if (revision !== sheetRevision) return;
+      }
+      const body = JSON.stringify(payload);
       const data = await (await printServiceRequest("/api/layout",body)).json();
       if (revision !== sheetRevision || !sheetDialog.open) return;
       sheetData = data;
@@ -984,14 +999,21 @@ function planSheets() {
       drawSheet();
       document.getElementById("sheetReview").hidden = false;
       sheetStatus.textContent = data.sheet_mm.join(" × ") + " mm · " + data.items_per_sheet +
-        "-up · Sheets: " + data.physical_sheets + " · " + data.trim_utilization_percent.toFixed(1) +
-        "% full-sheet trim utilization" + (data.flip ? " · Flip " + data.flip : "");
+        "-up · Sheets: " + data.physical_sheets + " · " + (variable ?
+          data.job_utilization_percent.toFixed(1) + "% job trim utilization · " + data.records + " records" :
+          data.trim_utilization_percent.toFixed(1) + "% full-sheet trim utilization") + (data.flip ? " · Flip " + data.flip : "");
       downloadSheet.disabled = false;
     } catch (err) {
       if (revision === sheetRevision) sheetStatus.textContent = err.message;
     }
   },180);
 }
+sheetDialog.onclose = () => {
+  sheetRevision++;
+  clearTimeout(sheetTimer);
+  sheetForm.elements.datasetFile.value = "";
+  sheetBody = sheetData = null;
+};
 sheetForm.addEventListener("input",planSheets);
 sheetForm.addEventListener("submit",e => e.preventDefault());
 sheetPrev.onclick = () => { sheetIndex--; drawSheet(); };

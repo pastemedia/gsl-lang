@@ -126,6 +126,13 @@ fn identify(nodes: &mut [NodeAst], number: usize) {
 }
 
 impl Batch {
+    pub fn run(&self) -> super::impose::Run {
+        super::impose::Run {
+            first: self.first,
+            count: self.records,
+        }
+    }
+
     pub fn from_payload(
         src: &str,
         variant: Option<&str>,

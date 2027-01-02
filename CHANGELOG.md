@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added variable-data sheet imposition to Rust Studio and the CLI. CSV and JSON records support matched duplex backs, sequential or cut-and-stack ordering, and automatic stock selection for the full run.
 - Added native Rust CSV and JSON batch printing with per-record text layout, images, QR codes and barcodes. Studio previews individual records and the CLI supports record ranges.
 - Added native Rust print imposition in the CLI and Studio. Step-and-repeat supports mixed orientations, automatic sheet selection, exact quantities and duplex registration offsets. Saddle-stitch supports signature padding, creep and fold marks.
 - Added native Rust separation previews, overprint simulation and process ink coverage heatmaps in Studio and the `separate` CLI command.

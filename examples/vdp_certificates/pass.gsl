@@ -1,0 +1,19 @@
+@version 0.8;
+
+@var recipient "Participant";
+@var serial "OOP-2027-000";
+
+document workshop_pass {
+  size: 90mm 55mm;
+  bleed: 3mm;
+  page front {
+    rect navy { at: -3mm -3mm; size: 96mm 61mm; fill: cmyk(100%,76%,0%,28%); }
+    text heading { at: 7mm 7mm; size: 76mm 7mm; content: "WORKSHOP PASS"; font-size: 10pt; fill: white; }
+    text guest { at: 7mm 21mm; size: 76mm 16mm; content: "{{recipient}}"; font-size: 16pt; fill: white; }
+    text number { at: 7mm 41mm; size: 76mm 7mm; content: "{{serial}}"; font-size: 10pt; fill: white; }
+  }
+  page back {
+    qrcode ticket { at: 6mm 10mm; size: 35mm 35mm; data: "{{serial}}"; }
+    text reference { at: 45mm 24mm; size: 40mm 8mm; content: "{{serial}}"; font-size: 10pt; fill: black; }
+  }
+}

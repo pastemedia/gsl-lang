@@ -266,3 +266,14 @@ Bindings apply to text and span `content`, QR code and barcode `data` or `conten
 Use one-based `--start` and a positive `--limit` to select records. The reader checks dataset structure across all rows. The exporter holds the selected pages in memory, so use smaller ranges for large jobs. The JSON report includes `first_record`, `records`, `available_records`, `pages` and ordered `page_ids`. Page IDs end in `_recN` for record N.
 
 The batch uses the native PDF preflight and export settings, including `--crop-marks`, `--no-bleed`, `--convert-cmyk` and `--proof`. A failed record or blocking preflight error leaves the previous output intact.
+
+### Variable-data sheet imposition
+
+Use `gsl-cli impose template.gsl --data rows.csv --out sheets.pdf` to place one piece per selected record. The batch field rules, JSON input, `--start` and `--limit` apply. Use a single page for simplex. With `--duplex`, each record requires a front and a back in that order. All trims must match. The planner mirrors the back position for the selected flip edge, reverses quarter-turn rotations and applies the back offsets. All selected pages undergo preflight. The run can contain up to 100,000 pieces and must fit in memory. Omit `--copies`, `--page` and saddle-stitch settings.
+
+- `--order sequential` fills each sheet before moving to the next. This is the default.
+- `--order cut-and-stack` fills each slot down the stack before moving to the next slot. For five records printed two-up, the fronts contain (1, 4), (2, 5) and (3, empty). Keep the first sheet on top, cut the stack, then collect piles in the front-side placement order shown in the JSON report. Discard empty positions. The result reads 1 through 5. Rotate any turned piles upright.
+
+With a dataset, `--sheet auto` is the default. The planner searches both orientations of A4, A3, SRA3, A2 and B2 with mixed upright and rotated bands. It minimizes sheet area multiplied by the number of physical sheets needed, including partially filled sheets. Ties favor fewer sheets. Use an explicit sheet size to restrict stock and `--optimize` to allow rotation on that stock.
+
+The `--json` layout includes `order`, `first_record`, `records` and `job_utilization_percent` (finished trim area divided by total stock area). Each occupied placement has a one-based `record` from the original dataset and a zero-based `page` in the expanded selection. Studio's **Impose** dialog displays record numbers on both sides. The layout and PDF endpoints accept the same `batch` and `impose` objects together.

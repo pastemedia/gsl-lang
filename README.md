@@ -75,6 +75,18 @@ rust-core/target/debug/gsl-cli impose examples/business_card/card_duplex.gsl \
 
 Use `--sheet SRA3 --optimize` to compare layouts on fixed stock. Use `--mode saddle-stitch` for booklet spreads. See [sheet layout, crop marks and duplex settings](spec/gsl-0.8.md#native-print-imposition).
 
+### Personalized sheets
+
+Open **Workshop pass** in Rust Studio, choose **Impose → Records · duplex**, and load `examples/vdp_certificates/recipients.csv`. The preview labels each piece with its record number. Check the flip edge before printing at actual size.
+
+```sh
+rust-core/target/debug/gsl-cli impose examples/vdp_certificates/pass.gsl \
+  --data examples/vdp_certificates/recipients.csv --duplex --flip long-edge \
+  --order cut-and-stack --sheet auto --out passes.pdf --json
+```
+
+Use one template page for single-sided pieces or two for duplex. Each row produces one piece. See [record ordering and sheet optimization](spec/gsl-0.8.md#variable-data-sheet-imposition).
+
 ## Native SVG and GIR interchange
 
 With stable Rust and a Python editable install, run the following from the repository root.

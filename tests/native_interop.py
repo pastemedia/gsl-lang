@@ -34,6 +34,50 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_record_sheets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "cards.gsl"
+            src.write_text("""@version 0.8; document cards {size:30mm 30mm;
+                page front {image face {size:10mm 10mm;src:asset("{{file}}");}}
+                page back {image rear {at:20mm 0mm;size:10mm 10mm;src:asset("{{file}}");}}
+            }""")
+            data = src.with_suffix(".json")
+            colors = [(255,0,0), (0,255,0), (0,0,255), (255,0,255), (0,255,255)]
+            rows = [{"file":"unused.png"}]
+            for i, color in enumerate(colors):
+                name = f"art{i}.png"
+                Image.new("RGB", (120, 120), color).save(src.with_name(name))
+                rows.append({"file": name})
+            data.write_text(json.dumps(rows))
+            pdf = src.with_suffix(".pdf")
+            args = ("impose", src, "--data", data, "--start", "2", "--sheet", "90x60",
+                    "--margin", "10", "--out", pdf, "--json")
+            result = json.loads(native(*args, "--duplex", "--order", "cut-and-stack"))
+            self.assertEqual(result["physical_sheets"], 3)
+            self.assertEqual([[s["record"] for s in side] for side in result["sides"]],
+                             [[2, 5], [2, 5], [3, 6], [3, 6], [4], [4]])
+            self.assertEqual(len(PdfReader(pdf).pages), 6)
+            subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m",
+                            "-r254", "-sOutputFile=side-%d.png", pdf], cwd=folder, check=True)
+            for side in range(6):
+                with Image.open(Path(folder) / f"side-{side+1}.png") as image:
+                    for slot, x in enumerate((170, 530)):
+                        index = slot * 3 + side // 2
+                        expected = colors[index] if index < 5 else (255, 255, 255)
+                        self.assertEqual(image.getpixel((899-x if side % 2 else x, 200)), expected)
+            seq = json.loads(native(*args, "--duplex", "--limit", "3"))
+            self.assertEqual([[s["record"] for s in side] for side in seq["sides"]],
+                             [[2, 3], [2, 3], [4], [4]])
+            previous = pdf.read_bytes()
+            for bad in ([], ["--duplex", "--copies", "2"], ["--duplex", "--page", "0"],
+                        ["--duplex", "--mode", "saddle-stitch"]):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native(*args, *bad)
+            Image.new("RGB", (10, 10), "red").save(src.with_name("art4.png"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                native(*args, "--duplex")
+            self.assertEqual(pdf.read_bytes(), previous)
+
     def test_native_batch_certificate_and_range(self):
         src = ROOT / "examples/vdp_certificates/certificate.gsl"
         data = src.with_name("recipients.csv")
@@ -584,6 +628,12 @@ class NativeInterop(unittest.TestCase):
                 self.assertNotIn("Recipient Name", record["svg"])
                 ET.fromstring(record["svg"])
                 batch["batch"]["start"] = 1
+                self.assertEqual(len(request("/api/pdf", batch).pages), 2)
+                batch.update(source=config["examples"]["Workshop pass"],
+                             impose={"order": "cut-and-stack", "duplex": True})
+                plan = json.loads(request("/api/layout", batch))
+                self.assertEqual(plan["sheet_mm"], [210, 297])
+                self.assertEqual([item["record"] for item in plan["sides"][1]], [1, 2])
                 self.assertEqual(len(request("/api/pdf", batch).pages), 2)
                 low_res = json.loads(request("/api/preflight", payload))
                 self.assertEqual(low_res["errors"][0]["code"], "GSL-PRE-011")
