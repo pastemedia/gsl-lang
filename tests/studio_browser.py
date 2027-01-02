@@ -245,6 +245,14 @@ def exercise(page):
     expect(page.locator("#accessReview .accessFix", has_text="Fix arabic language")).to_have_count(0)
     page.keyboard.press("Escape")
 
+    page.select_option("#templateSelect", "Fieldnotes")
+    page.select_option("#spanEdit", label="story / ebb")
+    expect(page.locator('[name="footnote"]')).to_have_value("Measured at the north pier.")
+    page.fill('[name="footnote"]', "North pier gauge.")
+    save()
+    assert 'footnote: "North pier gauge.";' in editor.input_value()
+    assert "Low tide at 06:14" in editor.input_value()
+
     page.select_option("#templateSelect", "Harbour")
     page.locator("#canvasFrame #heading__0").wait_for()
     page.select_option("#objectList", "story")

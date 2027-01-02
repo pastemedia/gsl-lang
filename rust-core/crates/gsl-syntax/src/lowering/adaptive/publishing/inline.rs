@@ -348,6 +348,7 @@ impl Composer {
         for (span_id, direction, run, size, step, limit) in runs {
             let end = *graphemes.range(limit..).next().unwrap();
             let mut rest = &story[offset..end];
+            let last_visible = offset + rest.trim_end().len();
             while let Some(c) = rest.chars().next() {
                 let left = *cuts.range(..=offset).next_back().unwrap();
                 let right = *cuts.range((Excluded(offset), Unbounded)).next().unwrap();
@@ -450,6 +451,11 @@ impl Composer {
                     return Err("Too many inline fragments".into());
                 }
                 let mut part = fragment(&run, format!("{}__{index}", run.id));
+                if offset == last_visible {
+                    if let Some(key) = get(&run.props, "@span-note") {
+                        set(&mut part.props, "@span-note", key.to_owned());
+                    }
+                }
                 index += 1;
                 part.props.retain(|p| p.key != "text-transform");
                 pending.push_str(word);

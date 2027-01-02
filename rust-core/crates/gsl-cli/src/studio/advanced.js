@@ -868,6 +868,7 @@ const advanced = (() => {
   function spanSettings(b) {
     requireThat(b && !locked(b), "Unlock this span before editing.");
     const fields = [
+      ["footnote", "Footnote (requires a footnotes frame, blank removes)", "text", raw(b, "footnote").slice(1, -1)],
       ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],
       ["direction", "Direction", ["", "auto", "ltr", "rtl"], raw(b, "direction")],
       ["hyphens", "Hyphenation (blank inherits)", ["", "manual", "auto"], raw(b, "hyphens")],

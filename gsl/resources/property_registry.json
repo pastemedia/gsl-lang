@@ -1145,12 +1145,10 @@
     },
     "footnote": {
       "type": "string",
-      "applies_to": [
-        "text"
-      ],
+      "applies_to": ["text", "span"],
       "inherited": false,
       "default": null,
-      "description": "Page-local note on a text frame"
+      "description": "Page-local note on a text frame or styled span"
     },
     "endnote": {
       "type": "string",

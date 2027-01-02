@@ -115,6 +115,27 @@ pub(crate) fn lower_with_composer(
     seconds: f64,
     composer: &mut Composer,
 ) -> Result<(), String> {
+    if !publishing::notes::has_span_notes(doc) {
+        return layout_once(doc, seconds, composer);
+    }
+    // Page-local marker widths can change wrapping. Recompose from the
+    // authored document, never from pages generated on the previous pass.
+    let source = doc.clone();
+    let mut numbers = vec![];
+    for attempt in 0..8 {
+        if attempt > 0 {
+            doc.clone_from(&source);
+        }
+        let notes = publishing::notes::prepare(doc, &mut numbers)?;
+        layout_once(doc, seconds, composer)?;
+        if publishing::notes::place(doc, composer, &notes, &mut numbers)? {
+            return Ok(());
+        }
+    }
+    Err("Footnote numbering did not stabilize".into())
+}
+
+fn layout_once(doc: &mut DocumentAst, seconds: f64, composer: &mut Composer) -> Result<(), String> {
     let base = viewport(&mut doc.props, [210., 297.], seconds)?;
     for page in &mut doc.pages {
         let viewport = viewport(&mut page.props, base, seconds)?;

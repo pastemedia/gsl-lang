@@ -97,6 +97,12 @@ pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String>
 pub(super) fn repeat_numbers(source: &crate::PageAst, extra: &mut [crate::PageAst]) {
     for (i, page) in extra.iter_mut().enumerate() {
         let suffix = format!("__p{}", i + 2);
+        let has_notes = page
+            .layers
+            .iter()
+            .flat_map(|l| &l.nodes)
+            .flat_map(|n| &n.children)
+            .any(|c| get(&c.props, "@span-note").is_some());
         for layer in &source.layers {
             let mut numbers = layer
                 .nodes
@@ -104,6 +110,7 @@ pub(super) fn repeat_numbers(source: &crate::PageAst, extra: &mut [crate::PageAs
                 .filter(|n| {
                     get(&n.props, "page-number").is_some()
                         || get(&n.props, "running-heading").is_some()
+                        || (has_notes && get(&n.props, "@page-notes").is_some())
                 })
                 .map(|n| {
                     let mut copy = n.clone();

@@ -69,11 +69,16 @@ def take_lines(frame, text, capacity, orphans=1, widows=1):
 
 
 def repeat_numbers(page, layers, suffix, compiler):
+    has_notes = compiler.footnote_anchors and any(
+        id(child) in compiler.footnote_anchors
+        for layer in layers for node in layer.nodes for child in node.children
+    )
     for source in page.layers:
         copies = []
         for node in source.nodes:
             fields = compiler.layout_fields.get(id(node), {})
-            if "page-number" in fields or "running-heading" in fields:
+            if ("page-number" in fields or "running-heading" in fields
+                    or (has_notes and "footnotes" in fields)):
                 copy = replace(node, id=node.id + suffix)
                 compiler.layout_fields[id(copy)] = fields
                 copies.append(copy)
@@ -84,6 +89,63 @@ def repeat_numbers(page, layers, suffix, compiler):
                 layers.append(replace(source, id=name, nodes=copies))
             else:
                 layer.nodes.extend(copies)
+
+
+def mark_span(run, compiler):
+    fields = compiler.layout_fields[id(run)]
+    if "footnote" not in fields:
+        return
+    values = fields["footnote"].values
+    if (len(values) != 1 or not isinstance(values[0], StringValue) or not values[0].value.strip()
+            or not run.content.strip() or {"endnote", "cite", "footnotes", "endnotes", "bibliography"} & fields.keys()):
+        reject(run, "Use a single quoted footnote on a nonempty span")
+    index = len(compiler.inline_notes)
+    if index == len(compiler.note_numbers):
+        compiler.note_numbers.append(1)
+    # Keep the marker on the final word and ahead of any trailing breaks.
+    body = run.content.rstrip()
+    run.content = f"{body}\u00a0[{compiler.note_numbers[index]}]" + run.content[len(body):]
+    compiler.inline_notes[id(run)] = (run, values[0].value, index, None)
+
+
+def place_footnotes(pages, compiler):
+    """Number both plain and styled anchors in final page and source order."""
+    anchors = compiler.footnote_anchors
+    numbers = [0] * len(compiler.inline_notes)
+    collections = []
+    for page in pages:
+        entries = []
+        collector = None
+        stack = [n for layer in page.layers for n in layer.nodes][::-1]
+        while stack:
+            node = stack.pop()
+            stack.extend(reversed(node.children))
+            fields = compiler.layout_fields.get(id(node), {})
+            if "footnotes" in fields:
+                collector = node
+            if id(node) in anchors:
+                index, text = anchors[id(node)]
+                numbers[index] = len(entries) + 1
+            elif "footnote" in fields:
+                text = fields["footnote"].values[0].value
+                node.content += f" [{len(entries) + 1}]"
+                compiler.remeasure(node, final=True)
+            else:
+                continue
+            entries.append(f"[{len(entries) + 1}] {text}")
+        collections.append((collector, entries, page.id))
+    if not all(numbers):
+        reject(next(iter(compiler.inline_notes.values()))[0], "Lost a styled footnote marker")
+    if numbers != compiler.note_numbers:
+        compiler.note_numbers = numbers
+        return False
+    for collector, entries, page_id in collections:
+        if collector:
+            collector.content = "\n".join(entries)
+            compiler.remeasure(collector, final=True)
+        elif entries:
+            reject(next(iter(compiler.inline_notes.values()))[0], f"Missing footnotes frame on {page_id}")
+    return True
 
 
 def collect_notes(pages, compiler):
@@ -109,6 +171,8 @@ def collect_notes(pages, compiler):
             if key in ("footnote", "endnote", "cite"):
                 if len(values) != 1 or not isinstance(values[0], StringValue) or not values[0].value.strip():
                     reject(node, f"Expected a quoted {key}")
+                if key == "footnote" and compiler.inline_notes:
+                    continue
                 if key == "cite":
                     number = citations.setdefault(values[0].value.strip(), len(citations) + 1)
                 else:
@@ -134,7 +198,7 @@ def collect_notes(pages, compiler):
                     end_frame = node
         if feet and not foot_frame:
             reject(top[0], "Missing footnotes frame")
-        if foot_frame:
+        if foot_frame and not compiler.inline_notes:
             foot_frame.content = "\n".join(feet)
             compiler.remeasure(foot_frame, final=True)
     if citations and not bibliography:
@@ -1124,7 +1188,8 @@ def inline(node, runs, compiler, targets=(), selected=None):
             if targets or band:
                 owner = slots[i][0]
                 destination = max(0, owner - count + 1) if targets else 0
-                measure = regions[owner][0]
+                # Paginated exclusions cycle through the original column widths.
+                measure = regions[owner % len(regions)][0]
                 column = owner % count if not destination else 0
                 if destination:
                     paragraph_start = "rtl" if rtl else "ltr"
@@ -1169,6 +1234,11 @@ def inline(node, runs, compiler, targets=(), selected=None):
             compiler._layout_text_node(fragment)
             fragment.w_mm = width
             frames[destination].children.append(fragment)
+            if id(run) in compiler.inline_notes:
+                _, text, index, previous = compiler.inline_notes[id(run)]
+                compiler.footnote_anchors.pop(id(previous), None)
+                compiler.footnote_anchors[id(fragment)] = (index, text)
+                compiler.inline_notes[id(run)] = (run, text, index, fragment)
             fragment_index += 1
             last_fragment = fragment
         y += steps[i]

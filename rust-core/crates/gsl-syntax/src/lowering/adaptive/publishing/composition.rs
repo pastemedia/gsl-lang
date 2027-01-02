@@ -201,6 +201,8 @@ impl Composer {
                     "title-ref",
                     "toc",
                     "footnote",
+                    "@plain-note",
+                    "@page-notes",
                     "endnote",
                     "cite",
                     "index-list",

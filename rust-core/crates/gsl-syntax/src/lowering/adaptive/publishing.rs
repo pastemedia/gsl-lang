@@ -6,7 +6,7 @@ mod cursive;
 mod hyphenation;
 mod inline;
 pub(super) mod navigation;
-mod notes;
+pub(super) mod notes;
 mod tables;
 
 /// Expand fixed tables into semantic cells when preparing a native reader PDF.
@@ -680,6 +680,9 @@ impl Composer {
         composition::binding(doc)
     }
     fn finish(&mut self, n: &mut NodeAst) -> Result<(), String> {
+        if get(&n.props, "@page-notes").is_some() || get(&n.props, "@plain-note").is_some() {
+            return Ok(());
+        }
         let [w, h] = dimensions(n)?;
         // Paragraph composition already chose the break. Do not wrap again
         // when rounding or contextual shaping changes the measured width.
@@ -773,6 +776,31 @@ mod tests {
             "@version 0.8; document d {{ page p {{ {body} }} }}"
         ))
     }
+    #[test]
+    fn generated_footnote_frames_only_on_pages_with_notes() {
+        let doc = compile("text t {size:90mm 8mm; baseline-grid:8mm; paginate:true; span a {content:\"First\u{2028}Middle\u{2028}Last\";footnote:\"Final.\";}} text notes {size:90mm 20mm;footnotes:true;}").unwrap();
+        assert_eq!(doc.pages.len(), 3);
+        assert_eq!(doc.pages[1].layers[0].nodes.len(), 1);
+        assert_eq!(content(&doc.pages[2].layers[0].nodes[1]), "[1] Final.");
+    }
+
+    #[test]
+    fn styled_notes_recompose_and_validate_collectors() {
+        let spans = (1..=11)
+            .map(|i| format!(r#"span s{i} {{content:"A ";footnote:"N{i}";}}"#))
+            .collect::<String>();
+        let story = format!("text t {{size:110mm 40mm; font-size:10pt; {spans}}}");
+        let notes = "text notes {size:110mm 60mm; font-size:9pt;footnotes:true;}";
+        let source = format!("{story}{notes}");
+        let doc = compile(&source).unwrap();
+        let nodes = &doc.pages[0].layers[0].nodes;
+        assert_eq!(content(nodes[0].children.last().unwrap()), "A\u{a0}[11]");
+        assert!(content(&nodes[1]).ends_with("[11] N11"));
+        assert!(compile(&story).is_err());
+        assert!(compile(&source.replace("\"N1\"", "\"\"")).is_err());
+        assert!(compile(&format!("{source}text extra {{footnotes:true;}}")).is_err());
+    }
+
     #[test]
     fn styled_exclusion_checks_the_tallest_run() {
         let text = r#"text t {size:90mm 40mm; font-size:10pt; wrap-around:s; wrap-gap:1mm;

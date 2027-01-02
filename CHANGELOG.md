@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added page-local footnotes on styled spans in Rust, Python and Studio. Markers follow text through linked frames and generated pages. See the bilingual Fieldnotes example.
+- Fixed a Python column lookup error when styled text wrapped around a shape continued on another page.
 - Added shape-aware wrapping for styled text in Rust and Python. The first frame can combine a sibling exclusion with columns, linked frames or automatic pagination. Studio includes the Harbour example.
 - Added automatic and manual hyphenation across styled spans, columns, linked frames and pages in Rust and Python. Studio can override the frame setting per span. Tagged PDFs preserve logical text without inserted line-end hyphens.
 - Unified styled word wrapping across single frames, columns, automatic pagination and linked frames. Linked stories now reflow to different widths in both engines and support automatic final height.

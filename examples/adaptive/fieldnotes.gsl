@@ -1,0 +1,21 @@
+@version 0.8;
+document fieldnotes {
+  size: 128mm 88mm;
+  page harbour {
+    text story {
+      at: 10mm 12mm; size: 108mm 24mm;
+      baseline-grid: 8mm; paginate: true;
+      font-family: "DejaVu Sans"; font-size: 14pt;
+      span morning { language: "en"; font-weight: 700; fill: #126075; content: "Morning observations "; }
+      span ebb { language: "en"; content: "Low tide at 06:14 "; footnote: "Measured at the north pier."; }
+      span flood { language: "en"; content: "High tide at 12:26 "; footnote: "Wind from the west."; }
+      span evening { language: "fr"; font-weight: 700; fill: #126075; content: "Observations du soir "; }
+      span sunset { language: "fr"; content: "Marée basse à 18 h 38"; footnote: "Mesure à la jetée nord."; }
+    }
+    text notes {
+      at: 10mm 51mm; size: 108mm 18mm; footnotes: true;
+      font-family: "DejaVu Sans"; font-size: 10pt; overflow: error;
+    }
+    text folio { at: 10mm 73mm; size: 108mm 6mm; page-number: both; font-size: 10pt; }
+  }
+}

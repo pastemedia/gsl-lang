@@ -35,6 +35,44 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_styled_footnotes_follow_paginated_and_linked_text(self):
+        src = ROOT / "examples/adaptive/fieldnotes.gsl"
+        validator = os.environ.get("GSL_VERAPDF")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "fieldnotes.pdf"
+            linked = Path(tmp) / "linked.gsl"
+            linked.write_text('@version 0.8; document d { size:120mm 80mm; page opening {'
+                              'text a {size:90mm 8mm; baseline-grid:8mm; next-frame:b; '
+                              'span long {content:"Beginning\u2028End ";footnote:"Last word.";}}}'
+                              'page closing {text first {content:"Caption";footnote:"First.";}'
+                              'text b {at:0mm 15mm; width:80mm; height:auto;}'
+                              'text notes {at:0mm 45mm;size:104mm 24mm;footnotes:true;overflow:error;}}}')
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    doc = GIRDocument.from_json(native("gir", src))
+                    split = GIRDocument.from_json(native("gir", linked))
+                    flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+                    native("pdf", src, *flags, "--language", "en", "--out", str(pdf))
+                else:
+                    doc = GSLProject.open(src).compile(True)
+                    split = GSLProject.open(linked).compile(True)
+                    export_pdf(doc, pdf, tagged=True, language="en", pdf_ua=bool(validator), ua_validator=validator)
+                self.assertEqual(len(doc.pages), 2)
+                first, second = [p.layers[0].nodes for p in doc.pages]
+                self.assertEqual(first[1].content, "[1] Measured at the north pier.\n[2] Wind from the west.")
+                self.assertEqual(second[1].content, "[1] Mesure à la jetée nord.")
+                self.assertEqual(second[2].content, "2 / 2")
+                self.assertEqual(first[0].children[-1].content, "12:26\xa0[2]")
+                self.assertEqual(second[0].children[-1].content, "38\xa0[1]")
+                reader = PdfReader(pdf)
+                self.assertEqual(len(reader.pages), 2)
+                self.assertIn("/StructTreeRoot", reader.root_object)
+                self.assertEqual(split.pages[0].layers[0].nodes[0].children[-1].content, "Beginning")
+                plain, frame, notes = split.pages[1].layers[0].nodes
+                self.assertEqual(plain.content, "Caption [1]")
+                self.assertEqual(frame.children[-1].content, "End\xa0[2]")
+                self.assertEqual(notes.content, "[1] First.\n[2] Last word.")
+
     def test_styled_path_columns_and_tagged_reading(self):
         import re
         src = ROOT / "examples/adaptive/harbour.gsl"

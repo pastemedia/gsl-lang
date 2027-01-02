@@ -19,6 +19,26 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_generated_footnote_frame_only_on_pages_with_notes(self):
+        story = ('text t {size:90mm 8mm; baseline-grid:8mm; paginate:true; '
+                 'span a {language:"en";hyphens:auto;content:"First\u2028Middle\u2028Last";footnote:"Final.";}}')
+        pages = project(story + 'text notes {size:90mm 20mm;footnotes:true;}').compile(True).pages
+        self.assertEqual([len(p.layers[0].nodes) for p in pages], [2, 1, 2])
+        self.assertEqual(pages[-1].layers[0].nodes[-1].content, "[1] Final.")
+
+    def test_styled_footnotes_recompose_and_validate_collectors(self):
+        spans = "".join(f'span s{i} {{content:"A ";footnote:"N{i}";}}' for i in range(1, 12))
+        story = 'text t {size:110mm 40mm; font-size:10pt;' + spans + '}'
+        notes = 'text notes {at:0mm 42mm; size:110mm 56mm; font-size:9pt; footnotes:true;}'
+        frame, collector = project(story + notes).compile(True).pages[0].layers[0].nodes
+        self.assertEqual(frame.children[-1].content, "A\xa0[11]")
+        self.assertEqual(collector.content.splitlines()[-1], "[11] N11")
+        for bad in (story, story + notes + notes.replace("text notes", "text more"),
+                    story.replace('"N1"', '""') + notes,
+                    story + notes.replace("56mm", "2mm; overflow:error")):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                project(bad).compile(True)
+
     def test_styled_link_keeps_short_paragraph_and_rejects_invalid_targets(self):
         story = ('text a {size:60mm 18mm; baseline-grid:9mm; next-frame:b; '
                  'orphans:2; widows:2; span lead {content:"One\u2028Two\u2028Three";}}')

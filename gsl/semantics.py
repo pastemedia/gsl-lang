@@ -41,7 +41,7 @@ from .gir import (
     GIRShadow,
 )
 from .layout import arrange, keyword
-from .publishing import columns, inline, reject, thread_frames
+from .publishing import columns, inline, mark_span, place_footnotes, reject, thread_frames
 from .registry import load_property_registry
 from .swatches import PRINT_SWATCHES
 from .units import Length
@@ -78,13 +78,19 @@ class SemanticCompiler:
         self.templates: Dict[str, Directive] = {}
         self.variables: Dict[str, str] = dict(variables or {})
         self.rules: List[Rule] = []
+        self.note_numbers = []
+        self._start_layout()
+        self.gsl_version: str = "0.2"
+
+    def _start_layout(self):
+        self.inline_notes = {}
+        self.footnote_anchors = {}
         self.layout_fields = {}
         self.table_breaks = {}
         self.inline_breaks = {}
         self.linked_spans = {}
         self.wrap_spans = {}
         self.exclusions = {}
-        self.gsl_version: str = "0.2"
 
     def _error(self, code: str, message: str, span: Optional[SourceSpan] = None, node_id: Optional[str] = None) -> None:
         self.diagnostics.append(Diagnostic(code, "error", message, span=span, node_id=node_id))
@@ -398,7 +404,7 @@ class SemanticCompiler:
         ast_node: Node,
         inherited: Dict[str, Declaration],
         local_vars: Optional[Dict[str, str]] = None,
-        *, managed=False,
+        *, managed=False, inline_run=False,
     ) -> GIRNode:
         if ast_node.kind == "span":
             self._error("GSL-STORY-002", "Span requires a text parent", ast_node.span)
@@ -735,12 +741,16 @@ class SemanticCompiler:
                             "endnote", "cite", "toc", "index-list", "bibliography"}
             if not spans:
                 incompatible.update(("columns", "paginate", "next-frame"))
+            if inline_run:
+                incompatible.discard("footnote")
             if composed and incompatible & decls.keys():
                 reject(gn, "Paragraph composition needs a plain fixed text frame")
             if spans:
                 runs = []
                 for span in spans:
-                    run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars)
+                    run = self._compile_graphic_node(replace(span, kind="text"), child_inherited, local_vars,
+                                                     inline_run=True)
+                    mark_span(run, self)
                     runs.append(run)
                 if {"wrap-around", "wrap-gap"} & decls.keys():
                     if gn.rotate_deg or gn.content:
@@ -955,6 +965,44 @@ class SemanticCompiler:
                 prof.max_total_ink_coverage = v.value
         return prof
 
+    def _layout_pages(self, doc_node, doc_decls, doc_inherited, size_mm, bleed_mm, safe_mm):
+        pages: List[GIRPage] = []
+        outputs: Dict[str, GIROutputProfile] = {}
+
+        page_counter = 0
+        for item in doc_node.body:
+            if isinstance(item, Node):
+                if item.kind == "page":
+                    page_counter += 1
+                    pages.append(self._compile_page(item, size_mm, bleed_mm, safe_mm, doc_inherited, page_counter))
+                elif item.kind == "output":
+                    op = self._compile_output(item)
+                    outputs[op.id] = op
+
+        if not pages:
+            direct_nodes = [
+                self._compile_graphic_node(item, doc_inherited)
+                for item in doc_node.body
+                if isinstance(item, Node) and item.kind not in ("page", "output")
+            ]
+            trim_box = GIRBox(0.0, 0.0, size_mm[0], size_mm[1])
+            bleed_box = GIRBox(-bleed_mm, -bleed_mm, size_mm[0] + 2 * bleed_mm, size_mm[1] + 2 * bleed_mm)
+            safe_box = GIRBox(safe_mm, safe_mm, max(0.0, size_mm[0] - 2 * safe_mm), max(0.0, size_mm[1] - 2 * safe_mm))
+            pages.append(
+                GIRPage(
+                    id="page-1",
+                    trim_box=trim_box,
+                    bleed_box=bleed_box,
+                    safe_box=safe_box,
+                    bleed_mm=bleed_mm,
+                    safe_inset_mm=safe_mm,
+                    layers=[GIRLayer(id="default", nodes=direct_nodes)],
+                )
+            )
+
+        thread_frames(pages, self, keyword(doc_decls, "number-headings", "false", ("true", "false")) == "true")
+        return pages, outputs
+
     # --- Top-level compile ---
 
     def compile(self, module: Module, raw_source: Optional[str] = None) -> GIRDocument:
@@ -1047,41 +1095,19 @@ class SemanticCompiler:
         preview_ppi = self.eval_density_ppi(doc_decls["preview-ppi"].values[0], doc_node.name) if "preview-ppi" in doc_decls else 144.0
         working_profile = self.eval_asset(doc_decls["working-profile"].values[0], doc_node.name) if "working-profile" in doc_decls else None
 
-        pages: List[GIRPage] = []
-        outputs: Dict[str, GIROutputProfile] = {}
-
-        page_counter = 0
-        for item in doc_node.body:
-            if isinstance(item, Node):
-                if item.kind == "page":
-                    page_counter += 1
-                    pages.append(self._compile_page(item, size_mm, bleed_mm, safe_mm, doc_inherited, page_counter))
-                elif item.kind == "output":
-                    op = self._compile_output(item)
-                    outputs[op.id] = op
-
-        if not pages:
-            direct_nodes = [
-                self._compile_graphic_node(item, doc_inherited)
-                for item in doc_node.body
-                if isinstance(item, Node) and item.kind not in ("page", "output")
-            ]
-            trim_box = GIRBox(0.0, 0.0, size_mm[0], size_mm[1])
-            bleed_box = GIRBox(-bleed_mm, -bleed_mm, size_mm[0] + 2 * bleed_mm, size_mm[1] + 2 * bleed_mm)
-            safe_box = GIRBox(safe_mm, safe_mm, max(0.0, size_mm[0] - 2 * safe_mm), max(0.0, size_mm[1] - 2 * safe_mm))
-            pages.append(
-                GIRPage(
-                    id="page-1",
-                    trim_box=trim_box,
-                    bleed_box=bleed_box,
-                    safe_box=safe_box,
-                    bleed_mm=bleed_mm,
-                    safe_inset_mm=safe_mm,
-                    layers=[GIRLayer(id="default", nodes=direct_nodes)],
-                )
-            )
-
-        thread_frames(pages, self, keyword(doc_decls, "number-headings", "false", ("true", "false")) == "true")
+        # Marker widths depend on the final page-local numbers. Rebuild from
+        # the authored nodes so generated pages and labels never accumulate.
+        before = len(self.diagnostics)
+        for attempt in range(8):
+            if attempt:
+                del self.diagnostics[before:]
+                self.template_counts.clear()
+                self._start_layout()
+            pages, outputs = self._layout_pages(doc_node, doc_decls, doc_inherited, size_mm, bleed_mm, safe_mm)
+            if not self.inline_notes or place_footnotes(pages, self):
+                break
+        else:
+            reject(next(iter(self.inline_notes.values()))[0], "Footnote numbering did not stabilize")
         from .composition import compose_pages
         compose_pages(pages, self, doc_decls, GIRNode(id=doc_node.name, kind="document", source_span=doc_node.span))
         for page in pages:

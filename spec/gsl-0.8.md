@@ -202,7 +202,7 @@ text pointer { size: 80mm 8mm; content: "See page "; page-ref: chapter_title; }
 - `page-number` accepts `current`, `total` or `both` (for example, `3 / 4`). A top-level numbering frame repeats on the automatic continuation pages of its source page. Add a numbering frame to each authored page that needs one, directly or through a master. The legacy `{{page_number}}` placeholder still uses the authored page index.
 - `page-ref` takes a page or object identifier. Forward references work. Unknown targets fail compilation. Both numbering and references append the number to any existing text, including any space at the end of the prefix.
 
-Use one publishing field per plain text frame. Keep these frames separate from spans, columns, linked frames and the paginating story. The compiler emits resolved text and navigation data into GIR.
+Except for span footnotes, use one publishing field per plain text frame. Keep these frames separate from spans, columns, linked frames and the paginating story. The compiler emits resolved text and navigation data into GIR.
 
 ### Running headers and title references
 
@@ -232,6 +232,24 @@ text notes { at: 10mm 90mm; size: 90mm 12mm; endnotes: true; }
 ```
 
 Each quoted note appends a marker like `[1]` to the end of the source text frame. Footnotes restart at 1 on each page. Endnotes count across the document. Place one empty top-level footnotes frame on each page that needs one and one empty top-level endnotes frame anywhere in the document if it has endnotes. These frames control placement and typography. Endnotes support `paginate: true;`. Missing or duplicate collection frames are errors.
+
+### Footnotes in styled stories
+
+A nonempty span can carry one quoted footnote. The composer inserts a nonbreaking space and the marker before trailing whitespace or paragraph breaks.
+
+```gsl
+text log {
+  at: 10mm 10mm; size: 90mm 40mm; paginate: true;
+  span tide { language: "fr"; content: "Marée basse"; footnote: "Mesure à la jetée nord."; }
+}
+text below { at: 10mm 55mm; size: 90mm 20mm; footnotes: true; overflow: error; }
+```
+
+The page containing the final fragment gets the note. Plain frames and spans share a numbering sequence in source order on that page. Linked stories need a collector on each authored page that receives a marker. Automatically generated pages with markers reuse the original page’s collector. Reserve space for it in the layout. The story does not shrink to make room for notes. Use `overflow: error;` to catch an undersized collector.
+
+When a number changes, both compilers recompose the story so marker widths count toward line breaks. They report an error if numbering still changes after eight passes. Endnotes and citations remain plain text frame fields.
+
+In Studio, open [Fieldnotes](../examples/adaptive/fieldnotes.gsl), select **story / ebb** in the span editor and change **Footnote**. Clear the field to remove the note.
 
 Ordinary native PDF export creates nested bookmarks from heading levels and clickable destinations for contents entries and page references. Use a quoted `href` for an HTTP or HTTPS URL or a page or object ID prefixed with `#`. Internal links open the containing page. Give linked text a positive width and height. The whole frame is clickable, except that contents entries link by line. A single-page export omits destinations outside the selection. Batch links stay inside each record.
 
