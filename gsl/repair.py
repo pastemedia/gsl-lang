@@ -5,7 +5,7 @@ import os
 
 from .ast_nodes import ColorHexValue, Declaration, Directive, IdentValue, NumberValue, ReferenceValue
 from .diagnostics import Diagnostic, GSLError, ExitCode
-from .display import display_list, text_frames
+from .display import display_list, node_frames
 from .lowering import nodes
 from .parser import parse_file
 
@@ -26,14 +26,15 @@ def _targets(project):
                 if (isinstance(field, Declaration) and len(field.values) == 1
                         and isinstance(field.values[0], ColorHexValue)):
                     colors[f"{block.args[0].name}.{field.name}"] = field.values[0].raw.lower()
-    authored = {n.span: n for n in nodes(module.items) if n.kind == "text" and n.span.file == str(path)}
+    movable = {"text", "image", "rect", "circle", "ellipse", "group", "path", "star", "polygon"}
+    authored = {n.span: n for n in nodes(module.items) if n.kind in movable and n.span.file == str(path)}
     targets = {}
     for page in project.gir.pages:
         for layer in display_list(page):
             if layer.locked or layer.opacity <= 0:
                 continue
             direct = {id(n) for n in layer.nodes}
-            for node, _, _ in text_frames(layer.nodes):
+            for node, _, _ in node_frames(layer.nodes):
                 source = authored.get(node.source_span)
                 if source and source.name == node.id:
                     targets[page.id, node.id] = source, id(node) in direct, node
@@ -57,7 +58,11 @@ def _edits(project, report):
     for diagnostic in report["diagnostics"]:
         rule = diagnostic.get("spacing")
         layout = diagnostic.get("composition")
-        if layout:
+        inside = diagnostic.get("inside")
+        if inside and inside["move_mm"] is not None:
+            key = inside["page"], diagnostic["node_id"]
+            move = inside["move_mm"]
+        elif layout:
             key = layout["page"], diagnostic["node_id"]
             move = layout["move_mm"]
         elif rule:
@@ -90,7 +95,7 @@ def _edits(project, report):
                 continue
             node, _, paint = targets.pop(key)
             # A screen contrast suggestion cannot authorize a different ink separation.
-            if (paint.fill_gradient or paint.plate or paint.overprint or not paint.fill
+            if (paint.kind != "text" or paint.fill_gradient or paint.plate or paint.overprint or not paint.fill
                     or paint.fill.space != "rgb" or paint.fill.alpha != 1):
                 continue
             approved = (report["profile"] or {}).get("tokens", {})

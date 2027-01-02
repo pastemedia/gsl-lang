@@ -6,8 +6,8 @@ from pathlib import Path
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .diagnostics import Diagnostic, GSLError
 from .display import node_frames
-from .spacing import Composition, Frame, Spacing, composition_issues, spacing_issues
-from .visual import Contrast, check_contrast
+from .spacing import Composition, Frame, Inside, Spacing, composition_issues, inside_issues, spacing_issues
+from .visual import Contrast, VisibleArea, check_contrast, check_visible_area
 from .parser import parse_source
 from .preflight import run_preflight
 
@@ -26,6 +26,8 @@ class Brief:
     contrast: tuple[Contrast, ...] = ()
     compositions: tuple[Composition, ...] = ()
     contrast_all: float | None = None
+    inside: tuple[Inside, ...] = ()
+    visible_area: tuple[VisibleArea, ...] = ()
 
 
 def read_brief(path: Path) -> Brief:
@@ -51,8 +53,24 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     rules = []
     contrasts = []
     compositions = []
+    inside, visibility = [], []
     contrast_all = None
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name in {"inside", "visible-area"}:
+            values = decl.values
+            if (len(values) != 3 or not all(isinstance(v, IdentValue) for v in values[:2])
+                    or not isinstance(values[2], NumberValue) or not isfinite(values[2].value)):
+                reject(f"Expected {decl.name} with page ID, object ID and measurement", decl)
+            page, target, amount = values
+            if decl.name == "inside":
+                if amount.unit != "mm" or amount.value < 0:
+                    reject("Expected a nonnegative inset in mm", decl)
+                inside.append(Inside(page.name, target.name, amount.value, decl.span))
+            else:
+                if amount.unit != "%" or not 0 < amount.value <= 100:
+                    reject("Expected a positive visible percentage up to 100%", decl)
+                visibility.append(VisibleArea(page.name, target.name, amount.value, decl.span))
+            continue
         if isinstance(decl, Declaration) and decl.name in {"row", "stack"}:
             values = decl.values
             alignments = {"left", "center", "right"} if decl.name == "stack" else {"top", "center", "bottom"}
@@ -95,7 +113,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                                  first.name, second.name, gap.value, decl.span))
             continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, contrast, contrast-all, clearance, above or left-of", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, inside, visible-area, contrast, contrast-all, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values
@@ -124,15 +142,16 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
-                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all)
+                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility))
 
 
-def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
+def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, palette=None):
     if report is None:
         report = run_preflight(gir)
     issues = [*report.errors, *report.warnings]
     copy = []
     targets = {name for rule in brief.spacing for name in (rule.first, rule.second)}
+    targets.update(rule.target for rule in brief.inside)
     targets.update(name for rule in brief.compositions for name in rule.ids)
     pages = []
 
@@ -152,7 +171,9 @@ def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
         pages.append((page.id, frames))
         visible = [n for layer in page.layers if layer.visible and layer.opacity > 0 for n in layer.nodes]
         for node, corner, axis in node_frames(visible):
-            frame = Frame(node, corner, axis)
+            if node.id not in targets and node.kind != "text":
+                continue
+            frame = Frame.measure(node, corner, axis)
             if node.id in targets:
                 frames[node.id] = frame
             if node.kind != "text":
@@ -167,6 +188,14 @@ def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
                 error("004", f"Keep text frame at least {brief.inset:g}mm inside trim (now {margin:g}mm)", node)
     issues.extend(spacing_issues(brief.spacing, pages))
     issues.extend(composition_issues(brief.compositions, pages))
+    issues.extend(inside_issues(brief.inside, pages, gir))
+    if brief.visible_area:
+        try:
+            issues.extend(check_visible_area(gir, brief.visible_area, visibility))
+        except GSLError as exc:
+            issues.extend(exc.diagnostics)
+        except OSError as exc:
+            issues.append(Diagnostic("GSL-REVIEW-001", "error", str(exc)))
     if brief.contrast or brief.contrast_all is not None:
         try:
             results, errors = check_contrast(gir, brief.contrast, palette, brief.contrast_all)
@@ -191,11 +220,11 @@ def _evaluate(gir, diagnostics, brief_path, profile_path):
     brief = read_brief(brief_path) if brief_path else None
     profile = read_profile(profile_path) if profile_path is not None else None
     report = run_preflight(gir, **(preflight_options(profile) if profile else {}))
-    measurements = []
-    issues = check_brief(brief, gir, report=report, measurements=measurements,
+    measurements, visibility = [], []
+    issues = check_brief(brief, gir, report=report, measurements=measurements, visibility=visibility,
                          palette=(profile or {}).get("allowed_colors")) if brief else report.errors + report.warnings
     issues = [*diagnostics, *issues]
-    return brief, profile, measurements, issues
+    return brief, profile, measurements, visibility, issues
 
 
 def require_pdf_review(gir, diagnostics, brief, profile=None, expected_revision=None):
@@ -205,7 +234,7 @@ def require_pdf_review(gir, diagnostics, brief, profile=None, expected_revision=
     if expected_revision is not None and expected_revision != gir.source_hash:
         raise GSLError([Diagnostic("GSL-REVIEW-002", "error", "Stale source revision")],
                        ExitCode.PREFLIGHT_FAILURE)
-    _, _, _, issues = _evaluate(gir, diagnostics, Path(brief) if brief is not None else None, profile)
+    _, _, _, _, issues = _evaluate(gir, diagnostics, Path(brief) if brief is not None else None, profile)
     if any(d.severity == "error" for d in issues):
         raise GSLError(issues, ExitCode.PREFLIGHT_FAILURE)
     return issues
@@ -215,7 +244,7 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
     from .ai_design import critique_gir
     from .exporters.raster_exporter import render_raster
 
-    brief, profile, measurements, issues = _evaluate(gir, diagnostics, brief_path, profile_path)
+    brief, profile, measurements, visibility, issues = _evaluate(gir, diagnostics, brief_path, profile_path)
     pages = []
     try:
         if previews:
@@ -237,6 +266,7 @@ def review_design(gir, diagnostics, brief_path=None, previews=None, profile_path
         "profile": profile,
         "pages": pages,
         "contrast": measurements,
+        "visible_area": visibility,
         "diagnostics": [d.to_dict() for d in issues],
         "advisory": critique_gir(gir, measured={(m["page"], m["node_id"]) for m in measurements})["findings"],
     }

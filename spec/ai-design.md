@@ -87,7 +87,7 @@ gsl review corrected.gsl --brief brief.gslbrief --profile gallery.gslbrand --pre
 
 Omit `--profile` when no profile is supplied. To guard against edits made since a previous review, pass its `revision` as `--expected-revision`. The CLI reviews the default layout. Check other variants separately before delivery.
 
-The command makes up to four correction passes. It first adjusts misplaced row and stack members or the second text frame of an explicit spacing rule when that frame has a direct page or layer placement with two literal millimeter coordinates. It then remeasures contrast on the updated layout. It can replace a simple opaque RGB text fill or add a local fill override for inherited color. It reuses a matching brand token from the project when possible. It leaves locked layers, imported nodes, shared definitions, calculated positions, spot and CMYK inks alone.
+The command makes up to four correction passes. It first adjusts misplaced row and stack members, frames outside explicit insets and the second frame of a spacing rule. These moves require direct page or layer placement with two literal millimeter coordinates. It then remeasures contrast on the updated layout. It can replace a simple opaque RGB text fill or add a local fill override for inherited color. It reuses a matching brand token from the project when possible. It leaves locked layers, imported nodes, shared definitions, calculated positions, spot and CMYK inks alone.
 
 Every pass recompiles and rechecks the artwork. The JSON records `input_revision`, `attempted_changes` and the last review. Only a passing result creates an output, including an unchanged copy if the draft passed initially. Existing files are never replaced. On failure, inspect the remaining diagnostics. The last attempted revision may differ from the input. Start subsequent edits from the original source and its revision. Check the final preview for visual issues outside the brief, especially new overlaps with unrelated objects.
 
@@ -177,7 +177,7 @@ contrast: front title 3;
 - Review measures page-aligned bounding boxes including rotation. Alignment applies to frame edges or centers. Text alignment inside each frame stays unchanged. Missing or unsized frames produce `GSL-BRIEF-009`. Misplaced frames produce `GSL-BRIEF-010` with a `composition.move_mm` displacement in page coordinates.
 - `contrast-all` checks nonblank visible text across all pages. A specific `contrast` rule overrides the default for that text. Use this on short jobs or allow time for additional renders per frame on long publications.
 
-The AI supplies the artwork and initial sizes. Repair can move directly placed, unlocked text with literal millimeter coordinates. It keeps the anchor fixed within its sequence and leaves object sizes and painting order unchanged. Use separate spacing rules for surrounding artwork. Review the proposed moves against intentional overlaps and the safe area. A failed final review withholds the output.
+The AI supplies the artwork and initial sizes. Repair can move directly placed, unlocked text, images, shapes and sized groups with literal millimeter coordinates. It keeps the anchor fixed within its sequence and leaves object sizes and painting order unchanged. Use separate spacing rules for surrounding artwork. Review the proposed moves against intentional overlaps and the safe area. A failed final review withholds the output.
 
 Try the [film poster](../examples/briefs/stack.gsl) and its [brief](../examples/briefs/stack.gslbrief). On a draft copy, change the title position to `15mm 131mm` and its fill to `#ffffff`. The following command restores the stack and selects the dark blue from the brand palette.
 
@@ -187,6 +187,33 @@ gsl repair draft.gsl --brief examples/briefs/stack.gslbrief \
 ```
 
 The [invitation brief with a row](../examples/briefs/composition.gslbrief) works with [invitation.gsl](../examples/briefs/invitation.gsl).
+
+## Inspect and position mixed artwork
+
+The [press tour card](../examples/a4_poster/press-card.gsl) and its [brief](../examples/a4_poster/press-card.gslbrief) combine an image, a rule, a grouped caption and a circular mark.
+
+```gsl
+stack: front left 5mm rule detail caption;
+row: front center 7mm caption mark;
+inside: front detail 9mm;
+inside: front mark 9mm;
+visible-area: front detail 99%;
+visible-area: front caption 99%;
+visible-area: front mark 99%;
+```
+
+The Python review and repair tools accept these rules in a separate `.gslbrief`. Rows, stacks, spacing and `inside` use the same placement frames. Use rectangles, ellipses, circles, images, text, paths, polygons, stars and explicitly sized groups. A circle uses its center and radius. A path uses its local bounding box transformed to the page. Stroke widths, shadows and group content extending outside the declared size can exceed the measured frame. Wrap line art or an unsized composition in a sized group.
+
+- `inside` takes a page ID, object ID and nonnegative trim inset in millimeters. Use it on important artwork and omit it on backgrounds intended to bleed. Review reports `GSL-BRIEF-011` and an `inside.move_mm` translation. An oversized frame has no translation that fits, so the agent must revise the layout.
+- `visible-area` takes a page ID, object ID and percentage greater than zero and at most 100%. It isolates the painted object on transparency, then compares the page with and without it at a 1200 pixel long edge. The report's `visible_area` entries count pixels with nonzero alpha that change any final RGB channel. A missing object produces `GSL-VIS-004`. A blank or insufficiently visible object produces `GSL-VIS-005` with a problem box when pixels are available.
+- This measurement covers the portion painted inside trim after clipping. Pair it with `inside` to detect off-page placement. Matching background colors can lower the score. Even a small color difference counts, so keep contrast checks for text and inspect image crops manually. Allow for intentional overlays when choosing a threshold.
+
+Repair changes the authored `at` coordinates. It preserves image sources, fitting, rotation, drawing order and local child coordinates. It rerenders after repositioning and withholds the new file if a required check fails. Visibility alone does not authorize a move. Give the agent a spacing, alignment or inset constraint to specify which object should move.
+
+```bash
+gsl review examples/a4_poster/press-card.gsl \
+  --brief examples/a4_poster/press-card.gslbrief --previews card-proof
+```
 
 ## Specify spacing that the agent must preserve
 
@@ -198,7 +225,7 @@ Add any number of these rules inside a brief. The Python review command measures
 | `left-of: front event date 5mm;` | On page `front`, the event frame ends at least 5 mm before the date starts horizontally. |
 | `clearance: logo caption 0mm;` | The frames may touch but must not overlap. A positive gap requires that much shortest edge distance, including diagonal separation. |
 
-Use rendered IDs of sized text, image, group, rectangle, ellipse, QR or barcode frames. For a styled headline, name its enclosing frame. Measurements use rectangular bounds, including empty space within them. Check actual ink, clipping, effects and QR quiet zones separately. Pairs without a rule can overlap intentionally.
+Use rendered IDs of sized text, image, group, rectangle, ellipse, circle, path, QR or barcode frames. For a styled headline, name its enclosing frame. Measurements use rectangular bounds, including empty space within them. Check actual ink, clipping, effects and QR quiet zones separately. Pairs without a rule can overlap intentionally.
 
 A missing, ambiguous or unsupported pair produces `GSL-BRIEF-007`. A spacing failure produces `GSL-BRIEF-008` with a `spacing` object. A negative `signed_gap_mm` indicates overlap or reversed order along the measured direction. The `move_second_mm` array gives a suggested x and y displacement in **page** coordinates. For example, with a 2 mm overlap and a 5 mm required horizontal gap, the suggestion can be `[7, 0]`. Adjust the controlling grid, local coordinates or frame dimensions as appropriate. Rerun review after each change because a suggestion resolves one pair in isolation.
 

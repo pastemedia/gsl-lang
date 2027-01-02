@@ -336,12 +336,12 @@ def _draw_node(
         canvas.alpha_composite(overlay)
 
 
-def page_image(page: GIRPage, base_dir: str, ppi: float, include_bleed: bool = False) -> Image.Image:
-    """Paint a page on white for raster export or in-memory visual measurements."""
+def page_image(page: GIRPage, base_dir: str, ppi: float, include_bleed: bool = False, *, transparent: bool = False) -> Image.Image:
+    """Paint on white for export, or transparent for measuring artwork coverage."""
     box = page.bleed_box if include_bleed else page.trim_box
 
     px_w, px_h = page_pixel_dimensions(box.w_mm, box.h_mm, ppi)
-    canvas = Image.new("RGBA", (px_w, px_h), (255, 255, 255, 255))
+    canvas = Image.new("RGBA", (px_w, px_h), (255, 255, 255, 0 if transparent else 255))
 
     for layer in display_list(page):
         layer_img = Image.new("RGBA", (px_w, px_h), (0, 0, 0, 0))

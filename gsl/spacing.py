@@ -1,5 +1,5 @@
 """Measure explicit layout constraints in page millimetres."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .diagnostics import Diagnostic, SourceSpan
 from .gir import GIRNode
@@ -21,13 +21,32 @@ class Frame:
     corner: complex
     axis: complex
 
+    @classmethod
+    def measure(cls, node, corner, axis):
+        # Convert center-based circles and local path extents into placement
+        # boxes without changing the original GIR or the source anchor.
+        if node.kind == "circle":
+            r = node.radius_mm
+            return cls(replace(node, w_mm=2 * r, h_mm=2 * r), corner - complex(r, r), 1 + 0j)
+        if node.kind == "path" and node.path_d:
+            from svgelements import Path
+            try:
+                bounds = Path(node.path_d).bbox()
+            except (ValueError, TypeError, IndexError, ZeroDivisionError):
+                bounds = None
+            if bounds:
+                x, y, right, bottom = bounds
+                return cls(replace(node, w_mm=right - x, h_mm=bottom - y), corner + axis * complex(x, y), axis)
+            return cls(replace(node, w_mm=0, h_mm=0), corner, axis)
+        return cls(node, corner, axis)
+
     def corners(self):
         width = self.axis * self.node.w_mm
         height = self.axis * 1j * self.node.h_mm
         return (self.corner, self.corner + width, self.corner + height, self.corner + width + height)
 
     def supports_spacing(self):
-        return (self.node.kind in {"rect", "ellipse", "image", "text", "group", "qrcode", "barcode"}
+        return (self.node.kind in {"rect", "ellipse", "circle", "path", "image", "text", "group", "qrcode", "barcode"}
                 and self.node.w_mm > 0 and self.node.h_mm > 0)
 
 
@@ -161,3 +180,50 @@ def composition_issues(rules, pages):
                 f"Move {name} by ({delta.real:+.6f}, {delta.imag:+.6f}) mm in page coordinates",
                 rule=rule, delta=delta,
             )
+
+
+@dataclass(frozen=True)
+class Inside:
+    page: str
+    target: str
+    inset: float
+    span: SourceSpan
+
+
+@dataclass(frozen=True, kw_only=True)
+class InsideDiagnostic(Diagnostic):
+    rule: Inside
+    delta: complex | None
+
+    def to_dict(self):
+        data = super().to_dict()
+        data["inside"] = {
+            "page": self.rule.page, "inset_mm": self.rule.inset,
+            "move_mm": None if self.delta is None else [round(self.delta.real, 6), round(self.delta.imag, 6)],
+        }
+        return data
+
+
+def inside_issues(rules, pages, gir):
+    for rule in rules:
+        matches = [(frames[rule.target], page.trim_box) for (name, frames), page in zip(pages, gir.pages)
+                   if name == rule.page and rule.target in frames]
+        if len(matches) != 1 or not matches[0][0].supports_spacing():
+            yield Diagnostic("GSL-BRIEF-009", "error", f"Expected one visible sized frame on {rule.page}",
+                             rule.span, rule.target)
+            continue
+        frame, box = matches[0]
+        points = frame.corners()
+        x, y = [p.real for p in points], [p.imag for p in points]
+        left, top = rule.inset - min(x), rule.inset - min(y)
+        right, bottom = box.w_mm - rule.inset - max(x), box.h_mm - rule.inset - max(y)
+        if max(left, top, -right, -bottom) <= .001:
+            continue
+        delta = None
+        hint = "Resize the frame or revise the inset"
+        if left <= right + .001 and top <= bottom + .001:
+            delta = complex(max(left, min(0., right)), max(top, min(0., bottom)))
+            hint = f"Move {rule.target} by ({delta.real:+.6f}, {delta.imag:+.6f}) mm"
+        yield InsideDiagnostic("GSL-BRIEF-011", "error",
+                               f"Keep {rule.target} at least {rule.inset:g}mm inside trim on {rule.page}",
+                               frame.node.source_span, rule.target, hint, rule=rule, delta=delta)

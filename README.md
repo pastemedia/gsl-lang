@@ -15,6 +15,8 @@ gsl review examples/briefs/invitation.gsl --brief examples/briefs/exhibition.gsl
 
 Use [rows, stacks and automatic contrast inspection](spec/ai-design.md#compose-rows-and-stacks-from-a-brief) to align existing frames and check text across every page. See the [A5 film poster](examples/briefs/stack.gsl) and its [design brief](examples/briefs/stack.gslbrief).
 
+[Inspect and position mixed artwork](spec/ai-design.md#inspect-and-position-mixed-artwork) with `inside` and `visible-area` rules. The [press tour card](examples/a4_poster/press-card.gsl) combines an image, vector shapes and a grouped caption.
+
 For a draft with spacing or contrast failures, [automatic repair](spec/ai-design.md#automatically-repair-a-reviewed-draft) can write a separate corrected copy after the brief and preflight checks pass.
 
 ```bash

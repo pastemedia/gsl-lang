@@ -1,0 +1,13 @@
+@brief "Compose an A6 press tour card with an uninterrupted image and a single red registration dot." {
+  size: 148mm 105mm;
+  bleed: 3mm;
+  safe-inset: 9mm;
+  stack: front left 5mm rule detail caption;
+  row: front center 7mm caption mark;
+  inside: front detail 9mm;
+  inside: front mark 9mm;
+  visible-area: front detail 99%;
+  visible-area: front caption 99%;
+  visible-area: front mark 99%;
+  contrast-all: 4.5;
+}

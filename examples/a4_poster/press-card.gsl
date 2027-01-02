@@ -1,0 +1,25 @@
+@version 0.8;
+document press {
+  size: 148mm 105mm;
+  bleed: 3mm;
+  page front {
+    rect stock { at: -3mm -3mm; size: 154mm 111mm; fill: #f6f1e7; }
+    rect rule { at: 9mm 9mm; size: 130mm 1mm; fill: #172737; }
+    image detail {
+      src: asset("assets/press.jpg"); alt: "Cyan, magenta, yellow and black ink bars";
+      at: 9mm 15mm; size: 130mm 50mm; fit: fill;
+    }
+    group caption {
+      at: 9mm 70mm; size: 97mm 26mm;
+      text heading {
+        at: 0mm 0mm; size: 97mm 15mm; content: "Open Press";
+        font-family: "DejaVu Sans"; font-size: 34pt; font-weight: 700; fill: #172737;
+      }
+      text date {
+        at: 0mm 18mm; size: 97mm 8mm; content: "STUDIO TOUR    /    06 MAY";
+        font-family: "DejaVu Sans"; font-size: 12pt; letter-spacing: 1pt; fill: #172737;
+      }
+    }
+    circle mark { at: 126mm 83mm; radius: 13mm; fill: #dd401d; }
+  }
+}

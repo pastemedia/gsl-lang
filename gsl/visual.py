@@ -1,4 +1,4 @@
-"""Compare rendered text with the same page painted without that text."""
+"""Inspect artwork by comparing a rendered page with and without selected objects."""
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -133,3 +133,69 @@ def check_contrast(gir, rules, palette=None, default_ratio=None):
             if issue:
                 issues.append(issue)
     return measurements, issues
+
+
+@dataclass(frozen=True)
+class VisibleArea:
+    page: str
+    target: str
+    minimum: float
+    span: SourceSpan
+
+
+def _isolated_page(page, target):
+    """Keep the complete target subtree and all ancestor transforms and clips."""
+    def isolate(nodes):
+        for node in nodes:
+            if node is target:
+                yield node
+            elif node.children:
+                children = list(isolate(node.children))
+                if children:
+                    yield replace(node, children=children)
+
+    return replace(page, layers=[replace(layer, nodes=list(isolate(layer.nodes))) for layer in page.layers])
+
+
+def check_visible_area(gir, rules, measurements):
+    """Measure how much painted artwork contributes to the final trimmed proof."""
+    from .display import node_frames
+
+    # Reuse one proof at a time, even on long documents.
+    current_page = None
+    for rule in rules:
+        matches = [(page, node) for page in gir.pages if page.id == rule.page
+                   for layer in page.layers if layer.visible and layer.opacity > 0
+                   for node, _, _ in node_frames(layer.nodes) if node.id == rule.target]
+        if len(matches) != 1:
+            yield Diagnostic("GSL-VIS-004", "error", f"Expected one visible object on {rule.page}",
+                             rule.span, rule.target)
+            continue
+        page, target = matches[0]
+        ppi = 1200 * 25.4 / max(page.trim_box.w_mm, page.trim_box.h_mm)
+        mask = page_image(_isolated_page(page, target), gir.base_dir, ppi, transparent=True)
+        painted = np.asarray(mask.getchannel("A")) > 0
+        count = int(painted.sum())
+        changed = 0
+        if count:
+            if current_page is not page:
+                image = page_image(page, gir.base_dir, ppi)
+                current_page = page
+            without = page_image(_substitute(page, target, None), gir.base_dir, ppi)
+            differs = np.any(np.asarray(image)[:, :, :3] != np.asarray(without)[:, :, :3], axis=2)
+            changed = int((painted & differs).sum())
+        percent = 100 * changed / count if count else 0.
+        result = {"page": page.id, "node_id": target.id, "required_percent": rule.minimum,
+                  "sample_pixels": count, "changed_pixels": changed,
+                  "visible_percent": round(percent, 4), "passed": percent >= rule.minimum}
+        if measurements is not None:
+            measurements.append(result)
+        if not result["passed"]:
+            if count:
+                y, x = np.nonzero(painted & ~differs)
+                result["problem_box_mm"] = [round(float(v) * 25.4 / ppi, 3)
+                                            for v in (x.min(), y.min(), x.max() + 1, y.max() + 1)]
+            yield Diagnostic("GSL-VIS-005", "error",
+                             f"On {page.id}, {percent:.2f}% of {target.id} changes the proof, need {rule.minimum:g}%",
+                             target.source_span, target.id,
+                             "Check coverage, clipping and matching colors. Use spacing or inside rules to reposition artwork.")
