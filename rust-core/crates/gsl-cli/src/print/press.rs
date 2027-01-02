@@ -55,6 +55,7 @@ fn path(c: &mut Content, p: &usvg::Path, t: Transform) {
 
 #[derive(Default)]
 pub(super) struct Registry {
+    pub(super) conversion: Option<super::color::Conversion>,
     pub(super) rgb: Option<Ref>,
     spots: BTreeMap<String, (Ref, [f32; 4])>,
     overprint: Option<Ref>,
@@ -125,7 +126,16 @@ impl Writer<'_, '_> {
                     return Err("Non-solid paint requires --proof".into());
                 };
                 let [r, g, b] = [color.red, color.green, color.blue].map(|v| v as f32 / 255.);
-                if self.registry.rgb.is_some() {
+                if let Some(transform) = &self.registry.conversion {
+                    let mut ink = [0; 4];
+                    transform.convert(&[color.red, color.green, color.blue], &mut ink)?;
+                    let [c1, m, y, k] = ink.map(|v| v as f32 / 255.);
+                    if stroke {
+                        c.set_stroke_cmyk(c1, m, y, k);
+                    } else {
+                        c.set_fill_cmyk(c1, m, y, k);
+                    }
+                } else if self.registry.rgb.is_some() {
                     if stroke {
                         c.set_stroke_color_space(Name(b"WorkingRGB"))
                             .set_stroke_color([r, g, b]);
@@ -225,6 +235,8 @@ impl Writer<'_, '_> {
             x.width(w).height(h).bits_per_component(8);
             if gray {
                 x.color_space().device_gray()
+            } else if self.registry.conversion.is_some() {
+                x.color_space().device_cmyk()
             } else if let Some(rgb) = self.registry.rgb {
                 x.color_space().icc_based(rgb)
             } else {
@@ -241,7 +253,14 @@ impl Writer<'_, '_> {
         } else {
             None
         };
-        let r = embed(&pixels.into_rgb8(), false, mask)?;
+        let rgb = pixels.into_rgb8();
+        let r = if let Some(transform) = &self.registry.conversion {
+            let mut cmyk = vec![0; rgb.len() / 3 * 4];
+            transform.convert(&rgb, &mut cmyk)?;
+            embed(&cmyk, false, mask)?
+        } else {
+            embed(&rgb, false, mask)?
+        };
         let key = format!("Image{}", r.get());
         self.c
             .save_state()

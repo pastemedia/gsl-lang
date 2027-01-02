@@ -71,10 +71,11 @@ pub fn resolve(
     press: &Value,
     root: Option<&Path>,
     pdfx: bool,
+    require_output: bool,
 ) -> Result<Option<Profiles>, String> {
     let working = doc["working_profile"].as_str();
     let intent = press["output_intent"].as_str();
-    if !pdfx && working.is_none() && intent.is_none() {
+    if !pdfx && !require_output && working.is_none() && intent.is_none() {
         return Ok(None);
     }
     let rgb = load(
@@ -83,7 +84,7 @@ pub fn resolve(
         include_bytes!("../../../../gsl/profiles/srgb.icc"),
     )?;
     validate(&rgb, false)?;
-    let output = if pdfx || intent.is_some() {
+    let output = if pdfx || require_output || intent.is_some() {
         let data = load(
             root,
             intent,

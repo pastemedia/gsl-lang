@@ -13,9 +13,10 @@ fn print_usage() {
            gsl-cli gir <file.gsl> [--variant name] [--time seconds]              Compile GSL source to unified GIR v0.2 JSON\n\
            gsl-cli svg <file.gsl|file.gir> [--variant name] [--time seconds] [--page <id|index>]  Render GSL source to standalone SVG natively\n\
            gsl-cli animate <file.gsl> --duration seconds --out file.gif [--fps 12] [--ppi 96] [--variant name] [--page id|index]\n\
-           gsl-cli pdf <file.gsl|file.gir> --out file.pdf [--crop-marks] [--no-bleed] [--proof|--pdfx-validator executable] [--page id|index]\n\
+           gsl-cli pdf <file.gsl|file.gir> --out file.pdf [--crop-marks] [--no-bleed] [--proof|--convert-cmyk] [--pdfx-validator executable] [--page id|index]\n\
            gsl-cli preflight <file.gsl|file.gir> [--json] [--min-ppi n] [--max-tac n] [--ppi n] [--require-cmyk]\n\
-           Both print commands accept --variant name and --time seconds for source files.\n\
+           gsl-cli proof <file.gsl|file.gir> --out proof.png [--page id|index] [--ppi 144] [--gamut-warning] [--json]\n\
+           Print commands accept --variant name and --time seconds for source files.\n\
            gsl-cli studio [file.gsl] [--port 8765]      Run the local Rust editor\n\
            gsl-cli geom <w_mm> <h_mm> <ppi>            Compute exact pixel dimensions\n\
            gsl-cli --help                              Show this help message", env!("CARGO_PKG_VERSION")
@@ -45,7 +46,7 @@ fn main() {
         "--help" | "-h" | "help" => {
             print_usage();
         }
-        "pdf" | "preflight" if args.len() >= 3 => {
+        "pdf" | "preflight" | "proof" if args.len() >= 3 => {
             match print::run(&args[1..]) {
                 Ok(true) => (),
                 Ok(false) => process::exit(4),

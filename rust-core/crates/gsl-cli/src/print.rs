@@ -1,5 +1,7 @@
 //! Native multipage PDF export and print diagnostics.
+mod color;
 mod managed;
+use moxcms::RenderingIntent;
 mod press;
 use gsl_gir::preflight;
 use gsl_syntax::DocumentAst;
@@ -35,6 +37,7 @@ struct Job<'a> {
     root: Option<&'a Path>,
     gir: &'a Value,
     proof: bool,
+    conversion: Option<(RenderingIntent, f64)>,
     profiles: Option<&'a gsl_gir::icc::Profiles>,
     crop: bool,
     bleed: bool,
@@ -48,14 +51,24 @@ impl Job<'_> {
         let pages = alloc.bump();
         let mut registry = press::Registry::default();
         if let Some(profiles) = self.profiles {
-            registry.rgb = Some(managed::setup(
+            managed::setup(
                 &mut pdf,
                 &mut alloc,
                 catalog,
                 pages,
                 profiles,
                 self.gir["document"]["id"].as_str().unwrap_or("GSL"),
-            ));
+            );
+            if let Some((intent, limit)) = self.conversion {
+                registry.conversion = Some(color::Conversion::new(profiles, intent, limit)?);
+            } else {
+                let rgb = alloc.bump();
+                pdf.icc_profile(rgb, &profiles.rgb)
+                    .n(3)
+                    .alternate()
+                    .device_rgb();
+                registry.rgb = Some(rgb);
+            }
         } else {
             pdf.catalog(catalog).pages(pages);
         }
@@ -90,8 +103,8 @@ impl Job<'_> {
                 fonts_loaded = true;
             }
             let tree = usvg::Tree::from_str(&svg, &options)?;
-            let plan = gsl_gir::inks::Plan::page(self.gir, p, registry.rgb.is_some());
-            let artwork = if !self.proof && (registry.rgb.is_some() || !plan.paints.is_empty()) {
+            let plan = gsl_gir::inks::Plan::page(self.gir, p, self.profiles.is_some());
+            let artwork = if !self.proof && (self.profiles.is_some() || !plan.paints.is_empty()) {
                 press::form(&mut pdf, &mut alloc, &mut registry, &tree, &plan)?
             } else {
                 let (chunk, form) = svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
@@ -134,7 +147,7 @@ impl Job<'_> {
     }
 }
 
-pub(super) fn studio(payload: &Value, root: Option<&Path>, export: bool) -> Result<Vec<u8>> {
+pub(super) fn studio(payload: &Value, root: Option<&Path>, route: &str) -> Result<Vec<u8>> {
     let source = payload["source"].as_str().ok_or("Missing source")?;
     let variant = payload["variant"].as_str().filter(|s| !s.is_empty());
     let time = payload
@@ -143,8 +156,20 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, export: bool) -> Resu
         .ok_or("Expected numeric time")?;
     let doc = gsl_syntax::parse_document_with_options(source, variant, time)?;
     let gir = serde_json::from_str(&gsl_gir::validated_gir(&doc, source, ".")?)?;
+    if route == "/api/proof" {
+        use base64::Engine;
+        let proof = color::Proof {
+            page: payload["page"].as_u64().unwrap_or(0) as usize,
+            ppi: 144.,
+            highlight: payload["highlight"] == true,
+            intent: RenderingIntent::RelativeColorimetric,
+        };
+        let (png, mut report) = proof.render(&doc, root, &gir)?;
+        report["png"] = Value::String(base64::engine::general_purpose::STANDARD.encode(png));
+        return Ok(serde_json::to_vec(&report)?);
+    }
     let report = preflight::inspect(&gir, root, &Default::default())?;
-    if !export {
+    if route == "/api/preflight" {
         return Ok(serde_json::to_vec(&report.to_json())?);
     }
     if let Some(first) = report.errors.first() {
@@ -163,6 +188,7 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, export: bool) -> Resu
         crop: preflight::profile(&gir["document"])["crop_marks"] == true,
         bleed: true,
         proof: false,
+        conversion: None,
         profiles: report.profiles.as_ref(),
     }
     .render(None)
@@ -170,6 +196,9 @@ pub(super) fn studio(payload: &Value, root: Option<&Path>, export: bool) -> Resu
 
 pub(super) fn run(args: &[String]) -> Result<bool> {
     let export = args[0] == "pdf";
+    let soft = args[0] == "proof";
+    let mut highlight = false;
+    let mut intent = None;
     let input = Path::new(&args[1]).canonicalize()?;
     let base = input.parent().ok_or("Missing input directory")?;
     let mut options = preflight::Options::default();
@@ -188,12 +217,23 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
             "--variant" => variant = Some(value()?),
             "--time" => time = Some(value()?.parse()?),
             "--page" => page = Some(value()?),
-            "--min-ppi" => options.min_ppi = Some(value()?.parse()?),
-            "--max-tac" => options.max_tac = Some(value()?.parse()?),
+            "--min-ppi" if !soft => options.min_ppi = Some(value()?.parse()?),
+            "--max-tac" if !soft => options.max_tac = Some(value()?.parse()?),
             "--ppi" => options.ppi = Some(value()?.parse()?),
-            "--require-cmyk" => options.require_cmyk = true,
+            "--require-cmyk" if !soft => options.require_cmyk = true,
             "--json" if !export => json = true,
-            "--out" if export => output = Some(Path::new(value()?)),
+            "--convert-cmyk" if export => options.convert_cmyk = true,
+            "--gamut-warning" if soft => highlight = true,
+            "--intent" if soft || export => {
+                intent = Some(match value()? {
+                    "perceptual" => RenderingIntent::Perceptual,
+                    "relative-colorimetric" => RenderingIntent::RelativeColorimetric,
+                    "absolute-colorimetric" => RenderingIntent::AbsoluteColorimetric,
+                    "saturation" => RenderingIntent::Saturation,
+                    _ => return Err("Unknown rendering intent".into()),
+                })
+            }
+            "--out" if export || soft => output = Some(Path::new(value()?)),
             "--proof" if export => proof = true,
             "--pdfx-validator" if export => validator = Some(value()?),
             "--no-bleed" if export => bleed = false,
@@ -221,6 +261,33 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
                 .or_else(|| doc.pages.iter().position(|p| p.id == sel))
                 .ok_or("Unknown page")?,
         );
+    }
+    if export && ((intent.is_some() && !options.convert_cmyk) || (options.convert_cmyk && proof)) {
+        return Err("PDF --intent requires --convert-cmyk, which conflicts with --proof".into());
+    }
+    let intent = intent.unwrap_or(RenderingIntent::RelativeColorimetric);
+    if output.is_some_and(|out| out.canonicalize().is_ok_and(|p| p == input)) {
+        return Err("Output would overwrite input".into());
+    }
+    if soft {
+        let out = output.ok_or("Expected --out proof.png")?;
+        let proof = color::Proof {
+            page: options.page.unwrap_or(0),
+            ppi: options.ppi.unwrap_or(144.),
+            highlight,
+            intent,
+        };
+        let (bytes, report) = proof.render(&doc, Some(base), &gir)?;
+        publish(out, &bytes, None, ".png")?;
+        if json {
+            println!("{report}")
+        } else {
+            println!(
+                "Estimated gamut shift (ΔE76 > 5): {:.2}% of pixels",
+                report["out_of_gamut_percent"].as_f64().unwrap()
+            );
+        }
+        return Ok(true);
     }
     let report = preflight::inspect(&gir, Some(base), &options)?;
     if json {
@@ -261,15 +328,21 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         return Ok(true);
     }
     let out = output.ok_or("Expected --out file.pdf")?;
-    if out.canonicalize().is_ok_and(|p| p == input) {
-        return Err("Output would overwrite input".into());
-    }
     let job = Job {
         doc: &doc,
         gir: &gir,
         root: Some(base),
         bleed,
         proof,
+        conversion: options.convert_cmyk.then(|| {
+            (
+                intent,
+                options
+                    .max_tac
+                    .or(preflight::profile(&gir["document"])["max_total_ink_coverage"].as_f64())
+                    .unwrap_or(300.),
+            )
+        }),
         profiles: if proof {
             None
         } else {
@@ -281,13 +354,18 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         return Err("--pdfx-validator requires a PDF/X-4 job without --proof".into());
     }
     let bytes = job.render(options.page)?;
+    publish(out, &bytes, validator, ".pdf")?;
+    Ok(true)
+}
+
+fn publish(out: &Path, bytes: &[u8], validator: Option<&str>, suffix: &str) -> Result<()> {
     let dir = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::Builder::new().suffix(".pdf").tempfile_in(dir)?;
-    tmp.write_all(&bytes)?;
+    let mut tmp = tempfile::Builder::new().suffix(suffix).tempfile_in(dir)?;
+    tmp.write_all(bytes)?;
     tmp.flush()?;
     if let Some(checker) = validator {
         let status = std::process::Command::new(checker)
@@ -301,5 +379,5 @@ pub(super) fn run(args: &[String]) -> Result<bool> {
         }
     }
     tmp.persist(out)?;
-    Ok(true)
+    Ok(())
 }

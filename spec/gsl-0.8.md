@@ -46,7 +46,7 @@ The Rust PDF writer places each page as a separate form XObject. It preserves ve
 - QR and barcode checks estimate contrast on white and warn below two pixels per module. With explicit `--ppi`, less than one pixel per module is an error. These estimates cannot verify scanability.
 - `preflight --json` returns counts and per-object diagnostics. Exit status 0 means no errors, 4 means preflight errors, and 2 indicates a command, compilation or export failure. PDF export runs preflight before replacing the destination and stages the complete file in the destination directory.
 - Solid CMYK fills and strokes use DeviceCMYK. Each named spot ink gets a Separation color space with a CMYK alternate. A tint of 50% prints half strength. A plate on an object or group assigns its ink name to the painted shapes. Overprint uses mode 1 for fills and strokes. See [the two-ink and foil example](../examples/adaptive/inks.gsl).
-- The exporter outlines text on ink pages. Color images and other RGB artwork may remain RGB. No ICC conversion is applied. Invalid components, reserved separation names and conflicting alternates for one ink fail preflight even in proof mode.
+- The exporter outlines text on ink pages. Color images and other RGB artwork may remain RGB. ICC conversion is opt-in. Invalid components, reserved separation names and conflicting alternates for one ink fail preflight even in proof mode.
 - PDF/X variants other than PDF/X-4, plate layers, choke, plate images and effects such as gradients or translucent vector objects on ink or ICC-managed pages are unsupported. The CLI blocks those jobs unless you request an RGB proof with `--proof`. That flag only bypasses `GSL-PRE-PROOF` diagnostics.
 
 ## Expressions
@@ -195,6 +195,16 @@ output press {
 
 Profiles must be project-local ICC v2 or v4 files up to 16 MiB. The working profile must be RGB and the printer profile must be CMYK with bidirectional tables. Invalid profiles fail preflight. An explicit output intent without a conformance declaration embeds the printer profile without claiming PDF/X-4.
 
-The writer assigns the working profile to RGB vector colors and decoded RGB image samples. Prepare images in that working space before export. The printer or RIP performs the conversion to the output condition. Explicit CMYK values and named separations remain intact. `--proof` omits profiles, separations and PDF/X identification.
+The writer assigns the working profile to RGB vector colors and decoded RGB image samples. Prepare images in that working space before export. By default the printer or RIP performs the conversion to the output condition. Explicit CMYK values and named separations remain intact. `--proof` omits profiles, separations and PDF/X identification.
 
 Preflight checks inputs. It cannot certify ISO conformance. Use `gsl-cli pdf examples/business_card/card.gsl --out card.pdf --pdfx-validator /path/to/checker` to pass the staged PDF as the only argument to an independent validator. The checker must leave the file unchanged and exit with status zero. Failure preserves any previous destination.
+
+### CMYK conversion and soft proofing
+
+Use `gsl-cli pdf artwork.gsl --convert-cmyk --out press.pdf` to convert solid RGB fills, strokes and decoded RGB image samples to 8-bit process CMYK using the native moxcms engine. The PDF embeds the selected output intent. Explicit process values, separations, overprint and image alpha masks are preserved. The ICC-managed page restrictions above apply. Conversion checks each converted sample against the total ink limit, including hidden pixels in transparent images. A violation stops export before replacement. `--convert-cmyk` and `--proof` are mutually exclusive.
+
+Use `gsl-cli proof artwork.gsl --page 0 --ppi 144 --out proof.png --json` to simulate the trimmed page on white. The default is the first page at 144 ppi, with a 25-megapixel limit. Source and GIR inputs are supported. Source accepts `--variant` and `--time`. Both conversion and proofing accept `--intent` with `relative-colorimetric` (default), `perceptual`, `absolute-colorimetric` or `saturation`. Both use the project's working and output profiles with the bundled defaults described above.
+
+The proof compares the composite RGB preview sent directly to sRGB with the same preview transformed through the CMYK printer profile to sRGB. The JSON report counts pixels whose CIELAB D65 distance (ΔE76) exceeds 5. Add `--gamut-warning` to highlight those pixels in magenta. Studio's **Soft proof** shows the current page, variant and time at 144 ppi and offers the same overlay and a PNG download.
+
+This is an estimate of visible shifts. Colors inside the gamut can also shift. The composite uses preview colors for existing CMYK and spot inks and cannot simulate overprinting, physical plates or paper texture. Check separations on the exported PDF before production.

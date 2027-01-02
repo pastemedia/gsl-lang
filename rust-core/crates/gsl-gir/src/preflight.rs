@@ -15,6 +15,7 @@ pub struct Options {
     pub max_tac: Option<f64>,
     pub ppi: Option<f64>,
     pub require_cmyk: bool,
+    pub convert_cmyk: bool,
     pub page: Option<usize>,
 }
 
@@ -377,7 +378,7 @@ pub fn inspect(gir: &Value, base: Option<&Path>, options: &Options) -> Result<Re
             "Native PDF supports only PDF/X-4 among PDF/X variants",
         );
     }
-    match super::icc::resolve(d, press, check.root.as_deref(), x4) {
+    match super::icc::resolve(d, press, check.root.as_deref(), x4, options.convert_cmyk) {
         Ok(profiles) => check.report.profiles = profiles,
         Err(message) => check.report.issue(true, "GSL-PRE-ICC", id(d), message),
     }

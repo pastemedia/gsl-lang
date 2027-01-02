@@ -16,12 +16,7 @@ pub(super) fn setup(
     pages: Ref,
     profiles: &Profiles,
     title: &str,
-) -> Ref {
-    let rgb = alloc.bump();
-    pdf.icc_profile(rgb, &profiles.rgb)
-        .n(3)
-        .alternate()
-        .device_rgb();
+) {
     let output = profiles.output.as_ref().map(|(bytes, name)| {
         let r = alloc.bump();
         pdf.icc_profile(r, bytes).n(4).alternate().device_cmyk();
@@ -79,5 +74,4 @@ pub(super) fn setup(
             .info(TextStr(name))
             .dest_output_profile(profile);
     }
-    rgb
 }

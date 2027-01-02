@@ -498,6 +498,7 @@ dependencies = [
 name = "gsl-cli"
 version = "0.8.0"
 dependencies = [
+ "base64",
  "chrono",
  "flate2",
  "gif 0.13.3",
@@ -505,6 +506,7 @@ dependencies = [
  "gsl-syntax",
  "gsl-units",
  "image",
+ "moxcms",
  "pdf-writer",
  "resvg",
  "serde_json",

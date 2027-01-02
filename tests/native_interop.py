@@ -34,6 +34,72 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_native_soft_proof_and_gamut_overlay(self):
+        from PIL import ImageCms
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "swatches.gsl"
+            src.write_text("""@version 0.8; document swatches {size:25.4mm 12.7mm;
+              page first {rect paper {size:25.4mm 12.7mm;fill:white;}}
+              page second {
+                rect redbox {size:12.7mm 12.7mm;fill:#ff0000;}
+                rect graybox {at:12.7mm 0mm;size:12.7mm 12.7mm;fill:#808080;}
+              }}""")
+            png = src.with_suffix(".png")
+            args = ("--out", png, "--ppi", "100", "--json", "--page", "second")
+            report = json.loads(native("proof", src, *args))
+            self.assertEqual(report["out_of_gamut_pixels"], 2500)
+            self.assertEqual(report["out_of_gamut_percent"], 50)
+            self.assertEqual(report["intent"], "relative-colorimetric")
+            rgb, press = [ImageCms.getOpenProfile(str(ROOT / "gsl/profiles" / name))
+                          for name in ("srgb.icc", "default_cmyk.icc")]
+            with Image.open(png) as proof:
+                self.assertEqual(proof.size, (100, 50))
+                for x, swatch in ((20, (255, 0, 0)), (70, (128, 128, 128))):
+                    image = Image.new("RGB", (1, 1), swatch)
+                    ink = ImageCms.profileToProfile(image, rgb, press, renderingIntent=1, outputMode="CMYK")
+                    ref = ImageCms.profileToProfile(ink, press, rgb, renderingIntent=1, outputMode="RGB")
+                    for actual, expected in zip(proof.getpixel((x, 20)), ref.getpixel((0, 0))):
+                        self.assertAlmostEqual(actual, expected, delta=3)
+                gray = proof.getpixel((70, 20))
+            gir = src.with_suffix(".gir")
+            gir.write_text(native("gir", src))
+            native("proof", gir, *args, "--gamut-warning")
+            with Image.open(png) as overlay:
+                self.assertEqual(overlay.getpixel((20, 20))[:3], (255, 0, 255))
+                self.assertEqual(overlay.getpixel((70, 20)), gray)
+            old = png.read_bytes()
+            with self.assertRaises(subprocess.CalledProcessError):
+                native("proof", src, "--out", png, "--ppi", "0")
+            self.assertEqual(png.read_bytes(), old)
+
+    def test_native_convert_cmyk(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "art.gsl"
+            pdf = src.with_suffix(".pdf")
+            Image.new("RGBA", (128, 128), (255, 0, 0, 128)).save(src.with_suffix(".png"))
+            src.write_text("""@version 0.8; document art {size:60mm 40mm; page p {
+                rect color {size:10mm 10mm;fill:#ff0000;stroke:spot("Gold",50%,#ffaa00);}
+                rect native {at:10mm 0mm;size:10mm 10mm;fill:cmyk(20%,10%,40%,5%);}
+                image logo {at:20mm 0mm;size:10mm 10mm;src:asset("art.png");}
+            } output press {conformance:PDF/X-4;}}""")
+            args = ("pdf", src, "--out", pdf, "--convert-cmyk")
+            native(*args)
+            reader = PdfReader(pdf)
+            art = reader.pages[0]["/Resources"]["/XObject"]["/Artwork"]
+            self.assertIn(b"0 1 1 0 k", art.get_data())
+            self.assertIn(b"0.2 0.1 0.4 0.05 k", art.get_data())
+            self.assertIn(b"0.5 SCN", art.get_data())
+            self.assertNotIn("/WorkingRGB", art["/Resources"]["/ColorSpace"])
+            image, = art["/Resources"]["/XObject"].values()
+            self.assertEqual(image.get_object()["/ColorSpace"], "/DeviceCMYK")
+            self.assertEqual(image.get_object().get_data()[:4], bytes([0, 255, 255, 0]))
+            self.assertEqual(image.get_object()["/SMask"].get_data()[0], 128)
+            old = pdf.read_bytes()
+            for flags in (("--proof",), ("--max-tac", "150")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    native(*args, *flags)
+                self.assertEqual(pdf.read_bytes(), old)
+
     def test_native_pdf_inks_from_source_and_gir(self):
         source = ROOT / "examples/adaptive/inks.gsl"
         with tempfile.TemporaryDirectory() as folder:
@@ -277,6 +343,10 @@ class NativeInterop(unittest.TestCase):
                 config = json.loads(request("/api/studio"))
                 self.assertEqual(config["examples"][config["initial"]], source)
                 payload = {"source": source}
+                proof = json.loads(request("/api/proof", dict(payload, highlight=True)))
+                self.assertTrue(proof["highlighted"])
+                with Image.open(BytesIO(base64.b64decode(proof["png"]))) as image:
+                    self.assertEqual(image.size, (340, 227))
                 low_res = json.loads(request("/api/preflight", payload))
                 self.assertEqual(low_res["errors"][0]["code"], "GSL-PRE-011")
                 with self.assertRaises(HTTPError):
