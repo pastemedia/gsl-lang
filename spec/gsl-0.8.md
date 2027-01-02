@@ -181,6 +181,14 @@ Ordinary native PDF export creates nested bookmarks from heading levels and clic
 
 Python uses `gsl export --format pdf --interactive` or `GSLProject.export_pdf(path, interactive=True)` for these links. This mode omits PDF/X metadata and cannot be combined with PDF/X validation. Print PDFs retain the printed references. PDF/X and imposed sheets omit clickable annotations.
 
+## Shared artwork styles
+
+The [Styles example](../examples/adaptive/styles.gsl) shares typography and colors across named objects. Put rules after `@version 0.8;` before the document or directly inside its body. A type selector like `text` sets defaults. A class like `.title` takes priority over the type. An ID like `#chapter` overrides both. Later declarations win at equal specificity. Properties written directly on an object win over every rule.
+
+Use `class: "title accent";` to apply several classes. Their order in the string has no effect on priority. In Rust Studio select a text frame and enter space-separated names in **More options → Style classes**. Edit the shared rules in source. Direct property edits create local overrides.
+
+Rust applies these rules to artwork, including nested objects. Use explicit declarations for document, page and layer properties. The selectors are single names. Compound CSS selectors and rich text spans are outside this syntax.
+
 ## Tables with repeated headers
 
 Open [Table](../examples/adaptive/table.gsl) in Rust Studio or choose **+ Artwork → table**. Use **More options** to edit the rows and the number of body rows per page.

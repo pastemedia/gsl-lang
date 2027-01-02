@@ -7,10 +7,14 @@ type Values = HashMap<String, String>;
 #[derive(Default)]
 pub(super) struct Definitions {
     pub(super) modern: bool,
+    rules: HashMap<String, Vec<(usize, Vec<Prop>)>>,
+    order: usize,
     tokens: Values,
     namespaces: HashSet<String>,
     components: HashMap<String, (HashSet<String>, Vec<NodeAst>)>,
 }
+
+mod styles;
 
 impl Definitions {
     pub(super) fn parse(&mut self, p: &mut Parser) -> Result<(), String> {
@@ -113,6 +117,7 @@ impl Definitions {
     ) -> Result<(), String> {
         for node in nodes.iter_mut() {
             if node.kind != "instance" {
+                self.style(node)?;
                 self.substitute(&mut node.props, args)?;
                 self.expand(&mut node.children, args, stack, budget)?;
                 if !self.modern {

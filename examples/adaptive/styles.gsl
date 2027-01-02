@@ -1,0 +1,14 @@
+@version 0.8;
+text { font-size: 10pt; fill: #112233; }
+.accent { fill: #125c54; }
+.title { font-size: 20pt; }
+#chapter { font-size: 18pt; }
+document styles {
+  size: 120mm 80mm;
+  .title { font-size: 22pt; }
+  page cover {
+    text book { class: "title accent"; at: 8mm 8mm; size: 104mm 14mm; content: "Tidal waters"; }
+    text chapter { class: title; at: 8mm 27mm; size: 104mm 13mm; content: "At the creek"; }
+    text caption { class: accent; at: 8mm 47mm; size: 104mm 10mm; fill: #095694; content: "6 April, morning survey"; }
+  }
+}

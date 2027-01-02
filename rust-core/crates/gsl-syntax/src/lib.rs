@@ -137,7 +137,7 @@ fn lex(src: &str, mut offsets: Option<&mut Vec<usize>>) -> Result<Vec<Token>, St
                 i += 1;
                 out.push(Token { kind: TokenKind::String, lexeme: s, line, col: start_col });
             }
-            '#' => {
+            '#' | '.' => {
                 let start = i;
                 i += 1;
                 col += 1;
@@ -145,7 +145,7 @@ fn lex(src: &str, mut offsets: Option<&mut Vec<usize>>) -> Result<Vec<Token>, St
                     i += 1;
                     col += 1;
                 }
-                out.push(Token { kind: TokenKind::ColorHex, lexeme: src[start..i].into(), line, col: start_col });
+                out.push(Token { kind: if ch == '#' { TokenKind::ColorHex } else { TokenKind::Ident }, lexeme: src[start..i].into(), line, col: start_col });
             }
             '@' => {
                 let start = i;
@@ -468,6 +468,9 @@ fn parse_document_inner(
     let mut legacy = lowering::legacy::Legacy::default();
     let mut p = Parser { tokens, pos: 0 };
     while p.peek().kind != TokenKind::Eof {
+        if version.as_deref() == Some("0.8") && p.peek().lexeme != "document" && defs.rule(&mut p)? {
+            continue;
+        }
         if p.peek().lexeme == "@variant" {
             let v = p.parse_node()?;
             if v.id.is_empty() || variants.insert(v.id.clone(), v).is_some() {
@@ -515,6 +518,9 @@ fn parse_document_inner(
             let mut pages = Vec::new();
             let mut outputs = Vec::new();
             while !matches!(p.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                if version.as_deref() == Some("0.8") && !matches!(p.peek().lexeme.as_str(), "page" | "output") && defs.rule(&mut p)? {
+                    continue;
+                }
                 if (p.peek().kind == TokenKind::AtIdent && p.peek().lexeme == "@page") || (p.peek().kind == TokenKind::Ident && p.peek().lexeme == "page") {
                     let _ = p.advance();
                     pages.push(p.parse_page()?);

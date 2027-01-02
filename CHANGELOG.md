@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added shared artwork style rules in Rust and visual text class assignment in Studio.
 - Added optional Python preflight font and palette checks and a Rust publishing benchmark with repeatability checks.
 - Added paginated tables with repeating headers in Rust and Python and table editing in Rust Studio.
 - Added chapter and section numbering, subject indexes, citations and bibliographies in both compilers.

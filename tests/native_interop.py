@@ -34,6 +34,15 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_shared_artwork_styles(self):
+        src = ROOT / "examples/adaptive/styles.gsl"
+        nodes = json.loads(native("gir", src))["document"]["pages"][0]["layers"][0]["nodes"]
+        py = GSLProject.open(src).compile(True).pages[0].layers[0].nodes
+        self.assertEqual([n["text"]["font_size_pt"] for n in nodes], [22, 18, 10])
+        for node, expected in zip(nodes, py, strict=True):
+            self.assertEqual(node["text"]["font_size_pt"], expected.font_size_pt)
+            self.assertEqual(node["fill"]["channels"], list(expected.fill.to_rgb_tuple()))
+
     def test_paginated_table(self):
         src = ROOT / "examples/adaptive/table.gsl"
         pages = json.loads(native("gir", src))["document"]["pages"]

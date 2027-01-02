@@ -10,6 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 ART = """@version 0.8;
+.body { fill: #125c54; }
 document art {
   size: 120mm 100mm;
   page sheet {
@@ -65,10 +66,12 @@ def exercise(page):
     assert "linear-gradient" in editor.input_value()
     page.select_option("#objectList", "story")
     page.click("#properties")
+    page.fill('[name="classes"]', "body")
     page.select_option('[name="mode"]', "Linked")
     page.select_option('[name="next"]', "next")
     save()
     assert "next-frame: next;" in editor.input_value()
+    assert 'class: "body";' in editor.input_value()
     page.click("#properties")
     page.select_option('[name="mode"]', "Automatic")
     save()
