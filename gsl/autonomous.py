@@ -88,7 +88,8 @@ def parse_design(source, filename="<design>"):
                     or values[0].name not in allowed):
                 fail(f"Expected one {key} from {', '.join(allowed)}", field)
             options[key] = values[0].name
-        elif key in ("size", "bleed", "safe-inset", "min-font-size", "contrast-all", "protect-subject"):
+        elif key in ("size", "bleed", "safe-inset", "min-font-size", "contrast-all", "protect-subject",
+                      "proofread", "verify-discount"):
             if any(not isinstance(v, (StringValue, IdentValue, NumberValue)) for v in values):
                 fail("Expected simple constraint values", field)
             if key == "size" and len(values) == 2 and all(isinstance(v, NumberValue) and v.unit == "px" for v in values):
@@ -116,6 +117,9 @@ def parse_design(source, filename="<design>"):
     if options.get("type") in ("invitation", "certificate") and names.intersection({"frame_0", "frame_1"}):
         fail("Formal artwork reserves frame_0 and frame_1", block)
     defaults(options, rules, fail)
+    if not any(rule.startswith("proofread:") for rule in rules):
+        rules.append("proofread: warn;")
+    rules.extend(f"preserve-text: {e.name} {quote(e.value)};" for e in elements if e.role in TEXT)
     copy = [quote(e.value) for e in elements if e.role in TEXT]
     if copy:
         rules.append("copy: " + " ".join(copy) + ";")

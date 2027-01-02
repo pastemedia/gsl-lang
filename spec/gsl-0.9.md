@@ -180,3 +180,29 @@ Explicit dimensions, safe inset, minimum font size and layout preference overrid
 Physical finishing reserves space for critical content. Eyelets default to 50 mm and a hem to 25 mm. Use `finishing-inset: 65mm;` for your printer's required clearance. The larger of finishing clearance and safe inset wins. No holes or cut marks are printed. Confirm hem, bleed and eyelet placement with the fabricator.
 
 For physical designs, `viewing-distance` raises the minimum font size for **all** copy, including legal text. The heuristic uses a 16 arcminute viewing angle and assumes capital height is 70% of the em. The 20 m example requires at least 377 pt. The generated checks preserve that minimum across repair and checked export. An impossible fit fails the candidate. Actual readability depends on typeface, contrast, lighting and motion. Verify at the intended distance. Screen outputs reject physical viewing-distance and finishing constraints.
+
+## Check approved copy, dates and discounts
+
+Run `gsl create examples/briefs/sale.gsldesign --out bookshop` for a [sale leaflet](../examples/briefs/sale.gsldesign) with a verified date and offer.
+
+```gsl
+@design "Bookshop sale" {
+    type: leaflet;
+    proofread: strict;
+    verify-discount: regular reduced saving;
+    headline: title "PRINT SALE";
+    body: date "Saturday, 14 September 2030";
+    price: regular "Was ₹1,250";
+    price: reduced "Now ₹1,000";
+    offer: saving "20% OFF";
+}
+```
+
+Every semantic job writes a `preserve-text` rule per text element into `checks.gslbrief`. For existing artwork, put a rule such as `preserve-text: regular "Was ₹1,250";` in an ordinary `@brief`. It requires exactly one visible text node with that ID and the approved string. A missing node, swapped price or altered name produces `GSL-COPY-003`. These checks examine frame content. Use contrast and visibility rules to check rendered legibility separately.
+
+Both design and review briefs support the following checks.
+
+- `proofread: warn;` reports invalid calendar dates and mismatched weekdays with `GSL-COPY-001`. Semantic designs default to warnings. Existing standalone review briefs default to `off`. Use `strict` to block checked export. Recognised dates use ISO year-month-day or English month names with a four-digit year. An English weekday can precede the date. Yearless dates and ambiguous slash dates are skipped.
+- `verify-discount` takes three unique text IDs in the order original price, selling price and percentage offer. This rule always blocks export on failure with `GSL-COPY-002`. Use matching currencies on both prices or leave both unmarked. Supported currency markers include INR, USD, EUR, GBP and their symbols. Use a decimal point and up to two decimal places. Indian and Western comma grouping are accepted. The calculation rounds the expected selling price to two places using decimal half-up rounding. Taxes, fees and combined promotions require separate validation.
+
+The checks never rewrite business facts. Resolve inconsistencies against approved material before regenerating artwork.

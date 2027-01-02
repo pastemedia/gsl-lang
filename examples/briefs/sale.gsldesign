@@ -1,0 +1,13 @@
+@version 0.9;
+@design "Bookshop sale leaflet" {
+    type: leaflet;
+    proofread: strict;
+    verify-discount: regular reduced saving;
+    theme: forest;
+    headline: title "PRINT SALE";
+    body: date "Saturday, 14 September 2030";
+    price: regular "Was ₹1,250";
+    price: reduced "Now ₹1,000";
+    offer: saving "20% OFF";
+    contact: place "North Gallery Bookshop";
+}

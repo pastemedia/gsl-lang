@@ -6,6 +6,7 @@ from pathlib import Path
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .diagnostics import Diagnostic, GSLError
 from .display import node_frames
+from .content_checks import date_issues, verify_discount
 from .spacing import Composition, Frame, Inside, Spacing, composition_issues, inside_issues, spacing_issues
 from .visual import Contrast, VisibleArea, check_contrast, check_visible_area
 from .subjects import Subject
@@ -31,6 +32,9 @@ class Brief:
     visible_area: tuple[VisibleArea, ...] = ()
     allowed_overlaps: frozenset[tuple[str, frozenset[str]]] = frozenset()
     subjects: tuple[Subject, ...] = ()
+    proofread: str = "off"
+    discounts: tuple[tuple[str, str, str], ...] = ()
+    preserved_text: tuple[tuple[str, str], ...] = ()
 
 
 def read_brief(path: Path) -> Brief:
@@ -60,7 +64,29 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     allowed = set()
     subjects = []
     contrast_all = None
+    proofread, discounts, preserved_text = None, [], {}
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name == "proofread":
+            values = decl.values
+            if (proofread is not None or len(values) != 1 or not isinstance(values[0], IdentValue)
+                    or values[0].name not in ("off", "warn", "strict")):
+                reject("Expected one proofread mode of off, warn or strict", decl)
+            proofread = values[0].name
+            continue
+        if isinstance(decl, Declaration) and decl.name == "verify-discount":
+            values = decl.values
+            if (len(values) != 3 or not all(isinstance(v, IdentValue) for v in values)
+                    or len({v.name for v in values}) != 3):
+                reject("Expected distinct original price, sale price and offer IDs", decl)
+            discounts.append(tuple(v.name for v in values))
+            continue
+        if isinstance(decl, Declaration) and decl.name == "preserve-text":
+            values = decl.values
+            if (len(values) != 2 or not isinstance(values[0], IdentValue) or not isinstance(values[1], StringValue)
+                    or values[0].name in preserved_text or not values[1].value.strip()):
+                reject("Expected a unique text ID and quoted approved copy", decl)
+            preserved_text[values[0].name] = values[1].value
+            continue
         if isinstance(decl, Declaration) and decl.name == "protect-subject":
             values = decl.values
             if (len(values) not in (3, 4) or not all(isinstance(v, IdentValue) for v in values[:3])
@@ -165,7 +191,8 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
-                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility), frozenset(allowed), tuple(subjects))
+                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all, tuple(inside), tuple(visibility), frozenset(allowed), tuple(subjects),
+                 proofread or "off", tuple(discounts), tuple(preserved_text.items()))
 
 
 def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, palette=None):
@@ -173,6 +200,7 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
         report = run_preflight(gir)
     issues = [*report.errors, *report.warnings]
     copy = []
+    by_id = {}
     targets = {name for rule in brief.spacing for name in (rule.first, rule.second)}
     targets.update(rule.target for rule in brief.inside)
     targets.update(name for rule in brief.compositions for name in rule.ids)
@@ -203,6 +231,8 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
                 continue
             if node.fill_gradient or (node.fill and node.fill.alpha > 0 and not node.fill.is_none):
                 copy.append(node.content)
+                by_id.setdefault(node.id, []).append(node)
+                issues.extend(date_issues(node, brief.proofread))
             if node.font_size_pt < brief.minimum:
                 error("003", f"Increase font size from {node.font_size_pt:g} to at least {brief.minimum:g}pt", node)
             margin = min(min(p.real, p.imag, box.w_mm - p.real, box.h_mm - p.imag)
@@ -229,6 +259,13 @@ def check_brief(brief, gir, *, report=None, measurements=None, visibility=None, 
             issues.extend(exc.diagnostics)
         except OSError as exc:
             issues.append(Diagnostic("GSL-REVIEW-001", "error", str(exc)))
+    for target, approved in brief.preserved_text:
+        frames = by_id.get(target, [])
+        if len(frames) != 1 or frames[0].content != approved:
+            issues.append(Diagnostic("GSL-COPY-003", "error", f"Restore approved text in {target}",
+                                     frames[0].source_span if frames else None, target))
+    for discount in brief.discounts:
+        issues.extend(verify_discount(discount, by_id))
     for required in brief.copy:
         if required not in copy:
             error("005", f"Missing exact text frame {required!r}")
