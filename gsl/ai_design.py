@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from .color import GSLColor
+from .color import GSLColor, contrast_ratio, relative_luminance
 from .gir import GIRDocument, GIRNode
 
 # (width_mm, height_mm, bleed_mm, safe_inset_mm, preview_ppi, description)
@@ -377,22 +377,6 @@ document ai_{preset.replace('-', '_')} {{
     }
 
 
-def _relative_luminance(rgb: Tuple[int, int, int]) -> float:
-    def lin(c: int) -> float:
-        s = c / 255.0
-        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
-
-    r, g, b = rgb
-    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-
-
-def contrast_ratio(c1: Tuple[int, int, int], c2: Tuple[int, int, int]) -> float:
-    l1 = _relative_luminance(c1)
-    l2 = _relative_luminance(c2)
-    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
-    return (hi + 0.05) / (lo + 0.05)
-
-
 def _node_contains(outer: GIRNode, x: float, y: float) -> bool:
     if outer.kind != "rect":
         return False
@@ -481,7 +465,7 @@ def critique_gir(gir: GIRDocument) -> Dict[str, Any]:
                 min_req = 3.0 if node.font_size_pt >= 18.0 else 4.5
                 if ratio < min_req:
                     score -= 15
-                    suggested_fill = "white" if _relative_luminance(bg_rgb) < 0.45 else "black"
+                    suggested_fill = "white" if relative_luminance(bg_rgb) < 0.45 else "black"
                     findings.append({
                         "category": "contrast",
                         "severity": "error",

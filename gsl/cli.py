@@ -156,7 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument("--format", choices=["png", "jpeg", "jpg", "tiff", "tif"], default="png")
     p_ren.add_argument("--ppi", type=float, default=None)
     p_ren.add_argument("--strict-codes", action="store_true",
-                       help="Fail before writing if QR or barcode features fall below one pixel")
+                       help="Fail on QR or barcode features below one pixel or invisible against white")
     p_ren.add_argument("--bleed", action="store_true")
     p_ren.add_argument("--page", type=int, default=0)
     p_ren.add_argument("--var", action="append")

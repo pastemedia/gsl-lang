@@ -314,3 +314,37 @@ class Stabilization(unittest.TestCase):
             with self.assertRaises(GSLError):
                 project.render_png(out, **opts)
             self.assertEqual(out.read_bytes(), prior)
+
+    def test_code_contrast_inherited_opacity(self):
+        doc = self.compile(document('group g { qrcode qr { size: 30mm 30mm; data: "A"; '
+                                    'fill: rgba(0,0,0,0.8); } }'))
+        layer = doc.pages[0].layers[0]
+        group = layer.nodes[0]
+        qr = group.children[0]
+        self.assertFalse(run_preflight(doc, ppi=300).warnings)
+        layer.opacity = group.opacity = qr.opacity = 0.8
+        report = run_preflight(doc, ppi=300)
+        self.assertTrue(report.passed)
+        self.assertEqual([(d.code, d.node_id) for d in report.warnings], [("GSL-PRE-053", "qr")])
+        out = self.root / "faint.png"
+        render_raster(doc, out, ppi=300, strict_codes=True)
+        with Image.open(out) as im:
+            self.assertAlmostEqual(im.getpixel((55, 55))[0], 151, delta=1)
+        group.visible = False
+        self.assertFalse(run_preflight(doc, ppi=300).warnings)
+
+    def test_invisible_codes_preserve_existing_render(self):
+        for kind, fill in (("qrcode", "white"), ("barcode", "rgba(0,0,0,0)")):
+            with self.subTest(kind=kind):
+                doc = self.compile(document(f'{kind} mark {{ size: 40mm 20mm; data: "A"; fill: {fill}; }}'))
+                self.assertTrue(run_preflight(doc).passed)
+                self.assertEqual(run_preflight(doc, ppi=300).errors[0].code, "GSL-PRE-053")
+                out = self.root / "code.png"
+                out.write_bytes(b"prior")
+                with self.assertRaises(GSLError) as err:
+                    render_raster(doc, out, ppi=300, strict_codes=True)
+                self.assertEqual(err.exception.exit_code, 5)
+                self.assertEqual(out.read_bytes(), b"prior")
+                notices = []
+                render_raster(doc, out, ppi=300, diagnostics=notices)
+                self.assertEqual([d.code for d in notices], ["GSL-PRE-053"])

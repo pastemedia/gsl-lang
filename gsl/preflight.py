@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .barcodes import module_size_mm
+from .color import contrast_ratio
 from .diagnostics import Diagnostic, ExitCode, GSLError
 from .gir import GIRDocument, GIRNode, GIRPage
 
@@ -40,6 +41,19 @@ def validate_resolution(resolution: float) -> None:
                        ExitCode.SYNTAX_OR_TYPE_ERROR)
 
 
+def _code_contrast(node: GIRNode, opacity: float) -> float:
+    """Estimate the rendered ink against the Python exporters' white backing."""
+    if node.fill and not node.fill.is_none:
+        r, g, b, alpha = node.fill.to_rgba_tuple(opacity)
+    else:
+        r, g, b, alpha = 0, 0, 0, int(255 * opacity)
+
+    def on_white(channel: int) -> int:
+        return round(255 - (255 - channel) * alpha / 255)
+
+    return contrast_ratio((on_white(r), on_white(g), on_white(b)), (255, 255, 255))
+
+
 def check_page_codes(
     page: GIRPage, resolution: float, *, strict: bool, preview: bool = False
 ) -> tuple[int, List[Diagnostic], List[Diagnostic]]:
@@ -48,12 +62,21 @@ def check_page_codes(
     warnings: List[Diagnostic] = []
     checks = 0
 
-    def visit(node: GIRNode) -> None:
+    def visit(node: GIRNode, parent_opacity: float) -> None:
         nonlocal checks
         if not node.visible:
             return
+        opacity = max(0.0, min(1.0, parent_opacity * node.opacity))
         if node.kind in ("qrcode", "barcode"):
-            checks += 1
+            checks += 2
+            ratio = _code_contrast(node, opacity)
+            if ratio < 3:
+                # Low contrast is advisory. Only indistinguishable pixels fail strict sampling.
+                invisible = strict and ratio == 1
+                (errors if invisible else warnings).append(Diagnostic(
+                    "GSL-PRE-053", "error" if invisible else "warning",
+                    f"'{node.id}' has estimated contrast {ratio:.3f}:1 against white. "
+                    "Use a darker fill or increase opacity.", node.source_span, node.id))
             try:
                 if not all(math.isfinite(v) and v > 0 for v in (node.w_mm, node.h_mm)):
                     raise ValueError("Code frames require positive, finite width and height")
@@ -75,12 +98,12 @@ def check_page_codes(
                         f"{target} ppi for two pixels per feature.", node.source_span, node.id))
 
         for child in node.children:
-            visit(child)
+            visit(child, opacity)
 
     for layer in page.layers:
         if layer.visible:
             for node in layer.nodes:
-                visit(node)
+                visit(node, layer.opacity)
     return checks, errors, warnings
 
 

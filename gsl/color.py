@@ -11,6 +11,22 @@ import math
 from typing import Any, Dict, Optional, Tuple
 
 
+def relative_luminance(rgb: Tuple[int, int, int]) -> float:
+    def lin(c: int) -> float:
+        s = c / 255.0
+        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+
+    r, g, b = rgb
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast_ratio(c1: Tuple[int, int, int], c2: Tuple[int, int, int]) -> float:
+    l1 = relative_luminance(c1)
+    l2 = relative_luminance(c2)
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 NAMED_COLORS: Dict[str, Tuple[int, int, int, float]] = {
     "black": (0, 0, 0, 1.0),
     "white": (255, 255, 255, 1.0),
