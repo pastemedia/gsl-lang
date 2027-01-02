@@ -110,7 +110,7 @@ Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual h
 
 Open [Thread](examples/adaptive/thread.gsl) to see styled Arabic and English text flow between linked frames of different widths across two pages.
 
-Try [Vertical](examples/adaptive/vertical.gsl) in Studio with Noto Sans CJK JP installed. Change **Writing mode** in the story settings or select a span to edit its **Ruby reading**. See [vertical writing and ruby](spec/gsl-0.8.md#vertical-writing-and-ruby).
+Try [Ruby](examples/adaptive/ruby.gsl) for horizontal readings or [Vertical](examples/adaptive/vertical.gsl) for vertical columns in Studio with Noto Sans CJK JP installed. Change **Writing mode** in the story settings or select a span to edit its **Ruby reading**. See [vertical writing and ruby](spec/gsl-0.8.md#vertical-writing-and-ruby).
 
 Open [Margins](examples/adaptive/margins.gsl) in Studio. In **More options**, change **Optical margins** on the title or switch **Justification method** on the Arabic story. See [kerning, optical margins and kashida](spec/gsl-0.8.md#kerning-optical-margins-and-kashida).
 

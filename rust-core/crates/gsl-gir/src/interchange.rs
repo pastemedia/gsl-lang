@@ -150,7 +150,7 @@ fn node(n: &NodeAst, plates: &Map<String, Value>) -> Value {
         result["discretionary_hyphen"] = json!(true);
     }
     for (prop, key) in [
-        ("@vertical", "writing_mode"),
+        ("@writing-mode", "writing_mode"),
         ("@ruby-id", "ruby_id"),
         ("@ruby-role", "ruby_role"),
     ] {

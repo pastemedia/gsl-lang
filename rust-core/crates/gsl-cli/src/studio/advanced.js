@@ -471,7 +471,7 @@ const advanced = (() => {
         ...(styled ? [["columns", "Columns", "number", raw(b, "columns") || 1, 1, 8]] : []),
         ["direction", "Text direction", ["", "auto", "rtl", "ltr"], raw(b, "direction")],
         ["language", "Text language (auto defaults to en-US)",
-          [...new Set(["", "en-US", "en-GB", "ar", "he", "fa", "ur", "fr", "es", "it", "hi", "bn", raw(b, "language").slice(1, -1)])],
+          [...new Set(["", "en-US", "en-GB", "ar", "he", "fa", "ur", "fr", "es", "it", "hi", "bn", "ja", "zh-Hans", "zh-Hant", "ko", raw(b, "language").slice(1, -1)])],
           raw(b, "language").slice(1, -1)],
         ...fontFields(b),
         ["optical-margin", "Optical margins", ["", "none", "auto"], raw(b, "optical-margin")],
@@ -1086,7 +1086,7 @@ const advanced = (() => {
   function spanSettings(b) {
     requireThat(b && !locked(b), "Unlock this span before editing.");
     const fields = [
-      ["ruby", "Ruby reading (vertical text)", "text", raw(b, "ruby").slice(1, -1)],
+      ["ruby", "Ruby reading (CJK text)", "text", raw(b, "ruby").slice(1, -1)],
       ["footnote", "Footnote (requires a footnotes frame, blank removes)", "text", raw(b, "footnote").slice(1, -1)],
       ["language", "Language (blank inherits)", "text", raw(b, "language").slice(1, -1)],
       ["direction", "Direction", ["", "auto", "ltr", "rtl"], raw(b, "direction")],

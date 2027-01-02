@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added horizontal ruby readings and start, center and end alignment for upright CJK text in Rust, Python and Studio. Fixed strict validation of annotated spans. See the Ruby example.
 - Added upright vertical CJK text, Japanese punctuation breaks and ruby readings to Rust, Python and Studio. Both tagged PDF exporters group readings with their bases.
 - Added OpenType pair kerning controls, measured punctuation overhang and Arabic kashida justification to Rust, Python and Studio. The Margins example preserves the original words in tagged PDF reading text.
 - Added OpenType variable-font coordinates and automatic optical sizing to text and spans in Rust, Python and Studio. The Axes example compares two widths of Roboto Flex.

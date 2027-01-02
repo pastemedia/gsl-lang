@@ -998,7 +998,7 @@
       "type": "string",
       "applies_to": ["span"],
       "default": null,
-      "description": "Phonetic reading beside a vertical span",
+      "description": "Phonetic reading above a horizontal span or beside a vertical span",
       "inherited": false
     },
     "font-kerning": {

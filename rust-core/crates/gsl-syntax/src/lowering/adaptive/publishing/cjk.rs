@@ -9,7 +9,7 @@ struct Unit {
 }
 
 impl Unit {
-    fn height(&self, em: f64) -> f64 {
+    fn advance(&self, em: f64) -> f64 {
         (2 * self.base.len()).max(self.reading.len()) as f64 * em / 2.
     }
     fn newline(&self) -> bool {
@@ -50,15 +50,18 @@ fn incompatible(n: &NodeAst) -> bool {
 pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
     let [w, h] = dimensions(n)?;
     let (em, leading) = metrics(n)?;
-    if incompatible(n)
-        || w <= 0.
-        || h <= 0.
-        || get(&n.props, "content").is_some()
-        || get(&n.props, "text-align").unwrap_or("start") != "start"
-    {
-        return Err(
-            "Use a fixed, start-aligned vertical frame without horizontal flow options".into(),
-        );
+    let horizontal = mode == "horizontal-tb";
+    let (measure, extent) = if horizontal { (w, h) } else { (h, w) };
+    let align = match get(&n.props, "text-align").unwrap_or("start") {
+        "start" => 0.,
+        "center" => 0.5,
+        "end" => 1.,
+        "left" if horizontal => 0.,
+        "right" if horizontal => 1.,
+        _ => return Err("Use start, center or end alignment in a CJK frame".into()),
+    };
+    if incompatible(n) || w <= 0. || h <= 0. || get(&n.props, "content").is_some() {
+        return Err("Use a fixed CJK frame without paragraph flow options".into());
     }
     let mut runs = vec![];
     let mut units = vec![];
@@ -85,7 +88,15 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
         let features = get(&run.props, "font-features")
             .unwrap_or("")
             .trim_matches('"');
-        let features = format!("{features},vert=1,vrt2=1");
+        let features = if horizontal {
+            if features.is_empty() {
+                "kern=1".to_owned()
+            } else {
+                features.to_owned()
+            }
+        } else {
+            format!("{features},vert=1,vrt2=1")
+        };
         set(
             &mut run.props,
             "font-features",
@@ -119,63 +130,76 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
             }));
         }
         if count > 10000 {
-            return Err("Too many vertical glyphs".into());
+            return Err("Too many CJK glyphs".into());
         }
         runs.push(run);
     }
-    let width = if units.iter().any(|u| !u.reading.is_empty()) {
+    let thickness = if units.iter().any(|u| !u.reading.is_empty()) {
         1.6 * em
     } else {
         em
     };
-    let step = width.max(leading);
+    let step = thickness.max(leading);
     let mut offset = 0.;
     let mut start = 0;
     let mut children = vec![];
     let mut pending = String::new();
     let mut paragraph = true;
     while start < units.len() {
-        if offset + width > w + 1e-8 {
-            return Err("Vertical text exceeds frame width".into());
+        if offset + thickness > extent + 1e-8 {
+            return Err("CJK text exceeds frame bounds".into());
         }
-        let x = if mode == "vertical-rl" {
-            w - width - offset
+        let origin = if mode == "vertical-rl" {
+            extent - thickness - offset
         } else {
             offset
+        };
+        let (base_axis, ruby_axis) = if horizontal {
+            (origin + 0.6 * em, origin)
+        } else {
+            (origin, origin + 1.1 * em)
         };
         let mut end = start;
         let mut used = 0.;
         while end < units.len() && !units[end].newline() {
-            used += units[end].height(em);
-            if used > h + 1e-8 {
+            used += units[end].advance(em);
+            if used > measure + 1e-8 {
                 while end > start && !units[end].can_follow(&units[end - 1]) {
                     end -= 1;
                 }
                 if end == start {
-                    return Err("Vertical group or punctuation exceeds frame height".into());
+                    return Err("CJK group or punctuation exceeds line length".into());
                 }
                 break;
             }
             end += 1;
         }
-        let mut y = 0.;
-        for unit in &units[start..end] {
+        // Recompute after backtracking over prohibited punctuation breaks.
+        let row = &units[start..end];
+        let mut cursor = (measure - row.iter().map(|u| u.advance(em)).sum::<f64>()) * align;
+        for unit in row {
             let run = &runs[unit.run];
-            let height = unit.height(em);
-            for (role, glyphs, size, left) in [
-                ("RB", &unit.base, em, x),
-                ("RT", &unit.reading, em / 2., x + 1.1 * em),
+            let advance = unit.advance(em);
+            for (role, glyphs, size, axis) in [
+                ("RB", &unit.base, em, base_axis),
+                ("RT", &unit.reading, em / 2., ruby_axis),
             ] {
-                let top = y + (height - glyphs.len() as f64 * size) / 2.;
+                let first = cursor + (advance - glyphs.len() as f64 * size) / 2.;
                 for (i, g) in glyphs.iter().enumerate() {
                     pending.push_str(g);
                     if g.trim().is_empty() {
                         continue;
                     }
+                    let position = first + i as f64 * size;
+                    let (x, y) = if horizontal {
+                        (position, axis)
+                    } else {
+                        (axis, position)
+                    };
                     let mut part = fragment(run, format!("{}__{}", run.id, children.len()));
                     resize(&mut part, size, size);
                     for (key, value) in [
-                        ("at", format!("{left}mm {}mm", top + i as f64 * size)),
+                        ("at", format!("{x}mm {y}mm")),
                         ("font-size", format!("{size}mm")),
                         ("line-height", "1".into()),
                         ("direction", "ltr".into()),
@@ -197,7 +221,7 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
                     children.push(part);
                 }
             }
-            y += height;
+            cursor += advance;
         }
         start = end;
         if start < units.len() && units[start].newline() {
@@ -209,7 +233,7 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
     }
     let last = children
         .last_mut()
-        .ok_or("Vertical text needs visible content")?;
+        .ok_or("CJK text needs visible content")?;
     if !pending.is_empty() {
         let text = format!(
             "{}{pending}",
@@ -220,13 +244,34 @@ pub(super) fn compose(n: &mut NodeAst, mode: &str) -> Result<(), String> {
     n.children = children;
     finish_group(n, w, h, h);
     set(&mut n.props, "@inline", "ltr".into());
-    set(&mut n.props, "@vertical", mode.into());
+    set(&mut n.props, "@writing-mode", mode.into());
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn horizontal_ruby_moves_with_its_base_and_centers_after_breaks() {
+        let doc = crate::parse_document(
+            r#"@version 0.8; document d {page p {
+            text t { size:20mm 20mm; font-size:5mm; text-align:center;
+                span pre {content:"朝の";}
+                span word {content:"東京";ruby:"とうきょう";}
+                span stop {content:"。";}
+            }
+        }}"#,
+        )
+        .unwrap();
+        let group = &doc.pages[0].layers[0].nodes[0];
+        assert_eq!(get(&group.props, "@writing-mode"), Some("horizontal-tb"));
+        let at = |i: usize| pair(&group.children[i].props, "at").unwrap().unwrap();
+        assert_eq!(at(0), [5., 3.]);
+        assert_eq!(at(2), [2.5, 11.]);
+        assert_eq!(at(4), [1.25, 8.]);
+        assert_eq!(at(9), [13.75, 11.]);
+    }
+
     #[test]
     fn vertical_columns_and_limits() {
         let compile = |body: &str| {
@@ -249,7 +294,9 @@ mod tests {
         for bad in [
             frame.replace("40mm", "5mm"),
             annotated.replace("15mm", "10mm"),
-            annotated.replace("vertical-lr", "horizontal-tb"),
+            annotated
+                .replace("vertical-lr", "horizontal-tb")
+                .replace("40mm", "10mm"),
             annotated.replace("とうきょう", ""),
             annotated.replace("ruby:", "footnote:"),
             frame.replace("content:", "columns:2; content:"),

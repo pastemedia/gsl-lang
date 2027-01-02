@@ -233,11 +233,17 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual("".join(c.reading_text for c in fragments), expected)
 
     def test_vertical_ruby(self):
-        src = ROOT / "examples/adaptive/vertical.gsl"
+        self.check_ruby("vertical", "vertical-rl", "/TbRl", 2, "東京とうきょう")
+
+    def test_horizontal_ruby(self):
+        self.check_ruby("ruby", "horizontal-tb", "/LrTb", 3, "古池ふるいけ")
+
+    def check_ruby(self, example, writing_mode, pdf_mode, count, first):
+        src = ROOT / f"examples/adaptive/{example}.gsl"
         positions = []
         validator = os.environ.get("GSL_VERAPDF")
         with tempfile.TemporaryDirectory() as tmp:
-            pdf = Path(tmp) / "vertical.pdf"
+            pdf = Path(tmp) / f"{example}.pdf"
             for engine in ("rust", "python"):
                 if engine == "rust":
                     doc = GIRDocument.from_json(native("gir", src))
@@ -247,9 +253,16 @@ class NativeInterop(unittest.TestCase):
                     doc = GIRDocument.from_json(GSLProject.open(src).gir.to_json())
                     export_pdf(doc, pdf, tagged=True, language="ja", pdf_ua=bool(validator), ua_validator=validator)
                 frame = doc.pages[0].layers[0].nodes[1]
-                self.assertEqual(frame.writing_mode, "vertical-rl")
+                self.assertEqual(frame.writing_mode, writing_mode)
                 positions.append([(g.content, round(g.x_mm, 4), round(g.y_mm, 4)) for g in frame.children])
-                self.assertEqual([g.ruby_role for g in frame.children[:7]], ["RB"]*2 + ["RT"]*5)
+                self.assertEqual([g.ruby_role for g in frame.children[:len(first)]],
+                                 ["RB"] * 2 + ["RT"] * (len(first) - 2))
+                if writing_mode == "horizontal-tb":
+                    base, _, reading = frame.children[:3]
+                    self.assertAlmostEqual(base.x_mm, reading.x_mm)
+                    self.assertLess(reading.y_mm + reading.h_mm, base.y_mm)
+                    self.assertTrue(all("vert=" not in g.font_features for g in frame.children))
+                    self.assertEqual(sum(bool(g.paragraph_direction) for g in frame.children), 3)
                 tree = PdfReader(pdf).trailer["/Root"]["/StructTreeRoot"]
 
                 def elements(obj):
@@ -264,11 +277,11 @@ class NativeInterop(unittest.TestCase):
 
                 nodes = list(elements(tree))
                 rubies = [n for n in nodes if n.get("/S") == "/Ruby"]
-                self.assertEqual(len(rubies), 2)
+                self.assertEqual(len(rubies), count)
                 self.assertEqual([r.get_object()["/S"] for r in rubies[0]["/K"]], ["/RB", "/RT"])
-                self.assertEqual("".join(n.get("/ActualText", "") for n in elements(rubies[0])), "東京とうきょう")
+                self.assertEqual("".join(n.get("/ActualText", "") for n in elements(rubies[0])), first)
                 paragraph = next(n for n in nodes if n.get("/S") == "/P")
-                self.assertEqual(paragraph["/A"]["/WritingMode"], "/TbRl")
+                self.assertEqual(paragraph["/A"]["/WritingMode"], pdf_mode)
             self.assertEqual(*positions)
 
     def test_optical_margins_and_arabic_justification(self):

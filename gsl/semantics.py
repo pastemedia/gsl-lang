@@ -261,6 +261,7 @@ class SemanticCompiler:
         node: Node,
         inherited: Dict[str, Declaration],
         skip_unknown_check: bool = False,
+        inline_run: bool = False,
     ) -> Dict[str, Declaration]:
         resolved: Dict[str, Declaration] = dict(inherited)
         explicit_decls: Dict[str, Declaration] = {}
@@ -299,7 +300,8 @@ class SemanticCompiler:
                     self._warn("GSL-PROP-001", f"Unknown property '{name}'", decl.span, node.name)
                 else:
                     applies = self.registry[name].get("applies_to", [])
-                    if applies and node.kind not in applies:
+                    # Inline spans lower to text but retain span-only declarations.
+                    if applies and node.kind not in applies and not (inline_run and "span" in applies):
                         self._warn("GSL-PROP-002", f"Property '{name}' does not apply to '{node.kind}'", decl.span, node.name)
 
         return resolved
@@ -449,7 +451,7 @@ class SemanticCompiler:
                 pending.extend(child.children)
             return gn
 
-        decls = self._collect_declarations(ast_node, inherited)
+        decls = self._collect_declarations(ast_node, inherited, inline_run=inline_run)
         child_inherited = self._extract_inherited(decls)
 
         gn = GIRNode(id=ast_node.name, kind=ast_node.kind, source_span=ast_node.span)
@@ -743,7 +745,7 @@ class SemanticCompiler:
             if inline_run and "writing-mode" in decls:
                 reject(gn, "Set writing-mode on the frame")
             if "ruby" in decls and not inline_run:
-                reject(gn, "Set ruby on a vertical span")
+                reject(gn, "Set ruby on a span")
             use_inline = balanced or optical or kashida or vertical
             if use_inline and (inline_run or self.gsl_version != "0.8" or "auto-height" in decls):
                 reject(gn, "Use a fixed GSL 0.8 text frame")
@@ -806,15 +808,17 @@ class SemanticCompiler:
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), span_style, local_vars,
                                                      inline_run=True)
-                    if not vertical and "ruby" in self.layout_fields[id(run)]:
-                        reject(run, "Ruby requires vertical writing")
-                    if not vertical:
-                        mark_span(run, self)
                     runs.append(run)
-                if vertical:
-                    from .vertical import compose_vertical
-                    compose_vertical(gn, runs, self, mode)
-                elif {"wrap-around", "wrap-gap"} & decls.keys():
+                grid = vertical or any("ruby" in self.layout_fields[id(run)] for run in runs)
+                if grid:
+                    from .cjk import compose_grid
+                    if self.gsl_version != "0.8" or incompatible & decls.keys():
+                        reject(gn, "Use a fixed GSL 0.8 text frame for CJK composition")
+                    compose_grid(gn, runs, self, mode)
+                else:
+                    for run in runs:
+                        mark_span(run, self)
+                if not grid and {"wrap-around", "wrap-gap"} & decls.keys():
                     if gn.rotate_deg or gn.content:
                         reject(gn, "Use an unrotated styled frame without content")
                     self.wrap_spans[id(gn)] = runs
@@ -822,7 +826,7 @@ class SemanticCompiler:
                     if not gn.id or gn.content or "auto-height" in decls or keyword(decls, "paginate", "false", ("true", "false")) == "true":
                         reject(gn, "Use a named fixed linked frame without content or pagination")
                     self.linked_spans[id(gn)] = runs
-                elif not vertical and id(gn) not in self.wrap_spans:
+                elif not grid and id(gn) not in self.wrap_spans:
                     inline(gn, runs, self)
             elif gn.text_columns > 1 and self.gsl_version == "0.8":
                 columns(gn, self)

@@ -13,11 +13,16 @@ _UNSUPPORTED = {"columns", "paginate", "next-frame", "wrap-around", "wrap-gap", 
                 "hanging-indent", "letter-spacing", "text-justify", "text-wrap", "optical-margin"}
 
 
-def compose_vertical(frame, runs, compiler, mode):
+def compose_grid(frame, runs, compiler, mode):
     em = frame.font_size_pt * 25.4 / 72
-    if (frame.content or min(em, frame.w_mm, frame.h_mm) <= 0 or frame.text_align != "start"
+    horizontal = mode == "horizontal-tb"
+    measure, extent = (frame.w_mm, frame.h_mm) if horizontal else (frame.h_mm, frame.w_mm)
+    align = {"start": 0, "center": .5, "end": 1}
+    if horizontal:
+        align.update(left=0, right=1)
+    if (frame.content or min(em, measure, extent) <= 0 or frame.text_align not in align
             or _UNSUPPORTED & compiler.layout_fields[id(frame)].keys() or frame.direction == "rtl"):
-        reject(frame, "Use a fixed, start-aligned vertical frame without horizontal flow options")
+        reject(frame, "Use a fixed CJK frame with start, center or end alignment and no paragraph flow options")
     units = []
     count = 0
     annotated = False
@@ -40,42 +45,49 @@ def compose_vertical(frame, runs, compiler, mode):
         else:
             units.extend((run, [g], [], 2) for g in base)
         if count > 10000:
-            reject(frame, "Too many vertical glyphs")
+            reject(frame, "Too many CJK glyphs")
 
-    width = em * (1.6 if annotated else 1)
-    step = max(width, em * frame.line_height)
-    start = column = 0
+    thickness = em * (1.6 if annotated else 1)
+    step = max(thickness, em * frame.line_height)
+    start = line = 0
     children = []
     pending = ""
     paragraph = True
     while start < len(units):
-        if column * step + width > frame.w_mm + 1e-8:
-            reject(frame, "Vertical text exceeds frame width")
-        x = frame.w_mm - width - column * step if mode == "vertical-rl" else column * step
+        if line * step + thickness > extent + 1e-8:
+            reject(frame, "CJK text exceeds frame bounds")
+        origin = extent - thickness - line * step if mode == "vertical-rl" else line * step
+        base_axis = origin + .6 * em if horizontal else origin
+        ruby_axis = origin if horizontal else origin + 1.1 * em
         end = start
         used = 0
         while end < len(units) and units[end][1][0] not in ("\n", "\r\n", "\u2028"):
             used += units[end][3]
-            if used * em / 2 > frame.h_mm + 1e-8:
+            if used * em / 2 > measure + 1e-8:
                 while end > start and (units[end][1][0][0] in _CLOSE or units[end-1][1][-1][0] in _OPEN):
                     end -= 1
                 if end == start:
-                    reject(frame, "Vertical group or punctuation exceeds frame height")
+                    reject(frame, "CJK group or punctuation exceeds line length")
                 break
             end += 1
-        y = 0
-        for run, base, reading, cells in units[start:end]:
-            height = cells * em / 2
-            for role, glyphs, size, left in (("RB", base, em, x), ("RT", reading, em / 2, x + 1.1 * em)):
-                top = y + (height - len(glyphs) * size) / 2
+        # Recompute after backtracking over prohibited punctuation breaks.
+        row = units[start:end]
+        cursor = (measure - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
+        for run, base, reading, cells in row:
+            advance = cells * em / 2
+            features = (run.font_features or "kern=1") if horizontal else (run.font_features + ",vert=1,vrt2=1").strip(",")
+            for role, glyphs, size, axis in (("RB", base, em, base_axis), ("RT", reading, em / 2, ruby_axis)):
+                first = cursor + (advance - len(glyphs) * size) / 2
                 for i, glyph in enumerate(glyphs):
                     pending += glyph
                     if glyph.isspace():
                         continue
+                    position = first + i * size
+                    x, y = (position, axis) if horizontal else (axis, position)
                     part = replace(run, id=f"{run.id}__{len(children)}", content=glyph,
-                                   x_mm=left, y_mm=top + i * size, w_mm=size, h_mm=size,
+                                   x_mm=x, y_mm=y, w_mm=size, h_mm=size,
                                    font_size_pt=size * 72 / 25.4, line_height=1, text_align="center",
-                                   font_features=(run.font_features + ",vert=1,vrt2=1").strip(","),
+                                   font_features=features,
                                    direction="ltr", paragraph_direction="ltr" if paragraph else None,
                                    reading_text=pending, children=[], ruby_id=run.id if reading else None,
                                    ruby_role=role if reading else None)
@@ -83,15 +95,15 @@ def compose_vertical(frame, runs, compiler, mode):
                     children.append(part)
                     pending = ""
                     paragraph = False
-            y += height
+            cursor += advance
         start = end
         if start < len(units) and units[start][1][0] in ("\n", "\r\n", "\u2028"):
             pending += units[start][1][0]
             paragraph = True
             start += 1
-        column += 1
+        line += 1
     if not children:
-        reject(frame, "Vertical text needs visible content")
+        reject(frame, "CJK text needs visible content")
     children[-1].reading_text += pending
     frame.kind, frame.children, frame.fill = "group", children, None
     frame.inline_direction, frame.writing_mode = "ltr", mode

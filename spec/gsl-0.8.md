@@ -96,7 +96,7 @@ Use `instance label { component: Badge; tint: red; slot icon { rect bar { size: 
 
 ### Vertical writing and ruby
 
-Use a fixed frame for upright CJK text. The [Vertical example](../examples/adaptive/vertical.gsl) uses Noto Sans CJK JP. In Studio, set **Writing mode** on the frame and **Ruby reading** on each annotated span.
+Use a fixed frame for upright CJK text. The [Ruby example](../examples/adaptive/ruby.gsl) centers three horizontal lines of a haiku by Matsuo Bashō. The [Vertical example](../examples/adaptive/vertical.gsl) sets a story in right-to-left columns. Both use Noto Sans CJK JP. In Studio, set **Writing mode** on the frame and **Ruby reading** on each annotated span.
 
 ```gsl
 text story {
@@ -108,11 +108,11 @@ text story {
 }
 ```
 
-- The default `horizontal-tb` uses ordinary paragraph layout. In `vertical-rl` the first column is at the right and subsequent columns move left. In `vertical-lr` they move right. Both advance from top to bottom.
-- Each extended grapheme cluster within a span occupies an upright em square. The compiler requests the font's `vert` and `vrt2` alternates. Latin text stays upright. Use a font with Japanese vertical forms. A line separator (U+2028) starts another column.
-- A quoted `ruby` reading sits to the right in half-size type. Keep both base and reading free of spaces and breaks. The pair moves together and the shorter sequence is centered along the longer one. Column pitch follows `line-height` with a minimum of 1 em, or 1.6 em throughout a frame with readings.
-- Automatic breaks avoid common opening brackets at column ends and closing punctuation, small kana and prolonged sound marks at column starts. These are basic Japanese break rules. Full vertical font metrics, mixed sideways text and horizontal ruby remain future work.
-- Use start alignment and a single type size. Linked frames, pagination, notes, shape exclusions and paragraph spacing controls are unsupported in this mode. The compiler reports an error if the text exceeds the frame or 10,000 clusters including readings.
+- In the default `horizontal-tb` mode, a span with `ruby` selects a CJK grid for the entire frame. Other horizontal frames keep ordinary paragraph layout. In `vertical-rl` the first column is at the right and subsequent columns move left. In `vertical-lr` they move right. Both advance from top to bottom.
+- Each extended grapheme cluster within a span occupies an upright em square. In vertical frames the compiler requests the font's `vert` and `vrt2` alternates. Latin text stays upright. Use a font with Japanese vertical forms. A line separator (U+2028) starts another line or column.
+- A quoted `ruby` reading sits above horizontal text or to the right of vertical text in half-size type. Keep both base and reading free of spaces and breaks. The pair moves together and the shorter sequence is centered along the longer one. Line or column pitch follows `line-height` with a minimum of 1 em, or 1.6 em throughout a frame with readings.
+- Automatic breaks avoid common opening brackets at line or column ends and closing punctuation, small kana and prolonged sound marks at the beginning. These are basic Japanese break rules. Full vertical font metrics and mixed sideways text remain future work.
+- Use one base type size. Set `text-align` to `start`, `center` or `end` to align each line or column after wrapping. Horizontal frames also accept `left` and `right`. Linked frames, pagination, notes, shape exclusions and paragraph spacing controls are unsupported in this mode. The compiler reports an error if the text exceeds the frame or 10,000 clusters including readings.
 - GIR keeps source order with `writing_mode` on the group and `ruby_id` and `ruby_role` on annotated glyphs. Tagged PDF groups each base and reading under `Ruby` as `RB` then `RT`. PDF 1.7 provides `TbRl` for vertical right-to-left columns and has no equivalent for vertical left-to-right columns. Test pronunciation and navigation with the intended reader.
 
 ### Kerning, optical margins and kashida

@@ -1,5 +1,6 @@
 //! Measure in a 128-unit em, matching the SVG outline renderer. Line offsets
 //! are UTF-8 byte indices into the original story, including paragraph breaks.
+mod cjk;
 mod composition;
 mod contents;
 mod cursive;
@@ -8,7 +9,6 @@ mod inline;
 pub(super) mod navigation;
 pub(super) mod notes;
 mod tables;
-mod vertical;
 
 /// Expand fixed tables into semantic cells when preparing a native reader PDF.
 pub fn expand_reader_tables(doc: &mut DocumentAst) -> Result<(), String> {
@@ -336,17 +336,17 @@ impl Composer {
             _ => return Err("Invalid writing mode".into()),
         };
         if get(&n.props, "ruby").is_some()
-            || n.children.iter().any(|s| {
-                get(&s.props, "writing-mode").is_some()
-                    || (!vertical && get(&s.props, "ruby").is_some())
-            })
+            || n.children
+                .iter()
+                .any(|s| get(&s.props, "writing-mode").is_some())
         {
-            return Err("Set writing-mode on the frame and ruby on a vertical span".into());
+            return Err("Set writing-mode on the frame and ruby on a span".into());
         }
-        if balance || optical || kashida || vertical {
+        let grid = vertical || n.children.iter().any(|s| get(&s.props, "ruby").is_some());
+        if balance || optical || kashida || grid {
             if auto(n) || ((balance || optical) && get(&n.props, "wrap-around").is_some()) {
                 return Err(
-                    "Use a fixed frame without shape exclusions for balancing or optical margins"
+                    "Use a fixed frame and omit shape exclusions for balancing or optical margins"
                         .into(),
                 );
             }
@@ -367,8 +367,8 @@ impl Composer {
                 n.children.push(span);
             }
         }
-        if vertical {
-            return vertical::compose(n, &mode);
+        if grid {
+            return cjk::compose(n, &mode);
         }
         if n.children.is_empty() {
             apply_kerning(n)?;

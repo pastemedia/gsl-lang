@@ -19,6 +19,21 @@ def project(body):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_horizontal_ruby_wrap_and_alignment(self):
+        story = """text t {size:20mm 20mm; font-size:5mm; text-align:center;
+                    span pre {content:"朝の";}
+                    span word {content:"東京";ruby:"とうきょう";}
+                    span stop {content:"。";}}"""
+        for mode, expected in (("center", [5, 2.5, 1.25, 13.75]), ("end", [10, 3.75, 2.5, 15])):
+            group = project(story.replace("center", mode)).compile(True).pages[0].layers[0].nodes[0]
+            self.assertEqual(group.writing_mode, "horizontal-tb")
+            self.assertEqual([group.children[i].x_mm for i in (0, 2, 4, 9)], expected)
+            self.assertEqual([group.children[i].y_mm for i in (0, 2, 4, 9)], [3, 11, 8, 11])
+        for bad in (story.replace("20mm 20mm", "20mm 12mm"), story.replace("center", "justify"),
+                    story.replace("center", "start; paginate:true")):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                project(bad).compile(True)
+
     def test_vertical_columns_and_limits(self):
         frame = 'text t {size:40mm 15mm; font-size:5mm; writing-mode:vertical-lr; content:"がきく。";}'
         group = project(frame).compile(True).pages[0].layers[0].nodes[0]
@@ -27,7 +42,7 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(group.children[2].y_mm, 0)
         annotated = frame.replace('content:"がきく。";', 'span word {content:"東京"; ruby:"とうきょう";}')
         for bad in (frame.replace("40mm", "5mm"), annotated.replace("15mm", "10mm"),
-                    annotated.replace("vertical-lr", "horizontal-tb"), annotated.replace("とうきょう", ""),
+                    annotated.replace("vertical-lr", "horizontal-tb").replace("40mm", "10mm"), annotated.replace("とうきょう", ""),
                     annotated.replace("ruby:", "footnote:"), frame.replace("content:", "columns:2; content:")):
             with self.subTest(bad=bad), self.assertRaises(GSLError):
                 project(bad).compile(True)

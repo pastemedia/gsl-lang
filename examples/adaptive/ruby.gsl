@@ -1,0 +1,19 @@
+@version 0.8;
+document spring {
+  size: 126mm 76mm;
+  page opening {
+    rect paper { at: 0mm 0mm; size: 126mm 76mm; fill: #fcf7e9; }
+    text poem {
+      at: 12mm 10mm; size: 102mm 56mm;
+      font-family: "Noto Sans CJK JP"; font-size: 24pt;
+      language: "ja"; text-align: center; line-height: 2;
+      fill: #173448;
+      span pond { content: "古池"; ruby: "ふるいけ"; fill: #aa3829; }
+      span pause { content: "や "; }
+      span frog { content: "蛙"; ruby: "かわず"; fill: #aa3829; }
+      span leap { content: "飛びこむ "; }
+      span water { content: "水"; ruby: "みず"; fill: #aa3829; }
+      span sound { content: "の音"; }
+    }
+  }
+}
