@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -110,6 +111,31 @@ def check_page_codes(
     return checks, errors, warnings
 
 
+def _brand_set(values, key):
+    if values is None:
+        return None
+    if not isinstance(values, list) or not values or any(
+        not isinstance(v, str) or not v.strip()
+        or (key == "allowed_colors" and not re.fullmatch(r"#[0-9a-fA-F]{6}", v))
+        for v in values
+    ):
+        raise GSLError([Diagnostic("GSL-PRE-BRAND", "error", f"Invalid {key} list")],
+                       ExitCode.SYNTAX_OR_TYPE_ERROR)
+    return {v.strip().casefold() for v in values}
+
+
+def _brand_colors(node):
+    if node.fill_gradient:
+        for i, (_, color) in enumerate(node.fill_gradient.stops, 1):
+            yield f"gradient stop {i}", color
+    else:
+        yield "fill", node.fill
+    if node.stroke_width_mm > 0:
+        yield "stroke", node.stroke
+    if node.shadow:
+        yield "shadow", node.shadow.color
+
+
 def run_preflight(
     gir: GIRDocument,
     min_effective_ppi: Optional[float] = None,
@@ -117,7 +143,11 @@ def run_preflight(
     require_cmyk: bool = False,
     profile_name: str = "default-press",
     ppi: Optional[float] = None,
+    allowed_colors: Optional[List[str]] = None,
+    allowed_fonts: Optional[List[str]] = None,
 ) -> PreflightReport:
+    palette = _brand_set(allowed_colors, "allowed_colors")
+    families = _brand_set(allowed_fonts, "allowed_fonts")
     errors: List[Diagnostic] = []
     warnings: List[Diagnostic] = []
     checks = 0
@@ -178,10 +208,27 @@ def run_preflight(
             reject("GSL-PRE-011",
                    f"Effective image resolution {density:.1f} ppi is below required {ppi_threshold:.0f} ppi")
 
-    def inspect_node(node: GIRNode, page_w: float, page_h: float, bleed: float) -> None:
+    def inspect_node(node: GIRNode, page_w: float, page_h: float, bleed: float, parent_opacity: float) -> None:
         nonlocal checks
         if not node.visible:
             return
+
+        opacity = parent_opacity * node.opacity
+        if opacity > 0 and families is not None and node.kind == "text":
+            for family in node.font_family.split(","):
+                checks += 1
+                if family.strip().casefold() not in families:
+                    errors.append(Diagnostic("GSL-PRE-FONT", "error",
+                        f"Unapproved font family '{family.strip()}'", node.source_span, node.id))
+        if opacity > 0 and palette is not None:
+            for part, color in _brand_colors(node):
+                if color is None or color.is_none or color.alpha <= 0:
+                    continue
+                checks += 1
+                rgb = "#{:02x}{:02x}{:02x}".format(*color.to_rgb_tuple())
+                if rgb not in palette:
+                    errors.append(Diagnostic("GSL-PRE-COLOR", "error",
+                        f"Unapproved {part} color {rgb}", node.source_span, node.id))
 
         if node.shadow and (node.kind not in ("rect", "ellipse", "circle") or node.shadow.blur_mm > 0):
             reject = press_prof and press_prof.unsupported_effect == "error"
@@ -267,7 +314,7 @@ def run_preflight(
                 )
 
         for ch in node.children:
-            inspect_node(ch, page_w, page_h, bleed)
+            inspect_node(ch, page_w, page_h, bleed, opacity)
 
     for page in gir.pages:
         count, failures, notices = check_page_codes(page, resolution, preview=ppi is None, strict=ppi is not None)
@@ -278,7 +325,7 @@ def run_preflight(
             if not layer.visible:
                 continue
             for node in layer.nodes:
-                inspect_node(node, page.trim_box.w_mm, page.trim_box.h_mm, page.bleed_mm)
+                inspect_node(node, page.trim_box.w_mm, page.trim_box.h_mm, page.bleed_mm, layer.opacity)
 
     return PreflightReport(
         passed=(len(errors) == 0),

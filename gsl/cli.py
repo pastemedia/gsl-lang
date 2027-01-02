@@ -390,6 +390,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             kwargs = {}
             if args.profile:
                 prof_data = json.loads(Path(args.profile).read_text(encoding="utf-8"))
+                for key in ("allowed_colors", "allowed_fonts"):
+                    if key in prof_data:
+                        kwargs[key] = prof_data[key]
                 kwargs["min_effective_ppi"] = prof_data.get("minimum_effective_ppi")
                 kwargs["max_total_ink_coverage"] = prof_data.get("max_total_ink_coverage")
                 kwargs["require_cmyk"] = prof_data.get("require_cmyk", False)

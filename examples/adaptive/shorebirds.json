@@ -1,0 +1,5 @@
+{
+  "name": "Shorebird notebook",
+  "allowed_colors": ["#125c54", "#095694", "#000000"],
+  "allowed_fonts": ["Noto Sans"]
+}

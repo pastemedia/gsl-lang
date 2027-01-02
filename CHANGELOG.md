@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added optional Python preflight font and palette checks and a Rust publishing benchmark with repeatability checks.
 - Added paginated tables with repeating headers in Rust and Python and table editing in Rust Studio.
 - Added chapter and section numbering, subject indexes, citations and bibliographies in both compilers.
 - Python CLI and SDK now package fixed-layout EPUB 3 books with multiple source documents and navigable pages.

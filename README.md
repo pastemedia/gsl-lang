@@ -204,6 +204,18 @@ python3 -m gsl proof examples/a4_poster/poster.gsl --stock uncoated --json --out
 python3 benchmarks/bench_gsl_vs_html.py
 ```
 
+## Checking a brand and measuring publishing performance
+
+```bash
+python3 -m gsl preflight examples/adaptive/reference.gsl --profile examples/adaptive/shorebirds.json --json
+cargo build --manifest-path rust-core/Cargo.toml --release -p gsl-cli
+python3 benchmarks/native_publishing.py --runs 5
+```
+
+Python preflight profiles accept optional nonempty lists of `allowed_colors` (six-digit RGB hex) and `allowed_fonts` (case-insensitive declared family names, including fallback names). Each violation identifies the object and fails preflight. Colors use the RGB equivalent of visible object fills, gradient stops, strokes and shadows before compositing. These checks exclude raster pixels and actual font substitution.
+
+The benchmark reports median wall time including process startup for GIR, first-page SVG and full PDF on Reader, Reference and Table. It omits one warmup from timings and checks all runs for byte differences, exiting nonzero on a mismatch. Compare runs with the same fonts, machine and build settings.
+
 ## v0.6.0 Highlights
 - Gradients (incl. PDF `/Shading`), drop shadows, blend modes (incl. PDF `/ExtGState /BM`), `rotate` (`deg`/`rad`), dashed/capped strokes, Bézier `path`, `polygon`, `star`, `table`, multi-column text, `letter-spacing` (incl. PDF `Tc`), `text-transform`/`text-decoration`, and PDF `overflow: clip`.
 - Zero-dependency vector `qrcode` (ISO/IEC 18004 V1–V4) and `barcode` (Code 128B) primitives across SVG, PNG, and PDF.
