@@ -574,6 +574,8 @@ dependencies = [
  "i_overlay",
  "kurbo 0.12.0",
  "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-segmentation",
 ]
 
 [[package]]

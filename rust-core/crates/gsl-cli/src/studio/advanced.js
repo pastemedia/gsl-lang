@@ -795,15 +795,40 @@ const advanced = (() => {
       fill: (r + .05) / .05 >= 1.05 / (r + .05) ? "#000000" : "#ffffff",
     };
   }
-  function balancedBidi(text) {
-    const ends = [];
-    for (const c of text) {
-      if (/[\u202a\u202b\u202d\u202e]/u.test(c)) ends.push("\u202c");
-      else if (/[\u2066-\u2068]/u.test(c)) ends.push("\u2069");
-      else if (/[\u202c\u2069]/u.test(c) && ends.pop() !== c) return false;
-      else if (/[\r\n\u2029]/u.test(c) && ends.length) return false;
-    }
-    return !ends.length;
+  const readableLabel = text => /[^\s\p{Cc}\p{Cf}]/u.test(text || "");
+  const literalText = b => b && /^"[^"]*"$/u.test(raw(b, "content")) && !raw(b, "content").includes("{{");
+  // Only discard unmatched controls. Leave valid embedded runs and isolates
+  // untouched, including matched pairs spanning adjacent styled fragments.
+  function repairBidi(text) {
+    const chars = Array.from(text), stack = [];
+    const flush = () => {
+      for (const item of stack) chars[item.index] = "";
+      stack.length = 0;
+    };
+    chars.forEach((c, index) => {
+      if (/[\u202a\u202b\u202d\u202e]/u.test(c)) stack.push({index, end:"\u202c"});
+      else if (/[\u2066-\u2068]/u.test(c)) stack.push({index, end:"\u2069"});
+      else if (/[\u202c\u2069]/u.test(c)) {
+        if (stack.at(-1)?.end === c) stack.pop();
+        else chars[index] = "";
+      } else if (/[\r\n\u2029]/u.test(c)) flush();
+    });
+    flush();
+    return chars;
+  }
+  function bidiEdits(b) {
+    if (!b || b.kind !== "text") return [];
+    const parts = literalText(b) ? [b] : children(b).filter(c => c.kind === "span");
+    if (!parts.length || parts.some(c => !literalText(c) || locked(c))) return [];
+    const strings = parts.map(c => raw(c, "content").slice(1, -1));
+    const repaired = repairBidi(strings.join(""));
+    let start = 0;
+    return parts.flatMap((c, i) => {
+      const end = start + Array.from(strings[i]).length;
+      const value = repaired.slice(start, end).join("");
+      start = end;
+      return value === strings[i] ? [] : [prop(c, "content", quote(value))];
+    });
   }
   function languageValue(tag) {
     requireThat(/^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i.test(tag) && !/^und(-|$)/i.test(tag),
@@ -845,12 +870,35 @@ const advanced = (() => {
       requireThat(snapshot === source, "Page changed. Reopen accessibility review.");
       return commit([prop(b, key, value)], [b.kind === "span" ? parent(b).id : b.id]);
     };
+    if (fix === "bidi") {
+      const edits = bidiEdits(b);
+      requireThat(edits.length, "Edit generated text in its source.");
+      return options("Remove unmatched controls in " + b.id + "?", [], () => {
+        requireThat(snapshot === source, "Page changed. Reopen accessibility review.");
+        return commit(edits, [b.id]);
+      });
+    }
+    if (fix === "label") return options("Readable label for " + b.id, [
+      ["content", "Label", "textarea", ""],
+    ], v => {
+      requireThat(readableLabel(v.content), "Enter a visible label.");
+      return save("content", quote(v.content));
+    });
+    if (fix.startsWith("heading ")) return options("Heading level for " + b.id, [
+      ["level", "Level", "number", Number(fix.split(" ")[1]), 1, 6],
+    ], v => save("heading-level", v.level));
+    if (fix === "font") return options("Font coverage for " + b.id, [
+      ["family", "Installed font family", "text", ""],
+    ], v => {
+      requireThat(v.family.trim(), "Enter a font that covers the script.");
+      return save("font-family", quote(v.family.trim()));
+    });
     if (fix === "alt") return options("Describe " + b.id, [
       ["purpose", "Purpose", ["Informative", "Decorative"], "Informative"],
       ["alt", "Alternative text", "textarea", ""],
     ], v => {
       const alt = v.alt.trim();
-      requireThat(v.purpose === "Decorative" || alt, "Describe the object or select Decorative.");
+      requireThat(v.purpose === "Decorative" || readableLabel(alt), "Describe the object or select Decorative.");
       requireThat(v.purpose !== "Decorative" || !alt, "Clear the description to mark decorative.");
       return save("alt", quote(alt));
     });
@@ -875,25 +923,26 @@ const advanced = (() => {
       items.sort((a, b) => (a.reading_order ?? Infinity) - (b.reading_order ?? Infinity));
       for (const n of items) {
         const level = n.text?.bookmark_level;
-        if (level && i === page && level > heading + 1) add(n, "Skipped heading level before H" + level);
+        if (level && i === page && level > heading + 1) add(n, "Skipped heading level before H" + level, "heading " + (heading + 1));
         if (level) heading = level;
         if (i !== page) continue;
         if (n.reading_order && ranks.has(n.reading_order)) add(n, "Duplicate reading position " + n.reading_order, "order");
         ranks.add(n.reading_order);
         if (["image", "barcode", "qrcode"].includes(n.kind) && n.alt == null)
           add(n, "Add a description or mark decorative with empty alt text.", "alt");
-        if (n.children?.some(c => c.cell?.[0] === 1 && !c.text?.content.trim()))
+        if (n.alt && !readableLabel(n.alt)) add(n, "Description has no visible characters.", "alt");
+        if (n.children?.some(c => c.cell?.[0] === 1 && !readableLabel(c.text?.content)))
           add(n, "Provide a label for each table header.", "table");
         const reading = n.inline_direction ? n.children.map(c => c.reading_text).join("") :
           n.reading_text ?? n.text?.content ?? n.alt ?? "";
-        if (!balancedBidi(reading))
-          add(n, "Close unmatched bidi controls within the paragraph.");
+        if (repairBidi(reading).includes(""))
+          add(n, "Close unmatched bidi controls within the paragraph.", bidiEdits(index.get(n.id)).length ? "bidi" : null);
         const run = n.text || n.children?.[0]?.text;
         if (!run) continue;
-        if ((run.bookmark_level || run.href || run.link_page) && !run.content.trim())
-          add(n, "Provide a readable heading or link label.");
-        if (run.missing_glyphs || n.children?.some(c => c.text?.missing_glyphs))
-          add(n, "Choose a font covering every character.");
+        if ((run.bookmark_level || run.href || run.link_page) && !readableLabel(run.content))
+          add(n, "Provide a readable heading or link label.", literalText(index.get(n.id)) ? "label" : null);
+        if (!n.inline_direction && (run.missing_glyphs || n.children?.some(c => c.text?.missing_glyphs)))
+          add(n, "Choose a font covering every character.", "font");
         if (/^und(-|$)/i.test(n.language)) add(n, "Set a defined text language.", "language");
         if (run.direction === "rtl" && !n.language) add(n, "Check that the document language matches this RTL text.", "language");
       }
@@ -916,9 +965,13 @@ const advanced = (() => {
             continue;
           }
           const authored = new Map(children(frame).filter(b => b.kind === "span").map(b => [b.id, b]));
-          const seen = new Set();
+          const seen = new Set(), missing = new Set();
           for (const c of n.children) {
             const id = c.id.replace(/__\d+$/, "");
+            if (c.text.missing_glyphs && authored.has(id) && !missing.has(id)) {
+              add(n, "Choose a font for missing characters in " + id + ".", "font", authored.get(id));
+              missing.add(id);
+            }
             if (seen.has(id)) continue;
             seen.add(id);
             const span = authored.get(id);

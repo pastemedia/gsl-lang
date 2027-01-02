@@ -197,6 +197,21 @@ fn node(v: &Value) -> Result<NodeAst, String> {
     }
     if kind == "text" {
         let t = &v["text"];
+        if let Some(context) = v.get("shape_context") {
+            let content = t["content"].as_str().ok_or("Missing text content")?;
+            let word = context["text"]
+                .as_str()
+                .filter(|s| s.len() <= 8192 && !content.is_empty() && s.contains(content))
+                .ok_or("Invalid shape context")?;
+            let offset = dimension(context, "offset_mm")?;
+            let width = dimension(context, "width_mm")?;
+            if offset < 0. || offset > width {
+                return Err("Invalid context geometry".into());
+            }
+            props.push(field("@shape-text", word));
+            props.push(field("@shape-offset", offset));
+            props.push(field("@shape-width", width));
+        }
         if let Some(lines) = t["wrapped_lines"].as_array() {
             let text = lines.iter().filter_map(Value::as_str).collect::<Vec<_>>();
             if !text.is_empty() {

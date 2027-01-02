@@ -1,6 +1,27 @@
 //! Keep fragments in source order and assign their visual coordinates separately.
 use super::*;
+use std::collections::BTreeSet;
+use std::ops::Bound::{Excluded, Unbounded};
 use unicode_bidi::{BidiInfo, Level};
+use unicode_segmentation::UnicodeSegmentation;
+
+fn is_space(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2007}')
+}
+
+fn boundaries(story: &str) -> BTreeSet<usize> {
+    let mut cuts: BTreeSet<_> = unicode_linebreak::linebreaks(story)
+        .map(|(pos, _)| pos)
+        .collect();
+    cuts.insert(0);
+    for (i, c) in story.char_indices() {
+        if is_space(c) {
+            cuts.insert(i);
+            cuts.insert(i + c.len_utf8());
+        }
+    }
+    cuts
+}
 
 struct Piece {
     node: NodeAst,
@@ -67,6 +88,7 @@ impl Composer {
         let mut story = String::new();
         let mut wrapped = std::collections::HashSet::new();
         let mut index = 0;
+        let mut runs = vec![];
         for (span_id, span) in std::mem::take(&mut n.children).into_iter().enumerate() {
             if span.kind != "span" || span.id.is_empty() || !span.children.is_empty() {
                 return Err("Expected named text spans".into());
@@ -83,9 +105,42 @@ impl Composer {
             let (size, step) = metrics(&run)?;
             let text = transformed(&run);
             story.push_str(&text);
-            let mut rest = text.as_str();
-            let breakable =
-                |c: char| c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2007}');
+            runs.push((span_id, direction, run, size, step, story.len()));
+        }
+        // The style of the first scalar owns an entire grapheme, even if a
+        // source boundary lands inside a combining or emoji sequence.
+        let mut graphemes: BTreeSet<_> = story.grapheme_indices(true).map(|(i, _)| i).collect();
+        graphemes.insert(story.len());
+        let mut breaks = boundaries(&story);
+        breaks.retain(|i| graphemes.contains(i));
+        // Direction changes separate shaping runs but cannot trigger wrapping.
+        let mut cuts = breaks.clone();
+        let mut previous = None;
+        for (i, c) in story.char_indices() {
+            use unicode_bidi::BidiClass::{AL, AN, EN, L, R};
+            if !graphemes.contains(&i) {
+                continue;
+            }
+            if breaks.contains(&i) {
+                previous = None;
+            }
+            let rightward = match unicode_bidi::bidi_class(c) {
+                L | EN | AN => true,
+                R | AL => false,
+                _ => continue,
+            };
+            if previous
+                .replace(rightward)
+                .is_some_and(|prev| prev != rightward)
+            {
+                cuts.insert(i);
+            }
+        }
+        let mut offset = 0;
+        let mut context_bytes = 0;
+        for (span_id, direction, run, size, step, limit) in runs {
+            let end = *graphemes.range(limit..).next().unwrap();
+            let mut rest = &story[offset..end];
             while let Some(c) = rest.chars().next() {
                 if c == '\n' {
                     lines.push(vec![]);
@@ -94,20 +149,51 @@ impl Composer {
                     word_start = 0;
                     pending.push(c);
                     rest = &rest[1..];
+                    offset += 1;
                     continue;
                 }
-                let end = rest
-                    .find(|v| v == '\n' || breakable(v) != breakable(c))
-                    .unwrap_or(rest.len());
+                let left = *cuts.range(..=offset).next_back().unwrap();
+                let right = *cuts.range((Excluded(offset), Unbounded)).next().unwrap();
+                let end = (right - offset).min(rest.len());
+                let start = offset;
+                offset += end;
                 let word = &rest[..end];
                 rest = &rest[end..];
-                let width = self.layout(&run, word, 0.)?.width;
-                if breakable(c) {
-                    space += width;
+                if is_space(c) {
+                    space += self.layout(&run, word, 0.)?.width;
                     pending.push_str(word);
                     continue;
                 }
-                if space > 0. {
+                let mut context = None;
+                let width = if left < start || right > offset {
+                    let whole = &story[left..right];
+                    context_bytes += whole.len();
+                    if whole.len() > 8192 || context_bytes > 4_000_000 {
+                        return Err("Inline shaping context exceeds limit".into());
+                    }
+                    let mut edges = [0.; 2];
+                    let rtl = crate::is_rtl(&direction, whole);
+                    let mut style = run.clone();
+                    set(
+                        &mut style.props,
+                        "direction",
+                        if rtl { "rtl" } else { "ltr" }.into(),
+                    );
+                    let full = self
+                        .measure_range(
+                            &style,
+                            whole,
+                            0.,
+                            Some((&(start - left..offset - left), &mut edges)),
+                        )?
+                        .width;
+                    let x = if rtl { full - edges[1] } else { edges[0] };
+                    context = Some((whole, x.max(0.), full, rtl));
+                    (edges[1] - edges[0]).max(0.)
+                } else {
+                    self.layout(&run, word, 0.)?.width
+                };
+                if space > 0. || breaks.contains(&start) {
                     word_start = lines.last().unwrap().len();
                 }
                 if w > 0. && word_start > 0 && used + space + width > w {
@@ -133,7 +219,15 @@ impl Composer {
                 set(&mut part.props, "@composed-run", "true".into());
                 set(&mut part.props, "content", format!("\"{word}\""));
                 set(&mut part.props, "text-align", "left".into());
-                let dir = if crate::is_rtl(&direction, word) {
+                if let Some((whole, x, total, _)) = context {
+                    set(&mut part.props, "@shape-text", whole.into());
+                    set(&mut part.props, "@shape-offset", x.to_string());
+                    set(&mut part.props, "@shape-width", total.to_string());
+                }
+                let dir = if context
+                    .map(|c| c.3)
+                    .unwrap_or_else(|| crate::is_rtl(&direction, word))
+                {
                     "rtl"
                 } else {
                     "ltr"

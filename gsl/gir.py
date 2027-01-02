@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
 import json
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from .color import GSLColor
@@ -145,6 +146,7 @@ class GIRNode:
     language: Optional[str] = None
     alt: Optional[str] = None
     cell: Optional[Tuple[int, int, int, int]] = None
+    shape_context: Optional[Dict[str, Any]] = None
     inline_direction: Optional[str] = None
     reading_text: Optional[str] = None
     bookmark_level: int = 0
@@ -174,7 +176,7 @@ class GIRNode:
             "visible": self.visible,
             "overprint": self.overprint,
         }
-        for key in ("alt", "cell", "inline_direction", "reading_text", "language", "reading_order"):
+        for key in ("alt", "cell", "shape_context", "inline_direction", "reading_text", "language", "reading_order"):
             value = getattr(self, key)
             if value is not None:
                 d[key] = list(value) if key == "cell" else value
@@ -258,6 +260,17 @@ class GIRNode:
         g = d["geometry"]
         text = d.get("text", {})
         img = d.get("image", {})
+        if "shape_context" in d:
+            context = d["shape_context"]
+            if not isinstance(context, dict):
+                raise ValueError("Invalid shape context")
+            word = context.get("text")
+            offset, width = context.get("offset_mm"), context.get("width_mm")
+            if (not isinstance(word, str) or len(word.encode()) > 8192
+                    or not text.get("content") or text["content"] not in word
+                    or not all(type(v) in (int, float) and math.isfinite(v) for v in (offset, width))
+                    or not 0 <= offset <= width):
+                raise ValueError("Invalid shape context")
         adj = img.get("adjustments", {})
         code = d.get("code", {})
         if d["kind"] in ("barcode", "qrcode"):
@@ -276,6 +289,7 @@ class GIRNode:
             language=d.get("language"),
             alt=d.get("alt"),
             cell=tuple(d["cell"]) if "cell" in d else None,
+            shape_context=d.get("shape_context"),
             inline_direction=d.get("inline_direction"),
             reading_text=d.get("reading_text"),
             x_mm=g["x_mm"],

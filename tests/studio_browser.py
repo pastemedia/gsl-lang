@@ -195,6 +195,16 @@ def exercise(page):
     page.click("#readingOrder")
     expect(page.locator("#readingList option")).to_have_count(3)
     page.keyboard.press("Escape")
+    page.select_option("#templateSelect", "Context")
+    page.locator("#canvasFrame #middle__1").wait_for()
+    editor.fill(editor.input_value().replace('content: "of"', 'content: "\u2066of"')
+                .replace('content: "fice"', 'content: "\u2069fice\u2067"'))
+    page.locator('#canvasFrame [aria-label*="\u2067"]').first.wait_for(state="attached")
+    page.click("#accessibility")
+    page.locator("#accessReview .accessFix", has_text="Fix office bidi").click()
+    save()
+    assert "\u2067" not in editor.input_value()
+    assert "\u2066of" in editor.input_value() and "\u2069fice" in editor.input_value()
 
 
 def main():

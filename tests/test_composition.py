@@ -67,6 +67,8 @@ class CompositionTests(unittest.TestCase):
                 (BOOK.read_text(), "Learn about wetland conservation", " ", "Empty Link"),
                 (BOOK.read_text(), "Site | Observations", " | Observations", "Empty TH"),
                 (src, "Our multilingual", "\u2067Our multilingual", "Unbalanced bidi controls"),
+                (BOOK.read_text(), "Learn about wetland conservation", "\u200b", "Empty Link"),
+                (BOOK.read_text(), "A round tidal pool", "\u200b", "Empty figure description"),
                 (src, "en-GB", "und", "Undetermined text language"),
             ]:
                 with self.assertRaisesRegex(GSLError, error):

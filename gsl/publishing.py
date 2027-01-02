@@ -544,7 +544,7 @@ def _inline_positions(node, line, rtl):
     previous = None
     offset = 0
     close = False
-    for i, (run, word, gap, width, direction, _) in enumerate(line):
+    for i, (run, word, gap, width, direction, _, _) in enumerate(line):
         new = previous is not run
         if new and close:
             pieces.append("\u2069")
@@ -580,12 +580,71 @@ def _inline_positions(node, line, rtl):
     return positions
 
 
+def _breaks(node, story):
+    """Find word wrap opportunities before cutting the story at style edges."""
+    cuts = {0, len(story)}
+    for i, c in enumerate(story):
+        if c.isspace() and c not in "\u00a0\u202f\u2007":
+            cuts.update((i, i + 1))
+    if story:
+        _, line, p, _ = layout(node, story)
+        line.width = 1
+        line.wrap = p.WrapMode.WORD
+        offsets = {}
+        byte = 0
+        for i, c in enumerate(story):
+            offsets[byte] = i
+            byte += len(c.encode())
+        for i in range(1, line.get_line_count()):
+            row = p.pango.pango_layout_get_line_readonly(line.pointer, i)
+            cuts.add(offsets.get(p.pango.pango_layout_line_get_start_index(row), len(story)))
+    return sorted(cuts)
+
+
+def _context_width(run, whole, start, end, direction):
+    from .typography import is_rtl
+    base = "rtl" if is_rtl(direction, whole) else "ltr"
+    _, line, p, _ = layout(replace(run, direction=base), whole)
+    scale = run.font_size_pt * 25.4 / (72 * 131072)
+    total = line.get_size()[0] * scale
+    rect = p.ffi.new("PangoRectangle *")
+
+    def edge(index):
+        if index == len(whole):
+            return 0. if base == "rtl" else total
+        p.pango.pango_layout_index_to_pos(line.pointer, len(whole[:index].encode()), rect)
+        return rect.x * scale
+
+    a, b = edge(start), edge(end)
+    return abs(a - b), dict(text=whole, offset_mm=max(0., min(a, b)), width_mm=total)
+
+
 def inline(node, runs, compiler):
     """Lay out styled fragments on common baselines, preserving logical order."""
     from .typography import is_rtl
     if node.content or node.text_columns > 1:
         reject(node, "Use spans in a single plain frame without content")
-    rtl = is_rtl(node.direction, "".join(r.content for r in runs))
+    import regex
+    story = "".join(r.content for r in runs)
+    rtl = is_rtl(node.direction, story)
+    # A style break must never detach a mark from the base grapheme.
+    graphemes = [0] + [m.end() for m in regex.finditer(r"\X", story)]
+    # A direction change ends a shaping run without allowing a line break.
+    import unicodedata
+    breaks = set(_breaks(node, story)).intersection(graphemes)
+    edges = breaks.copy()
+    previous = None
+    for i in graphemes[:-1]:
+        if i in breaks:
+            previous = None
+        kind = unicodedata.bidirectional(story[i])
+        if kind in ("R", "AL", "L", "EN", "AN"):
+            rightward = kind in ("L", "EN", "AN")
+            if previous is not None and previous != rightward:
+                edges.add(i)
+            previous = rightward
+    cuts = sorted(edges)
+    offset = context_bytes = logical_end = 0
     node.inline_direction = "rtl" if rtl else "ltr"
     lines = [[]]
     used = space = 0.
@@ -598,19 +657,34 @@ def inline(node, runs, compiler):
         run.font_features = run.font_features or node.font_features or "kern=1"
         run.language = run.language or node.language
         direction = keyword(compiler.layout_fields[id(run)], "direction", "auto", ("ltr", "rtl", "auto"))
-        for word in re.findall(r"\n|[^\S\n\u00a0\u202f\u2007]+|[\S\u00a0\u202f\u2007]+", run.content):
+        logical_end += len(run.content)
+        limit = graphemes[bisect_left(graphemes, logical_end)]
+        while offset < limit:
+            pos = bisect_right(cuts, offset)
+            left, right = cuts[pos-1:pos+1]
+            start, offset = offset, min(limit, right)
+            word = story[start:offset]
             if word == "\n":
                 lines.append([])
                 used = space = 0.
                 pending += word
                 word_start = 0
                 continue
-            width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
+            context = None
+            if left < start or right > offset:
+                whole = story[left:right]
+                length = len(whole.encode())
+                context_bytes += length
+                if length > 8192 or context_bytes > 4_000_000:
+                    reject(node, "Inline shaping context exceeds limit")
+                width, context = _context_width(run, whole, start-left, offset-left, direction)
+            else:
+                width = layout(run, word)[1].get_size()[0] / 131072 * run.font_size_pt * 25.4 / 72
             if word.isspace() and word[0] not in "\u00a0\u202f\u2007":
                 space += width
                 pending += word
                 continue
-            if space:
+            if space or start in breaks:
                 word_start = len(lines[-1])
             if node.w_mm and word_start and used + space + width > node.w_mm:
                 # A change of style inside a word does not create a break.
@@ -622,7 +696,7 @@ def inline(node, runs, compiler):
                 lines.append(carry)
                 used = sum(part[3] for part in carry)
                 word_start = space = 0
-            lines[-1].append((run, word, space, width, direction, pending + word))
+            lines[-1].append((run, word, space, width, direction, pending + word, context))
             used, space = used + space + width, 0.
             pending = ""
     node.kind, node.fill = "group", None
@@ -634,17 +708,18 @@ def inline(node, runs, compiler):
         shift = spare * {"center": .5, "right": 1, "start": rtl, "justify": rtl, "end": not rtl}.get(node.text_align, 0)
         gaps = sum(part[2] > 0 for part in line[1:])
         if i in wrapped and node.text_align == "justify" and gaps:
-            line = [line[0]] + [(r, word, gap + spare / gaps if gap else 0., width, direction, reading)
-                                for r, word, gap, width, direction, reading in line[1:]]
+            line = [line[0]] + [(r, word, gap + spare / gaps if gap else 0., width, direction, reading, context)
+                                for r, word, gap, width, direction, reading, context in line[1:]]
             shift = 0.
         positions = _inline_positions(node, line, rtl)
-        for (run, word, _, width, direction, reading), x in zip(line, positions):
+        for (run, word, _, width, direction, reading, context), x in zip(line, positions):
             if len(node.children) >= 50000:
                 reject(node, "Too many inline fragments")
             fragment = replace(run, id=f"{run.id}__{len(node.children)}", content=word,
                                x_mm=x + shift, y_mm=y + (size-run.font_size_pt)*.85*25.4/72,
                                w_mm=0., h_mm=0., text_align="left", reading_text=reading,
-                               direction="rtl" if is_rtl(direction, word) else "ltr")
+                               shape_context=context,
+                               direction="rtl" if is_rtl(direction, context["text"] if context else word) else "ltr")
             compiler._layout_text_node(fragment)
             fragment.w_mm = width
             node.children.append(fragment)

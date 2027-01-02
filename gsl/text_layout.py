@@ -17,6 +17,12 @@ def layout_text(node: GIRNode, report_error) -> None:
     node.resolved_font_path = resolved.path
     node.font_is_fallback = resolved.is_fallback
 
+    # The composer measured this slice in context. Rewrapping its isolated
+    # letters at the slice width can duplicate the whole word on import.
+    if node.reading_text is not None or node.shape_context:
+        node.wrapped_lines = [node.content]
+        return
+
     px_per_mm = 96.0 / 25.4
     font_px = max(6, int(round(node.font_size_pt * (96.0 / 72.0))))
     max_w_px = node.w_mm * px_per_mm if node.w_mm > 0 else 1e9

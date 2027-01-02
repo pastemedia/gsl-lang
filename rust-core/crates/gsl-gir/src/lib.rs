@@ -345,14 +345,21 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             }
         }
         "text" => {
-            if prop_val(n,"overflow")==Some("clip") && w>0. && h>0. {
+            let fs_mm = prop_val(n, "font-size")
+                .and_then(|s| gsl_syntax::length_mm(s).ok().or_else(|| s.parse::<f64>().ok().map(|pt| pt * 25.4 / 72.0)))
+                .unwrap_or(12.0 * 25.4 / 72.0);
+            if let Some(total)=prop_val(n,"@shape-width").and_then(|v|v.parse::<f64>().ok()) {
+                let offset=prop_val(n,"@shape-offset").and_then(|v|v.parse::<f64>().ok()).unwrap_or(0.);
+                let pad=h.max(fs_mm * 1.25).max(1.);
+                let left=if offset<0.0001 {pad}else{0.};
+                let right=if offset+w>=total-0.0001 {pad}else{0.};
+                out.push_str(&format!(r#"<clipPath id="text_clip_{id}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath>"#,x-left,y-pad,w+left+right,3.*pad));
+                extra.push_str(&format!(r#" clip-path="url(#text_clip_{id})""#));
+            } else if prop_val(n,"overflow")==Some("clip") && w>0. && h>0. {
                 out.push_str(&format!(r#"<clipPath id="text_clip_{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath>"#));
                 extra.push_str(&format!(r#" clip-path="url(#text_clip_{id})""#));
             }
             let content = &shaping::content(n);
-            let fs_mm = prop_val(n, "font-size")
-                .and_then(|s| gsl_syntax::length_mm(s).ok().or_else(|| s.parse::<f64>().ok().map(|pt| pt * 25.4 / 72.0)))
-                .unwrap_or(12.0 * 25.4 / 72.0);
             let families = shaping::families(n);
             if let Some(path) = shaping::outline(fonts,n,content,fs_mm) {
                 let direction = xml_escape(prop_val(n, "direction").unwrap_or("auto"));
@@ -367,6 +374,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
             if cfg!(target_arch = "wasm32") || prop_val(n,"@selectable").is_some() || rtl {
                 let weight = shaping::weight(n);
                 let step = prop_val(n, "line-height").and_then(|s| s.parse::<f64>().ok()).unwrap_or(1.25) * fs_mm;
+                let x=x-prop_val(n,"@shape-offset").and_then(|s|s.parse::<f64>().ok()).unwrap_or(0.);
                 let (tx, anchor) = match prop_val(n, "text-align") {
                     Some("center") => (x + w / 2., "middle"),
                     Some("right") => (x + w, if rtl { "start" } else { "end" }),
@@ -374,7 +382,7 @@ fn node_to_svg(n: &NodeAst, out: &mut String, indent: &str, fonts: &mut Option<c
                 };
                 if rtl { extra.push_str(r#" direction="rtl" unicode-bidi="isolate""#); }
                 out.push_str(&format!(r#"{indent}<text id="{id}" text-anchor="{anchor}" font-family="{}" font-size="{fs_mm}" font-weight="{weight}" fill="{}"{extra}>"#, xml_escape(&families), xml_escape(fill)));
-                for (i, line) in prop_val(n, "@lines").unwrap_or(content).split('\n').enumerate() {
+                for (i, line) in prop_val(n,"@shape-text").or_else(||prop_val(n, "@lines")).unwrap_or(content).split('\n').enumerate() {
                     let ty = y + fs_mm * 0.85 + i as f64 * step;
                     out.push_str(&format!(r#"<tspan x="{tx}" y="{ty}">{}</tspan>"#, xml_escape(line)));
                 }

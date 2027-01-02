@@ -69,7 +69,10 @@ pub(super) fn outline(
         return None;
     }
     let lines = prop_val(n, "@lines");
-    let text = lines.unwrap_or(text);
+    let text = prop_val(n, "@shape-text").or(lines).unwrap_or(text);
+    let offset = prop_val(n, "@shape-offset")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.);
     let direction = prop_val(n, "direction").unwrap_or("auto");
     let features = prop_val(n, "font-features").unwrap_or("").trim_matches('"');
     let names = families(n);
@@ -155,6 +158,7 @@ pub(super) fn outline(
             Some("right") => gap,
             _ => 0.,
         };
+        let shift = shift - offset;
         let decoration = match prop_val(n, "text-decoration") {
             Some("underline") => Some(0.12),
             Some("line-through") => Some(-0.3),

@@ -73,6 +73,10 @@ def _rtl_language(language):
     return parts[0] in {"ar", "he", "fa", "ur", "ps", "yi", "dv", "sd", "ug", "ckb"}
 
 
+def _readable(text):
+    return bool(re.sub(r"[\s\x00-\x1f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", text))
+
+
 def _check_controls(text, node):
     stack = []
     for c in text:
@@ -111,7 +115,7 @@ def attach(writer, records, language, title, pdf_ua=False):
         fail("Tagged PDF needs an explicit language such as en or fr-CA")
     from xml.sax.saxutils import escape
     from pypdf.generic import DecodedStreamObject
-    if not title.strip() or any(ord(ch) < 32 for ch in title):
+    if not _readable(title) or any(ord(ch) < 32 for ch in title):
         fail("Expected a nonempty document title without control characters")
     writer.add_metadata({"/Title": title})
     declaration = "<pdfuaid:part>1</pdfuaid:part>" if pdf_ua else ""
@@ -171,6 +175,10 @@ def attach(writer, records, language, title, pdf_ua=False):
             if pdf_ua:
                 if (node.language or "").lower().split("-")[0] == "und":
                     fail("Undetermined text language", node.id)
+                if role == "Figure" and not _readable(node.alt):
+                    fail("Empty figure description", node.id)
+                if role == "Span" and (node.reading_text or "").strip() != node.content.strip():
+                    fail("Inline replacement text differs from content", node.id)
                 if role != "Span":
                     _check_controls(node.alt if role == "Figure" else node.reading_text or node.content, node.id)
             if role != "Figure" and not node.cell:
@@ -213,9 +221,9 @@ def attach(writer, records, language, title, pdf_ua=False):
             ref = child(container, role, **attrs)
             if not node.cell and role != "Span":
                 ordered.append((node.reading_order, ref, node))
-            if pdf_ua and role in ("Link", "TH") and not node.content.strip():
+            if pdf_ua and role in ("Link", "TH") and not _readable(node.content):
                 fail(f"Empty {role} label on page {index + 1}", node.id)
-            meaningful |= bool((node.alt or node.reading_text or node.content or "").strip())
+            meaningful |= _readable(node.alt or node.reading_text or node.content or "")
             parents.append(ref)
             kids = ref.get_object()["/K"]
             kids.append(Num(mcid))
@@ -239,7 +247,7 @@ def attach(writer, records, language, title, pdf_ua=False):
                 role = ref.get_object()["/S"]
                 if role.startswith("/H") and role[2:].isdigit():
                     level = int(role[2:])
-                    if level > previous_heading + 1 or not node.content.strip():
+                    if level > previous_heading + 1 or not _readable(node.content):
                         fail(f"Empty or skipped H{level} in reading order on page {index + 1}", node.id)
                     previous_heading = level
         if next(annotations, None) is not None:

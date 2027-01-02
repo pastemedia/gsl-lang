@@ -129,6 +129,18 @@ fn minima(frame: &NodeAst) -> Result<[usize; 2], String> {
 
 impl Composer {
     fn layout(&mut self, n: &NodeAst, text: &str, width: f64) -> Result<Layout, String> {
+        self.measure_range(n, text, width, None)
+    }
+
+    // Measure a byte range in a complete shaping run. A ligature that crosses
+    // a paint boundary shares its advance between the contributing letters.
+    fn measure_range(
+        &mut self,
+        n: &NodeAst,
+        text: &str,
+        width: f64,
+        mut range: Option<(&std::ops::Range<usize>, &mut [f64; 2])>,
+    ) -> Result<Layout, String> {
         let (size, _) = metrics(n)?;
         let scale = size / 128.;
         let mut result = Layout {
@@ -201,6 +213,25 @@ impl Composer {
                 for (i, run) in buf.layout_runs().enumerate() {
                     result.missing_glyphs += run.glyphs.iter().filter(|g| g.glyph_id == 0).count();
                     result.width = result.width.max(run.line_w as f64 * scale);
+                    if let Some((slice, advances)) = range.as_mut() {
+                        for g in run.glyphs {
+                            let start = g.start.saturating_sub(mark.len());
+                            let end = g.end.saturating_sub(mark.len()).min(text.len());
+                            if end <= start {
+                                continue;
+                            }
+                            let width = g.w as f64 * scale;
+                            for (index, edge) in [slice.start, slice.end].into_iter().enumerate() {
+                                if edge >= end {
+                                    advances[index] += width;
+                                } else if edge > start {
+                                    advances[index] += width
+                                        * text[start..edge].chars().count() as f64
+                                        / text[start..end].chars().count() as f64;
+                                }
+                            }
+                        }
+                    }
                     if i > 0 {
                         if let Some(start) = run.glyphs.iter().map(|g| g.start).min() {
                             let start = start.saturating_sub(mark.len());
@@ -214,6 +245,11 @@ impl Composer {
             }
         } else {
             // No font database in the string-only WebAssembly API.
+            if let Some((slice, advances)) = range {
+                for (i, edge) in [slice.start, slice.end].into_iter().enumerate() {
+                    advances[i] = text[..edge].chars().count() as f64 * (size * 0.55 + spacing);
+                }
+            }
             for line in text.split('\n') {
                 result.starts.push(offset);
                 let mut used = 0.;

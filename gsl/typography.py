@@ -88,14 +88,29 @@ def wrap(node, *, starts=None):
     return result
 
 
+def clip_bounds(node):
+    """Local clip in mm. Leave the outside edges open for glyph overhang."""
+    if node.shape_context:
+        offset = node.shape_context["offset_mm"]
+        pad = max(1., node.font_size_pt * 25.4 / 72 * node.line_height)
+        left = pad if offset < .0001 else 0.
+        right = pad if offset + node.w_mm >= node.shape_context["width_mm"] - .0001 else 0.
+        return -left, -pad, node.w_mm + left + right, pad * 3
+    if node.overflow == "clip" and node.w_mm and node.h_mm:
+        return 0., 0., node.w_mm, node.h_mm
+    return None
+
+
 def outlines(node):
     """Yield M/L/C/Z commands relative to the top left of the frame."""
     scale = node.font_size_pt / 128
     for i, text in enumerate(node.wrapped_lines or [node.content]):
-        ctx, line, _, pc = layout(node, text)
+        ctx, line, _, pc = layout(node, node.shape_context["text"] if node.shape_context else text)
         width = line.get_size()[0] / 1024 * scale
         gap = node.w_mm * 72 / 25.4 - width if node.w_mm else 0
         x = gap * {"right": 1, "center": .5}.get(node.text_align, 0)
+        if node.shape_context:
+            x -= node.shape_context["offset_mm"] * 72 / 25.4
         baseline = (i * node.line_height + .85) * node.font_size_pt
         y = baseline - line.get_baseline() / 1024 * scale
         pc.layout_path(ctx, line)
@@ -113,8 +128,8 @@ def raster(node, overlay, x, y, ppi, color):
     ctx = cairo.Context(surface)
     ctx.translate(x, y)
     ctx.scale(ppi / 72, ppi / 72)
-    if node.overflow == "clip" and node.w_mm and node.h_mm:
-        ctx.rectangle(0, 0, node.w_mm * 72 / 25.4, node.h_mm * 72 / 25.4)
+    if bounds := clip_bounds(node):
+        ctx.rectangle(*(v * 72 / 25.4 for v in bounds))
         ctx.clip()
     commands = dict(M=ctx.move_to, L=ctx.line_to, C=ctx.curve_to, Z=ctx.close_path)
     for op, points in outlines(node):

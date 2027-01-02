@@ -285,8 +285,7 @@ impl Tags {
                     format!("Unbalanced bidi controls on page {page} in {}", e.source).into(),
                 );
             }
-            if matches!(e.role.as_str(), "Link" | "TH")
-                && e.text.as_deref().unwrap_or_default().trim().is_empty()
+            if matches!(e.role.as_str(), "Link" | "TH") && !e.text.as_deref().is_some_and(readable)
             {
                 return Err(
                     format!("Empty {} label on page {page} in {}", e.role, e.source).into(),
@@ -303,7 +302,7 @@ impl Tags {
             }
             last = e.rank;
             if let Some(level) = e.role.strip_prefix('H').and_then(|s| s.parse::<u8>().ok()) {
-                if level > *heading + 1 || e.text.as_deref().unwrap_or_default().trim().is_empty() {
+                if level > *heading + 1 || !e.text.as_deref().is_some_and(readable) {
                     return Err(format!(
                         "Empty or skipped H{level} in reading order on page {page} in {}",
                         e.source
@@ -476,6 +475,11 @@ fn rtl_language(lang: &str) -> bool {
     }
 }
 
+fn readable(text: &str) -> bool {
+    text.chars().any(|c|!c.is_whitespace()&&!c.is_control()&&!matches!(c,
+        '\u{ad}'|'\u{61c}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'))
+}
+
 fn balanced(text: &str) -> bool {
     let mut stack = Vec::new();
     for c in text.chars() {
@@ -498,7 +502,7 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         || primary.eq_ignore_ascii_case("und")
         || parts
             .any(|p| p.is_empty() || p.len() > 8 || !p.bytes().all(|b| b.is_ascii_alphanumeric()))
-        || title.trim().is_empty()
+        || !readable(title)
         || title.chars().any(char::is_control)
     {
         return Err("Expected a language tag and nonempty title".into());
@@ -608,6 +612,30 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         let mut forms = vec![];
         let mut stream = Content::new();
         for (k, paint) in paints.into_iter().enumerate() {
+            if ua {
+                if paint.data["alt"]
+                    .as_str()
+                    .is_some_and(|alt| !alt.is_empty() && !readable(alt))
+                {
+                    return Err(format!(
+                        "Empty figure description on page {} in {}",
+                        i + 1,
+                        paint.data["id"]
+                    )
+                    .into());
+                }
+                if paint.inline.is_some()
+                    && paint.data["reading_text"].as_str().map(str::trim)
+                        != paint.data["text"]["content"].as_str().map(str::trim)
+                {
+                    return Err(format!(
+                        "Inline replacement text differs from content on page {} in {}",
+                        i + 1,
+                        paint.data["id"]
+                    )
+                    .into());
+                }
+            }
             if ua && missing_glyphs(paint.data) {
                 return Err(
                     format!("Missing glyphs on page {} in {}", i + 1, paint.data["id"]).into(),
@@ -681,7 +709,7 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
         }
         tags.order(ua, i + 1, &mut previous_heading)?;
         for e in tags.elements {
-            meaningful |= e.text.as_ref().is_some_and(|s| !s.trim().is_empty());
+            meaningful |= e.text.as_deref().is_some_and(readable);
             e.write(&mut pdf, pg);
         }
         parents.push(tags.parents);

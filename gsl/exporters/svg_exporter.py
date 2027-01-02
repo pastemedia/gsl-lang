@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .image_layout import svg_aspect_ratio
-from ..typography import shaped, outlines
+from ..typography import shaped, outlines, clip_bounds
 
 from .image_render import has_image_filters, image_path, render_image
 
@@ -169,11 +169,12 @@ def _render_node_svg(node: GIRNode, base_dir: str, indent: str = "    ") -> List
         ls_attr = f' letter-spacing="{Length.from_value(node.letter_spacing_pt, "pt").mm:.4f}"' if abs(node.letter_spacing_pt) > 1e-4 else ""
         td_attr = f' text-decoration="{escape(node.text_decoration)}"' if node.text_decoration != "none" else ""
         clip_attr = ""
-        if node.overflow == "clip" and node.w_mm > 0 and node.h_mm > 0:
+        if bounds := clip_bounds(node):
+            dx, dy, cw, ch = bounds
             cid = f"clip_{node.id}"
             lines.append(
-                f'{indent}<clipPath id="{escape(cid)}"><rect x="{node.x_mm:.4f}" y="{node.y_mm:.4f}" '
-                f'width="{node.w_mm:.4f}" height="{node.h_mm:.4f}" /></clipPath>'
+                f'{indent}<clipPath id="{escape(cid)}"><rect x="{node.x_mm+dx:.4f}" y="{node.y_mm+dy:.4f}" '
+                f'width="{cw:.4f}" height="{ch:.4f}" /></clipPath>'
             )
             clip_attr = f' clip-path="url(#{escape(cid)})"'
         if shaped(node):

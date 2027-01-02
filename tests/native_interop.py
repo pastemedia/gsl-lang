@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 from PIL import Image, ImageChops
 from pypdf import PdfReader
 
+from gsl.diagnostics import GSLError
 from gsl.exporters.pdf_exporter import export_pdf
 from gsl.exporters.raster_exporter import render_raster
 from gsl.gir import GIRDocument
@@ -34,6 +35,132 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_contextual_spans(self):
+        src = ROOT / "examples/adaptive/context.gsl"
+        project = GSLProject.open(src)
+        for doc in [project.compile(True), GIRDocument.from_json(native("gir", src))]:
+            welcome, office, train = doc.pages[0].layers[0].nodes
+            for frame, word in [(welcome, "مرحبا"), (office, "office")]:
+                parts = frame.children
+                self.assertEqual("".join(c.content for c in parts), word)
+                self.assertTrue(all(c.shape_context["text"] == word for c in parts))
+                self.assertAlmostEqual(sum(c.w_mm for c in parts), parts[0].shape_context["width_mm"], places=4)
+                origins = [c.x_mm - c.shape_context["offset_mm"] for c in parts]
+                self.assertLess(max(origins) - min(origins), .001)
+            self.assertGreater(train.children[-1].y_mm, 0)
+            for prev, curr in zip(train.children, train.children[1:]):
+                if curr.y_mm > prev.y_mm:
+                    self.assertNotIn(curr.content[0], "、。")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "context.pdf"
+            validator = os.environ.get("GSL_VERAPDF")
+            flags = ["--pdf-ua", "--ua-validator", validator] if validator else ["--tagged"]
+            for engine in ("rust", "python"):
+                if engine == "rust":
+                    native("pdf", src, *flags, "--language", "ar", "--out", str(out))
+                else:
+                    project.export_pdf(out, language="ar", tagged=True, pdf_ua=bool(validator),
+                                       ua_validator=validator or "verapdf")
+                doc = PdfReader(out).trailer["/Root"]["/StructTreeRoot"]["/K"]
+                if isinstance(doc, list):
+                    doc = doc[0].get_object()
+                paragraphs = doc["/K"][0].get_object()["/K"]
+                texts = ["".join(s.get_object()["/ActualText"] for s in para.get_object()["/K"])
+                         for para in paragraphs]
+                self.assertEqual(texts, ["مرحبا", "office", "東京駅から京都駅まで、新幹線で行きます。"])
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler required for PDF rendering")
+    def test_contextual_gir_rendering(self):
+        # Changing only a style boundary must leave the silhouette intact,
+        # including when the other engine imports the composed fragments.
+        def ink(image):
+            return sum(i * count for i, count in enumerate(image.histogram()))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "proof.gsl"
+            gir = src.with_suffix(".gir")
+            pdf = src.with_suffix(".pdf")
+            controls = {}
+            for split in (False, True):
+                frames = []
+                for name, word, cuts, y in [("ar", "مرحبا", (2, 4), 5), ("en", "office", (2,), 25)]:
+                    ends = (*cuts, len(word)) if split else (len(word),)
+                    spans = "".join(f'span {name}{i} {{content:"{word[i:j]}";}}'
+                                    for i, j in zip((0, *ends), ends))
+                    frames.append(f'text {name} {{at:5mm {y}mm; size:80mm 20mm; '
+                                  f'font-family:"DejaVu Sans"; font-size:28pt; {spans} }}')
+                src.write_text('@version 0.8; document proof { size:90mm 50mm; page p {'
+                               + "".join(frames) + '}}')
+                for producer, data in [("rust", native("gir", src)), ("python", GSLProject.open(src).gir.to_json())]:
+                    gir.write_text(data)
+                    for renderer in ("rust", "python"):
+                        if renderer == "rust":
+                            native("pdf", gir, "--tagged", "--language", "ar", "--out", str(pdf))
+                        else:
+                            export_pdf(GIRDocument.from_json(data), pdf, tagged=True, language="ar")
+                        raw = subprocess.check_output(["pdftoppm", "-r", "144", "-singlefile", "-gray", str(pdf)])
+                        image = ImageChops.invert(Image.open(BytesIO(raw)))
+                        key = producer, renderer
+                        if not split:
+                            controls[key] = image
+                        else:
+                            for top, bottom in [(0, image.height // 2), (image.height // 2, image.height)]:
+                                box = (0, top, image.width, bottom)
+                                control = controls[key].crop(box)
+                                delta = ImageChops.difference(control, image.crop(box))
+                                self.assertLess(ink(delta), ink(control) * .05, key)
+
+    def test_contextual_direction_change_is_not_a_wrap_point(self):
+        source = '''@version 0.8; document d { size:100mm 60mm; page p {
+            text label {size:27mm 45mm; font-family:"DejaVu Sans"; font-size:14pt;
+                span a {content:"Start GSLمر";} span b {content:"حبا";} }
+        }}'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "mixed.gsl"
+            src.write_text(source)
+            for doc in [GSLProject.open(src).compile(True), GIRDocument.from_json(native("gir", src))]:
+                start, latin, first, last = doc.pages[0].layers[0].nodes[0].children
+                self.assertGreater(latin.y_mm, start.y_mm)
+                self.assertEqual(latin.y_mm, first.y_mm)
+                self.assertEqual(first.y_mm, last.y_mm)
+                self.assertLess(latin.x_mm, last.x_mm)
+                self.assertLess(last.x_mm, first.x_mm)
+                self.assertEqual(first.shape_context["text"], "مرحبا")
+                self.assertIsNone(latin.shape_context)
+
+    def test_contextual_import_and_replacement_checks(self):
+        doc = GSLProject.open(ROOT / "examples/adaptive/context.gsl").compile(True)
+        part = doc.pages[0].layers[0].nodes[0].children[0]
+        part.reading_text = "Other text"
+        with tempfile.TemporaryDirectory() as tmp:
+            gir, out = Path(tmp) / "proof.gir", Path(tmp) / "proof.pdf"
+            for error in ("Inline replacement text differs", "Invalid shape context"):
+                if error == "Invalid shape context":
+                    part.reading_text = part.content
+                    part.shape_context["text"] = "unrelated"
+                gir.write_text(doc.to_json())
+                with self.assertRaisesRegex(GSLError, error):
+                    export_pdf(GIRDocument.from_json(gir.read_text()), out, tagged=True,
+                               language="ar", pdf_ua=True, ua_validator="missing-checker")
+                result = subprocess.run(["cargo", "run", "--quiet", "--locked", "-p", "gsl-cli", "--",
+                    "pdf", str(gir), "--pdf-ua", "--language", "ar", "--ua-validator", "missing-checker",
+                    "--out", str(out)], cwd=ROOT / "rust-core", capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(out.exists())
+
+    def test_combining_mark_belongs_to_base_span(self):
+        source = '''@version 0.8; document d { size:100mm 60mm; page p {
+            text label {size:80mm 30mm; span a {content:"Cafe";}
+                span b {content:"\u0301 noir"; fill:#884422;} }
+        }}'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "accent.gsl"
+            src.write_text(source)
+            for doc in [GSLProject.open(src).compile(True), GIRDocument.from_json(native("gir", src))]:
+                first, second = doc.pages[0].layers[0].nodes[0].children
+                self.assertEqual((first.content, second.content), ("Cafe\u0301", "noir"))
+
     def test_style_boundary_is_not_a_word_break(self):
         source = '''@version 0.8; document d { size:100mm 60mm; page p {
           text label {size:25mm 40mm; font-size:12pt; font-family:"DejaVu Sans";
@@ -157,6 +284,8 @@ class NativeInterop(unittest.TestCase):
                 (book, "Learn about wetland conservation", " ", "Empty Link"),
                 (book, "Site | Observations", " | Observations", "Empty TH"),
                 (src, "Our multilingual", "\u2067Our multilingual", "Unbalanced bidi controls"),
+                (book, "Learn about wetland conservation", "\u200b", "Empty Link"),
+                (book, "A round tidal pool", "\u200b", "Empty figure description"),
                 (src, "en-GB", "und", "Undetermined text language"),
             ]:
                 bad.write_text(fixture.read_text().replace(old, new))
