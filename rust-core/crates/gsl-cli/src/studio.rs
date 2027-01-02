@@ -1,5 +1,6 @@
 //! Loopback-only editor. Project files are read once and changes stay in the browser.
 mod edits;
+mod outline;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -68,8 +69,8 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         Some(v) => v.as_u64().ok_or("Expected zero-based page index")? as usize,
     };
     // Creating a heading can add a contents page before the edited page.
-    let index = match (patch, payload["page_id"].as_str()) {
-        (true, Some(id)) => doc
+    let index = match payload["page_id"].as_str() {
+        Some(id) => doc
             .pages
             .iter()
             .position(|page| page.id == id)
@@ -115,6 +116,9 @@ fn compile(payload: &Value, patch: bool, root: Option<&Path>) -> Result<Value, S
         result["inserted"] = json!(inserted.as_ref().map(|(_, id, _)| id));
         result["source"] = json!(source)
     } else {
+        if time == 0. && variant.is_none() {
+            result["blocks"] = outline::blocks(source, &page.id)?;
+        }
         result["canInsert"] =
             json!(time == 0. && variant.is_none() && pages.contains_key(&page.id));
         result["fieldFrames"] = json!(positions
@@ -156,7 +160,7 @@ struct Studio<'a> {
     host: String,
     root: Option<&'a Path>,
     html: String,
-    script: &'a str,
+    script: String,
     config: String,
 }
 impl Studio<'_> {
@@ -171,7 +175,7 @@ impl Studio<'_> {
                 return send(req, 200, "text/html; charset=utf-8", &self.html)
             }
             (&Method::Get, "/studio.js") => {
-                return send(req, 200, "text/javascript; charset=utf-8", self.script)
+                return send(req, 200, "text/javascript; charset=utf-8", &self.script)
             }
             (&Method::Get, "/api/studio") => {
                 return send(req, 200, "application/json", &self.config)
@@ -267,7 +271,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
         host: server.server_addr().to_string(),
         root: input.as_deref().and_then(Path::parent),
         html,
-        script,
+        script: script.replace("/* ADVANCED_STUDIO */", include_str!("studio/advanced.js")),
         config: json!({"examples":examples,"initial":if input.is_some(){"Project"}else{"Poster"}})
             .to_string(),
     };

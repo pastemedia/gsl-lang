@@ -296,8 +296,7 @@
     "locked": {
       "type": "boolean",
       "applies_to": [
-        "layer",
-        "group"
+        "layer", "group", "rect", "circle", "ellipse", "line", "path", "text", "image"
       ],
       "inherited": false,
       "default": false,

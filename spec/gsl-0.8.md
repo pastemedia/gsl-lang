@@ -240,6 +240,21 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 Changes stay in the browser. Use **Undo** and **Redo** during editing, **Download .gsl** to keep the source, and **Export SVG** for the current page and time. **Preflight** and **Export PDF** use all pages at the selected variant and time. The Studio PDF button enforces all preflight errors. Reloading discards edits. The server reads the initial source once and never writes back to the project. Requests are limited to 5 MiB.
 
+### Arrange and edit artwork
+
+In the native Studio preview, select an object and Shift-click its siblings, or use **Add to selection** before choosing another entry in **Layers**. The blue outlines show the selection.
+
+- **Edit** offers duplicate, copy, paste, delete, group, ungroup, forward, backward, visibility and locking. Copy uses a Studio-local clipboard. Copies keep the original coordinates and get fresh IDs. Paste into the selected object's parent or deselect and paste onto an authored page. The editor updates copied internal page, title, story and hyperlink targets. Review expressions that explicitly refer to the original objects.
+- Group consecutive siblings to preserve stacking order. Ungroup plain groups without styling or layout. A moved group needs movable children to preserve their positions. Use the separate layer menu to order, lock and show or hide explicit layers. A lock protects visual edits, and can be removed through the same menu.
+- **Arrange** aligns two or more rectangular frames to their combined bounds. Space X and Space Y equalize gaps across at least three frames. These operations use unrotated frames with literal positions in the same parent. Drag a selection together or nudge it with arrows (1 mm) or Shift and arrows (10 mm).
+- **Smart guides** snap a drag to the page or another top-level object's edges and centers within 1.5 mm. **Rulers** overlays millimetre ticks. Both are preview-only. Zoom relative to 96 CSS pixels per inch and use **Pan** or the middle mouse button to scroll.
+- Double-click text to edit it on the canvas. Enter or leaving the editor commits the change. Shift+Enter inserts a line break and Escape cancels. Select **More options** for automatic pagination or a link to another named text frame, including widow and orphan limits. Use an empty destination. The compiler checks the story before committing.
+- **+ Artwork** adds a circle, ellipse, line, SVG path or image. Place images with paths relative to the opened project. **More options** on an image controls fit, crop anchor, brightness, contrast, grayscale, blur and corner radius. For a shape, choose solid paint or a two-color RGB linear or radial gradient. Paths use SVG path data, lines use endpoint coordinates and circles use a radius.
+- With focus outside a text field or selector, use Ctrl or Command with C, V, D, G and Z for copy, paste, duplicate, group and undo. Add Shift to G or Z for ungroup or redo. Delete removes the selection. Escape deselects.
+
+Edits are checked against the current source and compiled before they enter undo history. Generated pages, variants and animation samples remain read-only. Changes stay in the browser until you download the document. To exercise the workflows after building the CLI, run `python tests/studio_browser.py` with Playwright and Chromium installed.
+
+
 ### Python Studio
 
 Run `gsl studio` for the reference compiler, formatting, design generation and critique. Type a variant name and press Enter or leave the field, or scrub the preview time. Drag editable, explicitly positioned objects on the default artboard at time zero. Dragging submits a revision-checked patch and recompiles the updated source. Managed positions, generated fragments and generated instance IDs should be edited through their source declarations. The standalone offline preview retains the legacy parser.

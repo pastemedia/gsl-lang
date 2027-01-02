@@ -91,6 +91,7 @@
     min-height: 0;
   }
   .pane {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -192,6 +193,18 @@
   #artboardControls { flex-wrap: wrap; gap: 6px; }
   .rust #btnFormat, .rust .toggle, .rust #aiTools,
   .rust [data-view="critique"], [hidden] { display: none !important; }
+  #tools { display:flex; gap:6px; flex-wrap:wrap; align-items:center; width:100%; }
+  #tools button[aria-pressed=true] { background:#075985;color:white; }
+  #tools #smart, #tools #rulers { width:auto; }
+  #tools output, #studioOptions output { color:#fb923c; }
+  #studioOptions { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; width:min(420px,90vw); }
+  #studioOptions::backdrop { background:#02061799; }
+  #studioOptions label { display:grid; grid-template-columns:1fr 1.4fr; gap:10px; margin-bottom:12px; align-items:center; }
+  #studioOptions input, #studioOptions textarea, #studioOptions select { width:100%; min-width:0; padding:6px; }
+  #studioOptions footer { text-align:right; margin-top:12px; }
+  .preview-wrap.zoomed { display:block; }
+  .zoomed .canvas-frame { width:max-content; margin:auto; max-width:none; max-height:none; }
+  .zoomed .canvas-frame svg { max-width:none; max-height:none; }
   #objectPanel { max-height:38vh; overflow:auto; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); font-size:12px; }
   #objectPanel input { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; width:82px; padding:6px; }
   #objectList { max-width:180px; }
@@ -1310,6 +1323,7 @@ async function compileViaServerOrOffline(pageIndex = Number(pageInput.value)) {
           lastSvg = j.svg;
           canvasFrame.innerHTML = lastSvg;
           if (nativeStudio) {
+            advanced.load(j,pages);
             configurePublishing(j, pages);
             listObjects(page, j.resizable, j.typography, j.literals);
           }
@@ -1647,6 +1661,7 @@ function inspectObject(id) {
   document.getElementById("objectSize").textContent = frame && locked && objectW.disabled && !canStyle ? "Read only" : "";
   canvasFrame.querySelectorAll("[id]").forEach(el => el.classList.toggle("inspected", !!id && el.id === id));
   if (topLevel.has(id) && !objectW.disabled) resizeHandle(frame);
+  if(nativeStudio) advanced.select(id);
 }
 alignPage.onchange = () => {
   const key = alignPage.value;
@@ -1674,7 +1689,7 @@ function listObjects(page, sizes, typography, literals) {
         const rgb = paint => paint?.space === "rgb" ? "#" + paint.channels.map(c => Math.round(c).toString(16).padStart(2,"0")).join("") : null;
         const fill = rgb(node.fill) || "#000000";
         const stroke = rgb(node.stroke);
-        objectStyles.set(node.id,{ text:node.text, fill, stroke, "stroke-width":node.stroke_width_mm, radius:node.radius_mm, opacity:node.opacity, rotate:node.rotate_deg, ...literals?.[node.id] });
+        objectStyles.set(node.id,{ image:node.image, gradient:node.fill_gradient, text:node.text, fill, stroke, "stroke-width":node.stroke_width_mm, radius:node.radius_mm, opacity:node.opacity, rotate:node.rotate_deg, ...literals?.[node.id] });
       }
       if (node.id) group.append(new Option(prefix + node.id, node.id));
       for (const child of node.children || []) add(child, prefix + "↳ ");
@@ -1685,7 +1700,7 @@ function listObjects(page, sizes, typography, literals) {
   objectPanel.hidden = !document.querySelector('[data-view="preview"].active');
   inspectObject(framePositions.has(previous) ? previous : "");
 }
-objectList.onchange = () => inspectObject(objectList.value);
+objectList.onchange = () => advanced.pick(objectList.value);
 objectPanel.onsubmit = event => {
   event.preventDefault();
   const id = objectList.value;
@@ -1773,7 +1788,7 @@ function attachCanvasDrag() {
       const start = clientToSvgMm(evt, el);
       const frame = framePositions.get(id);
       if (!frame || renderedSource !== editor.value) return;
-      if (nativeStudio) inspectObject(id);
+      if (nativeStudio && !advanced.keep(id)) inspectObject(id);
       const bx = frame.x_mm, by = frame.y_mm;
       dragState = { request: previewRequest, source: editor.value, revision: renderedRevision, id, el, transform: el.getAttribute("transform") || "",
                     startX: start.x, startY: start.y, origX: bx, origY: by, curX: bx, curY: by };
@@ -1789,11 +1804,13 @@ function attachCanvasDrag() {
       dragState.moved = true;
       dragState.curX = snapMm(dragState.origX + dx);
       dragState.curY = snapMm(dragState.origY + dy);
+      if(nativeStudio) advanced.smart(dragState);
       el.setAttribute("transform", `translate(${dragState.curX - dragState.origX}, ${dragState.curY - dragState.origY}) ${dragState.transform}`);
       statusText.textContent = `Moving '${dragState.id}' -> ${dragState.curX.toFixed(1)}mm ${dragState.curY.toFixed(1)}mm`;
     });
     el.addEventListener("pointercancel", () => {
       if (dragState?.el !== el) return;
+      if(nativeStudio) advanced.guidesOff();
       el.setAttribute("transform", dragState.transform);
       el.style.cursor = "grab";
       dragState = null;
@@ -1804,7 +1821,9 @@ function attachCanvasDrag() {
       dragState = null;
       el.style.cursor = "grab";
       el.setAttribute("transform", st.transform);
+      if(nativeStudio) advanced.guidesOff();
       if (Math.abs(st.curX - st.origX) < 0.25 && Math.abs(st.curY - st.origY) < 0.25) return;
+      if(nativeStudio && advanced.moved(st)) return;
       await editFrame(st, {at:[st.curX, st.curY]});
     });
   });
@@ -1829,6 +1848,7 @@ document.getElementById("btnDownloadGsl").addEventListener("click", () => {
   a.click();
 });
 
+/* ADVANCED_STUDIO */
 async function startStudio() {
   let initial = "poster";
   if (nativeStudio) {

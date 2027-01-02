@@ -1,0 +1,774 @@
+// The server indexes the original source. All ranges below refer to one compiled revision.
+const advanced = (() => {
+  const byId = (id) => document.getElementById(id);
+  const wrap = byId("previewWrap");
+  const bar = document.createElement("div");
+  bar.id = "tools";
+  objectPanel.prepend(bar);
+  bar.innerHTML = `
+    <select id="addShape" aria-label="Insert artwork"><option value="">+ Artwork</option>
+      <option>circle</option><option>ellipse</option><option>line</option><option>path</option><option>image</option></select>
+    <select id="editAction" aria-label="Edit selection"><option value="">Edit</option>
+      <option>Duplicate</option><option>Copy</option><option>Paste</option><option>Delete</option>
+      <option>Group</option><option>Ungroup</option><option>Forward</option><option>Backward</option>
+      <option>Hide / show</option><option>Lock / unlock</option></select>
+    <select id="arrange" aria-label="Arrange selection"><option value="">Arrange</option>
+      <option>Left</option><option>Center X</option><option>Right</option><option>Top</option>
+      <option>Center Y</option><option>Bottom</option><option>Space X</option><option>Space Y</option></select>
+    <button type="button" id="selectMore">Add to selection</button><span id="picked"></span>
+    <label><input type="checkbox" id="smart"> Smart guides</label>
+    <label><input type="checkbox" id="rulers"> Rulers</label>
+    <select id="zoom" aria-label="Zoom"><option value="0">Fit</option><option value=".5">50%</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option><option value="4">400%</option></select>
+    <button id="pan" type="button" aria-pressed="false">Pan</button>
+    <select id="layerPick" aria-label="Source layer"></select>
+    <select id="layerAction" aria-label="Layer action"><option value="">Layer</option><option>Forward</option><option>Backward</option><option>Hide / show</option><option>Lock / unlock</option></select>
+    <button type="button" id="properties">More options</button>
+    <output id="toolMessage" role="status"></output>`;
+  const message = (text) => (byId("toolMessage").textContent = text);
+  let blocks = [],
+    index = new Map(),
+    selected = [],
+    clipboard = null,
+    pageId,
+    source,
+    busy = false,
+    adding = false;
+  const raw = (b, k, s = source) => (b.props[k] ? s.slice(b.props[k][1], b.props[k][2]) : "");
+  const nodeText = (b) => source.slice(b.start, b.end);
+  const parent = (b) => blocks[b.parent];
+  const locked = (b) => !!b && (raw(b, "locked") === "true" || locked(parent(b)));
+  const children = (b) => blocks.filter((n) => parent(n) === b);
+  const roots = () =>
+    selected
+      .map((id) => index.get(id))
+      .filter(Boolean)
+      .sort((a, b) => a.start - b.start);
+  const num = (v) => Number(v.toFixed(4));
+  const mm = (...vals) => vals.map((v) => num(v) + "mm").join(" ");
+  function requireThat(ok, why) {
+    if (!ok) throw Error(why);
+  }
+  function quote(s) {
+    requireThat(!s.includes('"') && !s.includes("\0"), "Use text without double quotes.");
+    return '"' + s + '"';
+  }
+  function prop(b, key, val) {
+    const p = b.props[key];
+    if (val === null) return p ? [p[0], p[3], ""] : [b.open, b.open, ""];
+    return p ? [p[1], p[2], val] : [b.open, b.open, " " + key + ": " + val + ";"];
+  }
+  function replace(s, edits, offset = 0) {
+    let last = s.length + offset;
+    for (const [a, b, text] of edits.sort((x, y) => y[0] - x[0] || y[1] - x[1])) {
+      requireThat(a >= offset && b <= last, "Overlapping edits. Select siblings.");
+      s = s.slice(0, a - offset) + text + s.slice(b - offset);
+      last = a;
+    }
+    return s;
+  }
+  async function commit(edits, ids = selected) {
+    requireThat(
+      !busy && source === editor.value && renderedSource === source,
+      "Wait for the current preview.",
+    );
+    const candidate = replace(source, edits);
+    if (candidate === source) return;
+    const revision = previewRequest;
+    busy = true;
+    try {
+      const res = await fetch("/api/compile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: candidate, page_id: pageId }),
+      });
+      const j = await res.json();
+      if (revision !== previewRequest || editor.value !== source) return;
+      requireThat(j.ok, j.error || "Invalid document");
+      editor.value = candidate;
+      pushHistory(candidate);
+      await compileViaServerOrOffline(j.page);
+      if (editor.value === candidate && renderedSource === candidate) choose(ids);
+    } finally {
+      busy = false;
+    }
+  }
+  function run(fn) {
+    message("");
+    Promise.resolve()
+      .then(fn)
+      .catch((e) => message(e.message));
+  }
+  function unique(prefix, used) {
+    let n = 1;
+    while (used.has(prefix + "_" + n)) n++;
+    const name = prefix + "_" + n;
+    used.add(name);
+    return name;
+  }
+  const names = () => new Set(source.match(/[\w-]+/g) || []);
+  function choose(ids) {
+    const list = ids.filter((id) => framePositions.has(id));
+    inspectObject(list.at(-1) || "");
+    selected = list;
+    paintSelection();
+  }
+  function paintSelection() {
+    byId("picked").textContent = selected.length > 1 ? selected.length + " selected" : "";
+    canvasFrame
+      .querySelectorAll("[id]")
+      .forEach((el) => el.classList.toggle("inspected", selected.includes(el.id)));
+    if (selected.length > 1) canvasFrame.querySelectorAll(".frameTool").forEach((el) => el.remove());
+  }
+  function toggle(id) {
+    adding = false;
+    byId("selectMore").setAttribute("aria-pressed", "false");
+    choose(selected.includes(id) ? selected.filter((v) => v !== id) : [...selected, id]);
+  }
+  function select(id) {
+    selected = id ? [id] : [];
+    byId("picked").textContent = "";
+    const b = index.get(id);
+    const isLocked = locked(b);
+    byId("properties").disabled = !b || isLocked;
+    if (isLocked) {
+      objectPanel
+        .querySelectorAll("#paintPanel input,#typePanel input,#typePanel textarea,#typePanel select")
+        .forEach((e) => (e.disabled = true));
+      byId("moveObject").disabled = true;
+      byId("objectSize").textContent = "Locked";
+    }
+  }
+  byId("selectMore").onclick = () => {
+    adding = !adding;
+    byId("selectMore").setAttribute("aria-pressed", String(adding));
+    message(adding ? "Choose another object in Layers or on the canvas." : "");
+  };
+  function selection() {
+    const items = roots();
+    requireThat(items.length && items.length === selected.length, "Select authored objects.");
+    requireThat(
+      items.every((b) => b.parent === items[0].parent),
+      "Select siblings in one layer.",
+    );
+    return items;
+  }
+  function snapshot(items) {
+    return items.map((b) => ({
+      text: nodeText(b),
+      start: b.start,
+      parts: blocks.filter((n) => n.start >= b.start && n.end <= b.end),
+    }));
+  }
+  function paste(data, target) {
+    requireThat(data && target && !locked(target), "Copy objects and select an unlocked destination.");
+    const used = names(),
+      remap = new Map();
+    for (const item of data) for (const b of item.parts) if (b.id) remap.set(b.id, unique(b.kind, used));
+    const copies = data.map((item) => {
+      const edits = [];
+      for (const b of item.parts) {
+        if (b.id) edits.push([b.name, b.nameEnd, remap.get(b.id)]);
+        for (const [key, p] of Object.entries(b.props)) {
+          const value = item.text.slice(p[1] - item.start, p[2] - item.start);
+          if (["next-frame", "page-ref", "title-ref"].includes(key) && remap.has(value))
+            edits.push([p[1], p[2], remap.get(value)]);
+          if (key === "href" && value.startsWith('"#') && remap.has(value.slice(2, -1)))
+            edits.push([p[1], p[2], quote("#" + remap.get(value.slice(2, -1)))]);
+        }
+      }
+      return replace(item.text, edits, item.start);
+    });
+    const at = target.end - 1;
+    return commit(
+      [[at, at, "\n    " + copies.join("\n    ") + "\n"]],
+      data.map((item) => remap.get(item.parts[0].id)),
+    );
+  }
+  function action(cmd, layer = false) {
+    if (cmd === "Paste") return paste(clipboard, parent(roots()[0] || {}) || blocks[0]);
+    const items = layer ? [index.get(byId("layerPick").value)] : selection();
+    const first = items[0];
+    requireThat(first, "Choose an explicit layer.");
+    if (cmd === "Copy") {
+      clipboard = snapshot(items);
+      message("Copied to Studio clipboard.");
+      return;
+    }
+    requireThat(
+      items.every((b) => !locked(parent(b)) && (cmd === "Lock / unlock" || !locked(b))),
+      "Unlock the object or layer first.",
+    );
+    if (cmd === "Duplicate") return paste(snapshot(items), parent(first));
+    if (cmd === "Delete")
+      return commit(
+        items.map((b) => [b.start, b.end, ""]),
+        [],
+      );
+    if (cmd === "Lock / unlock" || cmd === "Hide / show") {
+      const key = cmd.startsWith("Lock") ? "locked" : "visible";
+      return commit(
+        items.map((b) => prop(b, key, String(key === "visible" ? raw(b, key) === "false" : !locked(b)))),
+      );
+    }
+    const siblings = children(parent(first)).filter((b) => (b.kind === "layer") === layer);
+    const start = siblings.indexOf(first);
+    requireThat(
+      items.every((b, i) => siblings[start + i] === b),
+      "Select consecutive siblings.",
+    );
+    if (cmd === "Group") {
+      requireThat(items.length >= 2, "Select at least two objects.");
+      const id = unique("group", names());
+      return commit(
+        [
+          [first.start, first.start, "group " + id + " { at: 0mm 0mm;\n"],
+          [items.at(-1).end, items.at(-1).end, "\n}"],
+        ],
+        [id],
+      );
+    }
+    if (cmd === "Ungroup") {
+      requireThat(
+        items.length === 1 && first.kind === "group" && Object.keys(first.props).every((k) => k === "at"),
+        "Choose a plain group without effects.",
+      );
+      const inside = children(first),
+        offset = framePositions.get(first.id);
+      const edits = [
+        [first.start, first.open, ""],
+        [first.end - 1, first.end, ""],
+      ];
+      if (first.props.at) {
+        requireThat(editable.has(first.id), "Group placement is computed.");
+        edits.push(prop(first, "at", null));
+        if (offset.x_mm || offset.y_mm)
+          for (const b of inside) edits.push(...translate(b, offset.x_mm, offset.y_mm));
+      }
+      return commit(
+        edits,
+        inside.map((b) => b.id),
+      );
+    }
+    const forward = cmd === "Forward",
+      other = siblings[forward ? start + items.length : start - 1];
+    requireThat(other && !locked(other), "No unlocked neighbor in that direction.");
+    const end = items.at(-1).end;
+    return commit([
+      [first.start, end, nodeText(other)],
+      [other.start, other.end, source.slice(first.start, end)],
+    ]);
+  }
+  function translate(b, dx, dy) {
+    requireThat(editable.has(b.id) && !locked(b), "Select movable objects with literal coordinates.");
+    const f = framePositions.get(b.id);
+    const edits = [prop(b, "at", mm(f.x_mm + dx, f.y_mm + dy))];
+    if (b.kind === "line") {
+      const to = raw(b, "to").trim().split(/\s+/);
+      requireThat(to.length === 2 && to.every((v) => /^-?[\d.]+mm$/.test(v)), "Line endpoints must use mm.");
+      edits.push(prop(b, "to", mm(parseFloat(to[0]) + dx, parseFloat(to[1]) + dy)));
+    }
+    return edits;
+  }
+  function arrange(cmd) {
+    const horizontal = ["Left", "Right", "Center X", "Space X"].includes(cmd);
+    const items = selection()
+      .map((b) => {
+        const f = framePositions.get(b.id),
+          pos = horizontal ? f.x_mm : f.y_mm,
+          size = horizontal ? f.w_mm : f.h_mm;
+        requireThat(size > 0 && !["path", "circle", "line"].includes(b.kind), "Arrange rectangular frames.");
+        return { b, pos, size };
+      })
+      .sort((a, b) => a.pos - b.pos);
+    const space = cmd.startsWith("Space");
+    requireThat(
+      items.length >= (space ? 3 : 2),
+      space ? "Select three or more frames." : "Select two or more frames.",
+    );
+    const min = items[0].pos,
+      max = Math.max(...items.map((i) => i.pos + i.size));
+    const gap = (max - min - items.reduce((s, i) => s + i.size, 0)) / (items.length - 1);
+    let cursor = min;
+    return commit(
+      items.flatMap(({ b, pos, size }) => {
+        const target = space
+          ? cursor
+          : cmd.startsWith("Center")
+            ? (min + max - size) / 2
+            : ["Right", "Bottom"].includes(cmd)
+              ? max - size
+              : min;
+        cursor += gap + size;
+        return translate(b, horizontal ? target - pos : 0, horizontal ? 0 : target - pos);
+      }),
+    );
+  }
+  function menu(id, fn) {
+    const el = byId(id);
+    el.onchange = () => {
+      const cmd = el.value;
+      el.value = "";
+      if (cmd) run(() => fn(cmd));
+    };
+  }
+  menu("editAction", (cmd) => action(cmd));
+  menu("layerAction", (cmd) => action(cmd, true));
+  menu("arrange", arrange);
+  const dialog = document.createElement("dialog");
+  dialog.id = "studioOptions";
+  dialog.innerHTML =
+    '<form><h3></h3><section></section><output role="alert"></output><footer><button type="button">Cancel</button> <button class="primary">Apply</button></footer></form>';
+  document.body.append(dialog);
+  dialog.querySelector("button").onclick = () => dialog.close();
+  function options(title, fields, save) {
+    dialog.querySelector("h3").textContent = title;
+    const body = dialog.querySelector("section"),
+      error = dialog.querySelector("output");
+    body.replaceChildren();
+    error.textContent = "";
+    const controls = {};
+    for (const [key, label, type, value, min, max] of fields) {
+      const row = document.createElement("label");
+      row.textContent = label;
+      const el = document.createElement(
+        Array.isArray(type) ? "select" : type === "textarea" ? "textarea" : "input",
+      );
+      if (Array.isArray(type)) type.forEach((v) => el.add(new Option(v || "None", v)));
+      else if (type !== "textarea") el.type = type;
+      if (type === "number") {
+        el.min = min;
+        el.max = max;
+        el.step = "any";
+        el.required = true;
+      }
+      el.name = key;
+      el.value = value;
+      controls[key] = el;
+      row.append(el);
+      body.append(row);
+    }
+    dialog.querySelector("form").onsubmit = async (e) => {
+      e.preventDefault();
+      const values = Object.fromEntries(Object.entries(controls).map(([k, v]) => [k, v.value]));
+      try {
+        await save(values);
+        dialog.close();
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    };
+    dialog.showModal();
+    body.querySelector("textarea,input,select")?.focus();
+  }
+  const pathField = ["d", "SVG path", "textarea", "M 0 20 Q 12 0 24 20 L 0 20 Z"];
+  const assetField = ["src", "Project image path", "text", ""];
+  function asset(path) {
+    requireThat(
+      path && !path.startsWith("/") && !path.split(/[\\/]/).includes(".."),
+      "Use a project-relative image path.",
+    );
+    return "asset(" + quote(path) + ")";
+  }
+  function insert(kind) {
+    const page = blocks[0];
+    requireThat(page, "Select an authored page.");
+    const id = unique(kind, names()),
+      w = trimBox.w_mm,
+      h = trimBox.h_mm;
+    const at = page.end - 1;
+    const add = (props) =>
+      commit(
+        [[at, at, "\n    " + kind + " " + id + " { at: " + mm(w * 0.3, h * 0.4) + "; " + props + " }\n"]],
+        [id],
+      );
+    const size = "size: " + mm(w * 0.4, h * 0.2) + "; ";
+    if (kind === "image")
+      return options("Place image", [assetField], (v) =>
+        add(size + "src: " + asset(v.src) + "; fit: cover;"),
+      );
+    if (kind === "path")
+      return options("Draw path", [pathField], (v) => add("d: " + quote(v.d) + "; fill: #218679;"));
+    return add(
+      kind === "line"
+        ? "to: " + mm(w * 0.7, h * 0.6) + "; stroke: #218679; stroke-width: 1mm;"
+        : (kind === "circle" ? "radius: " + num(Math.min(w, h) * 0.1) + "mm; " : size) + "fill: #218679;",
+    );
+  }
+  menu("addShape", insert);
+  let allText = [];
+  function properties(b) {
+    requireThat(b && !locked(b), "Select an unlocked object.");
+    if (b.kind === "text") {
+      const mode = raw(b, "paginate") === "true" ? "Automatic" : b.props["next-frame"] ? "Linked" : "Single";
+      const target = raw(b, "next-frame");
+      const fields = [
+        ["mode", "Text flow", ["Single", "Automatic", "Linked"], mode],
+        ["next", "Next frame", ["", ...new Set([...allText, target].filter((v) => v && v !== b.id))], target],
+      ];
+      for (const k of ["widows", "orphans"]) fields.push([k, k, "number", raw(b, k) || 1, 1, 1000]);
+      return options("Story settings", fields, (v) => {
+        requireThat(v.mode !== "Linked" || v.next, "Choose a destination frame.");
+        const changes = [];
+        for (const [key, val] of [
+          ["paginate", v.mode === "Automatic" ? "true" : null],
+          ["next-frame", v.mode === "Linked" ? v.next : null],
+          ["widows", v.mode !== "Single" && v.widows !== "1" ? v.widows : null],
+          ["orphans", v.mode !== "Single" && v.orphans !== "1" ? v.orphans : null],
+        ]) {
+          if (val !== null || b.props[key]) changes.push(prop(b, key, val));
+        }
+        return commit(changes);
+      });
+    }
+    if (b.kind === "image") {
+      const im = objectStyles.get(b.id).image,
+        adj = im.adjustments;
+      const fields = [
+        [...assetField.slice(0, 3), im.src],
+        ["fit", "Fit", ["cover", "contain", "fill"], im.fit],
+        [
+          "crop-anchor",
+          "Anchor",
+          [
+            "center",
+            "top",
+            "bottom",
+            "left",
+            "right",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+          ],
+          im.crop_anchor,
+        ],
+        ["brightness", "Brightness", "number", adj.brightness, 0, 3],
+        ["contrast", "Contrast", "number", adj.contrast, 0, 3],
+        ["grayscale", "Grayscale", ["false", "true"], String(adj.grayscale)],
+        ["blur", "Blur (mm)", "number", adj.blur_mm, 0, 100],
+        ["clip-radius", "Corner radius (mm)", "number", adj.clip_radius_mm, 0, 1000],
+      ];
+      return options("Image settings", fields, (v) =>
+        commit(
+          fields
+            .filter(([k, , , old]) => String(old) !== v[k])
+            .map(([k]) =>
+              prop(
+                b,
+                k,
+                k === "src" ? asset(v[k]) : v[k] + (["clip-radius", "blur"].includes(k) ? "mm" : ""),
+              ),
+            ),
+        ),
+      );
+    }
+    if (b.kind === "line") {
+      const ends = raw(b, "to").split(/\s+/);
+      return options(
+        "Line endpoint",
+        [
+          ["x", "X (mm)", "number", parseFloat(ends[0]), -1e5, 1e5],
+          ["y", "Y (mm)", "number", parseFloat(ends[1]), -1e5, 1e5],
+        ],
+        (v) => commit([prop(b, "to", mm(+v.x, +v.y))]),
+      );
+    }
+    requireThat(["path", "rect", "circle", "ellipse"].includes(b.kind), "Choose text, image or a shape.");
+    const style = objectStyles.get(b.id),
+      g = style.gradient;
+    const hex = (stop) =>
+      stop?.color.space === "rgb"
+        ? "#" + stop.color.channels.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")
+        : null;
+    const fields = [
+      [
+        "paint",
+        "Fill",
+        ["Keep", "Solid", "Linear", "Radial"],
+        g ? (g.kind === "linear" ? "Linear" : "Radial") : "Keep",
+      ],
+      ["a", "Start", "color", hex(g?.stops[0]) || style.fill],
+      ["b", "End", "color", hex(g?.stops.at(-1)) || "#ffffff"],
+      ["angle", "Angle (°)", "number", g?.angle_deg ?? 90, -360, 360],
+    ];
+    if (b.kind === "path") fields.push([...pathField.slice(0, 3), raw(b, "d").slice(1, -1)]);
+    if (b.kind === "circle") fields.push(["r", "Radius (mm)", "number", style.radius, 0.001, 1e5]);
+    options("Shape settings", fields, (v) => {
+      const edits = [];
+      if (v.paint !== "Keep" && fields.slice(0, 4).some(([k, , , old]) => String(old) !== v[k])) {
+        const fill =
+          v.paint === "Solid"
+            ? v.a
+            : (v.paint === "Linear" ? "linear-gradient(" + v.angle + "deg, " : "radial-gradient(") +
+              v.a +
+              ", " +
+              v.b +
+              ")";
+        edits.push(prop(b, "fill", fill));
+      }
+      if (v.d !== undefined && quote(v.d) !== raw(b, "d")) edits.push(prop(b, "d", quote(v.d)));
+      if (v.r && +v.r !== style.radius) edits.push(prop(b, "radius", v.r + "mm"));
+      return commit(edits);
+    });
+  }
+  byId("properties").onclick = () => run(() => properties(index.get(objectList.value)));
+  function direct(id, el) {
+    const b = index.get(id);
+    if (!b || b.kind !== "text" || locked(b) || !typeKeys[id]?.includes("content")) return;
+    const box = el.getBoundingClientRect(),
+      area = document.createElement("textarea");
+    area.id = "inlineText";
+    area.value = objectStyles.get(id).content || "";
+    Object.assign(area.style, {
+      position: "fixed",
+      left: Math.max(0, Math.min(box.left, innerWidth - 260)) + "px",
+      top: Math.max(0, Math.min(box.top, innerHeight - 100)) + "px",
+      width: Math.max(240, box.width) + "px",
+      height: Math.max(80, box.height) + "px",
+      zIndex: 50,
+    });
+    const original = area.value,
+      st = { id, request: previewRequest, source, revision: renderedRevision };
+    area.onblur = () => {
+      area.remove();
+      if (area.value !== original && st.request === previewRequest) editFrame(st, { content: area.value });
+    };
+    area.onkeydown = (e) => {
+      if (e.key === "Escape") {
+        area.value = original;
+        area.blur();
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        area.blur();
+      }
+    };
+    document.body.append(area);
+    area.focus();
+    area.select();
+  }
+  function keyboard(e) {
+    if (objectPanel.hidden || dialog.open || e.target.closest("textarea,input,select,[contenteditable]"))
+      return;
+    const mod = e.ctrlKey || e.metaKey,
+      key = e.key.toLowerCase();
+    const cmd = mod
+      ? { d: "Duplicate", c: "Copy", v: "Paste", g: e.shiftKey ? "Ungroup" : "Group" }[key]
+      : key === "delete"
+        ? "Delete"
+        : null;
+    if (cmd && (selected.length || cmd === "Paste")) {
+      e.preventDefault();
+      run(() => action(cmd));
+    }
+    if (mod && key === "z") {
+      e.preventDefault();
+      byId(e.shiftKey ? "btnRedo" : "btnUndo").click();
+    }
+    if (key === "escape") choose([]);
+    if (key.startsWith("arrow") && selected.length) {
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      run(() =>
+        commit(
+          selection().flatMap((b) =>
+            translate(
+              b,
+              step * ((key === "arrowright") - (key === "arrowleft")),
+              step * ((key === "arrowdown") - (key === "arrowup")),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+  document.addEventListener("keydown", keyboard);
+  const svg = () => canvasFrame.querySelector("svg");
+  function guidesOff() {
+    svg()
+      ?.querySelectorAll(".smartGuide")
+      .forEach((el) => el.remove());
+  }
+  function mark(tag, attrs, css, content) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.setAttribute("pointer-events", "none");
+    el.classList.add(css);
+    if (content != null) el.textContent = content;
+    svg().append(el);
+  }
+  function guide(axis, value) {
+    mark(
+      "line",
+      {
+        x1: axis ? 0 : value,
+        x2: axis ? trimBox.w_mm : value,
+        y1: axis ? value : 0,
+        y2: axis ? value : trimBox.h_mm,
+        stroke: "#ec4899",
+        "stroke-width": 0.35,
+      },
+      "smartGuide",
+    );
+  }
+  function smart(st) {
+    guidesOff();
+    if (!byId("smart").checked || !topLevel.has(st.id)) return;
+    for (const axis of [0, 1]) {
+      const key = axis ? "curY" : "curX",
+        size = axis ? "h_mm" : "w_mm",
+        pos = axis ? "y_mm" : "x_mm";
+      const anchors = [0, trimBox[size] / 2, trimBox[size]];
+      for (const id of topLevel)
+        if (id !== st.id && !selected.includes(id)) {
+          const f = framePositions.get(id);
+          if (f) for (const t of [0, 0.5, 1]) anchors.push(f[pos] + t * f[size]);
+        }
+      let best = 1.5,
+        hit,
+        delta;
+      for (const t of [0, 0.5, 1])
+        for (const a of anchors) {
+          const d = a - st[key] - t * framePositions.get(st.id)[size];
+          if (Math.abs(d) < best) {
+            hit = a;
+            delta = d;
+            best = Math.abs(d);
+          }
+        }
+      if (hit !== undefined) {
+        st[key] = num(st[key] + delta);
+        guide(axis, hit);
+      }
+    }
+  }
+  function view() {
+    const root = svg();
+    if (!root) return;
+    const z = Number(byId("zoom").value);
+    wrap.classList.toggle("zoomed", !!z);
+    root.style.width = z ? ((trimBox.w_mm * 96) / 25.4) * z + "px" : "";
+    root.querySelectorAll(".ruler").forEach((el) => el.remove());
+    if (byId("rulers").checked) {
+      const step = Math.max(10, Math.ceil(Math.max(trimBox.w_mm, trimBox.h_mm) / 800) * 10);
+      for (const axis of [0, 1])
+        for (let v = step; v < (axis ? trimBox.h_mm : trimBox.w_mm); v += step) {
+          mark(
+            "line",
+            {
+              x1: axis ? 0 : v,
+              x2: axis ? 2 : v,
+              y1: axis ? v : 0,
+              y2: axis ? v : 2,
+              stroke: "#0284c7",
+              "stroke-width": 0.25,
+            },
+            "ruler",
+          );
+          mark("text", { x: axis ? 2 : v, y: axis ? v : 4, fill: "#0284c7", "font-size": 2.6 }, "ruler", v);
+        }
+    }
+  }
+  byId("zoom").onchange = byId("rulers").onchange = view;
+  let panning = false,
+    origin,
+    lastText;
+  // Opening the type inspector can move the canvas between the two clicks.
+  wrap.addEventListener(
+    "pointerdown",
+    (e) => {
+      const last = lastText;
+      lastText = null;
+      if (e.button || panning || e.shiftKey || adding) return;
+      const el = e.target.closest("[id]");
+      if (
+        last &&
+        last.el.isConnected &&
+        e.timeStamp - last.time < 480 &&
+        Math.hypot(e.clientX - last.x, e.clientY - last.y) < 5
+      ) {
+        e.stopPropagation();
+        e.preventDefault();
+        direct(last.el.id, last.el);
+      } else if (el && index.get(el.id)?.kind === "text") {
+        lastText = { el, time: e.timeStamp, x: e.clientX, y: e.clientY };
+      }
+    },
+    true,
+  );
+  byId("pan").onclick = () => {
+    panning = !panning;
+    byId("pan").setAttribute("aria-pressed", String(panning));
+    wrap.style.cursor = panning ? "grab" : "";
+  };
+  wrap.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!panning && e.button !== 1) return;
+      e.stopPropagation();
+      e.preventDefault();
+      origin = [e.clientX + wrap.scrollLeft, e.clientY + wrap.scrollTop];
+      wrap.setPointerCapture(e.pointerId);
+    },
+    true,
+  );
+  wrap.onpointermove = (e) => {
+    if (origin) wrap.scrollTo(origin[0] - e.clientX, origin[1] - e.clientY);
+  };
+  wrap.onpointerup = wrap.onpointercancel = () => {
+    origin = null;
+  };
+  function load(j, pages) {
+    blocks = j.blocks || [];
+    source = renderedSource;
+    pageId = j.page_id;
+    trimBox = pages[j.page].trim_box;
+    adding = false;
+    byId("selectMore").setAttribute("aria-pressed", "false");
+    index = new Map(blocks.filter((b) => b.id).map((b) => [b.id, b]));
+    const layers = blocks.filter((b) => b.kind === "layer" && b.id);
+    const picker = byId("layerPick"),
+      prev = picker.value;
+    picker.replaceChildren(...layers.map((b) => new Option(b.id, b.id)));
+    if (layers.some((b) => b.id === prev)) picker.value = prev;
+    picker.hidden = byId("layerAction").hidden = !layers.length;
+    byId("addShape").disabled = !j.canInsert;
+    allText = pages.flatMap((p) =>
+      p.layers.flatMap((l) => l.nodes.filter((n) => n.kind === "text").map((n) => n.id)),
+    );
+    const fixed = new Set(blocks.filter(locked).map((b) => b.id));
+    for (const id of fixed) editable.delete(id);
+    j.resizable = j.resizable.filter((id) => !fixed.has(id));
+    message("");
+    view();
+    for (const el of svg()?.querySelectorAll("[id]") || [])
+      if (index.get(el.id)?.kind === "text") el.style.pointerEvents = "bounding-box";
+    svg()?.addEventListener(
+      "pointerdown",
+      (e) => {
+        const el = e.target.closest("[id]");
+        if (!el || !index.has(el.id) || !framePositions.has(el.id)) return;
+        if (e.shiftKey || adding) {
+          e.stopPropagation();
+          toggle(el.id);
+        } else if (!editable.has(el.id)) inspectObject(el.id);
+      },
+      true,
+    );
+  }
+  function moved(st) {
+    guidesOff();
+    if (selected.length < 2 && index.get(st.id)?.kind !== "line") return false;
+    run(() => commit(selection().flatMap((b) => translate(b, st.curX - st.origX, st.curY - st.origY))));
+    return true;
+  }
+  return {
+    load,
+    select,
+    smart,
+    guidesOff,
+    moved,
+    keep: (id) => selected.length > 1 && selected.includes(id),
+    pick: (id) => (adding ? toggle(id) : inspectObject(id)),
+  };
+})();

@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added native Studio multi-selection, clipboard and grouping operations, layer controls, locking, alignment, distribution, smart guides, shortcuts, zoom, rulers and panning.
+- Added on-canvas text editing, automatic and linked text flow controls, shape creation, gradients and project image adjustments.
 - Rust Studio can add text and rectangle frames, create and switch publishing fields, suggest reference targets and clear hyperlinks.
 - Added adjustable snapping and proportional resizing. Studio follows the selected page when contents pagination changes.
 - Added running headers and linked heading titles in Rust and Python, with a Chapters example.

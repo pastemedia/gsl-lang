@@ -71,6 +71,10 @@ rust-core/target/debug/gsl-cli pdf examples/adaptive/contents.gsl --out guide.pd
 
 Mark headings with `heading-level: 1;` through `6` and add an empty text frame with `toc: true;`. Use `page-number: both;` for the current page and total. Use `page-ref: dawn;` to append the final page number of the object named `dawn`. See [publishing fields](spec/gsl-0.8.md#contents-and-page-references).
 
+### Advanced editing in Rust Studio
+
+Shift-click objects to select siblings, then use **Edit** and **Arrange** to group, copy, reorder or distribute them. Double-click text on the canvas. Choose **More options** for story flow, gradients, paths and image adjustments. Use **+ Artwork** for vector shapes or project images. See the [editing guide](spec/gsl-0.8.md#arrange-and-edit-artwork) for shortcuts, limits and examples.
+
 ### Create publishing fields visually
 
 In Rust Studio, choose **+ Text** on an authored page or select an existing text frame under **Layers**. Choose **Field → Heading**, enter a title and choose **Apply**. Add another empty frame and choose **Table of contents**. Studio generates the entries and links. Switch back to **Plain text** to remove a field.

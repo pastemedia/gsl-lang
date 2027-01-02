@@ -1,0 +1,136 @@
+"""Optional browser regression test. Build gsl-cli and install Playwright and Chromium first."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from PIL import Image
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+ART = """@version 0.8;
+document art {
+  size: 120mm 100mm;
+  page sheet {
+    layer shapes {
+      rect a {at:10mm 10mm;size:10mm 10mm;fill:#ffff00;}
+      rect b {at:35mm 18mm;size:10mm 10mm;fill:#ff0000;}
+      rect c {at:90mm 15mm;size:10mm 10mm;fill:#00ff00;}
+    }
+    layer words {
+      text story {at:5mm 44mm;size:70mm 8mm;content:"A long story that should wrap across a couple of lines and flow to the next text frame.";}
+      text next {at:5mm 60mm;size:80mm 30mm;content:"";}
+    }
+  }
+}
+"""
+
+
+def exercise(page):
+    editor = page.locator("#editor")
+
+    def change(fn):
+        old = editor.input_value()
+        fn()
+        expect(editor).not_to_have_value(old, timeout=20000)
+        expect(page.locator("#objectPanel")).to_be_visible(timeout=20000)
+
+    def menu(name, command):
+        change(lambda: page.select_option("#" + name, command))
+
+    def save():
+        change(lambda: page.click("#studioOptions .primary"))
+
+    page.select_option("#objectList", "a")
+    for name in ("b", "c"):
+        page.click("#selectMore")
+        page.select_option("#objectList", name)
+    menu("arrange", "Space X")
+    assert "at:50mm 18mm" in editor.input_value()
+    menu("arrange", "Top")
+    for action in ("Group", "Ungroup", "Duplicate", "Delete"):
+        menu("editAction", action)
+    page.select_option("#objectList", "a")
+    for action in ("Forward", "Backward", "Lock / unlock"):
+        menu("editAction", action)
+    expect(page.locator("#objectX")).to_be_disabled()
+    menu("editAction", "Lock / unlock")
+    menu("editAction", "Hide / show")
+    expect(page.locator("#canvasFrame #a")).to_have_count(0)
+    menu("editAction", "Hide / show")
+    page.click("#properties")
+    page.select_option('[name="paint"]', "Linear")
+    save()
+    assert "linear-gradient" in editor.input_value()
+    page.select_option("#objectList", "story")
+    page.click("#properties")
+    page.select_option('[name="mode"]', "Linked")
+    page.select_option('[name="next"]', "next")
+    save()
+    assert "next-frame: next;" in editor.input_value()
+    page.click("#properties")
+    page.select_option('[name="mode"]', "Automatic")
+    save()
+    assert "paginate: true;" in editor.input_value()
+    for kind in ("circle", "line", "ellipse"):
+        menu("addShape", kind)
+    page.select_option("#addShape", "path")
+    save()
+    menu("layerAction", "Forward")
+    menu("layerAction", "Hide / show")
+    menu("layerAction", "Hide / show")
+    page.reload()
+    page.wait_for_selector("#objectPanel")
+    page.locator("#canvasFrame #story").dblclick()
+    page.fill("#inlineText", "Sample text")
+    change(lambda: page.press("#inlineText", "Enter"))
+    assert 'content:"Sample text"' in editor.input_value()
+    page.select_option("#addShape", "image")
+    page.fill('[name="src"]', "sample.png")
+    save()
+    page.click("#properties")
+    page.fill('[name="brightness"]', "1.5")
+    page.select_option('[name="crop-anchor"]', "left")
+    save()
+    assert "brightness: 1.5;" in editor.input_value()
+    page.select_option("#objectList", "a")
+    page.select_option("#editAction", "Copy")
+    menu("editAction", "Paste")
+    page.check("#rulers")
+    page.select_option("#zoom", "4")
+    assert page.locator(".ruler").count() > 0
+    page.click("#pan")
+    box = page.locator("#previewWrap").bounding_box()
+    page.mouse.move(box["x"] + 400, box["y"] + 200)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 100, box["y"] + 100, steps=6)
+    page.mouse.up()
+    assert page.locator("#previewWrap").evaluate("el=>el.scrollLeft") > 0
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        path = Path(tmp) / "studio.gsl"
+        path.write_text(ART)
+        Image.new("RGB", (60, 60), "red").save(path.with_name("sample.png"))
+        binary = os.environ.get("GSL_CLI", ROOT / "rust-core/target/debug/gsl-cli")
+        server = subprocess.Popen([binary, "studio", path, "--port", "0"], stdout=subprocess.PIPE, text=True)
+        try:
+            url = server.stdout.readline().strip().split()[-1]
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            page = browser.new_page(viewport={"width": 1600, "height": 1000})
+            errors = []
+            page.on("pageerror", errors.append)
+            page.goto(url)
+            exercise(page)
+            assert not errors, errors
+            assert path.read_text() == ART
+            browser.close()
+        finally:
+            server.terminate()
+            server.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

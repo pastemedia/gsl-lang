@@ -103,6 +103,7 @@ pub(super) fn index(source: &str) -> Result<SourceIndex, String> {
                             | "rect"
                             | "circle"
                             | "ellipse"
+                            | "line"
                             | "path"
                             | "image"
                             | "text"
