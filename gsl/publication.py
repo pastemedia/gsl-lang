@@ -16,6 +16,7 @@ from .design_critic import _request, proof_id, validate
 from .color import contrast_ratio
 from .diagnostics import GSLError
 from .formatter import format_module
+from .gallery import fit_opening, gallery_pages, plan_rows
 from .sdk import GSLProject
 from .subjects import detection_session
 from .image_resolution import DEFAULT_PRESS_PPI
@@ -64,11 +65,14 @@ def _parse(module, base):
                 fail("An illustration needs a chapter ID", field)
             target = None if cover else values[0].name
             args = values if cover else values[1:]
-            if (target in illustrations or len(args) not in ((2,) if cover else (2, 3))
+            if ((cover and target in illustrations) or len(args) not in ((2,) if cover else (2, 3))
                     or not all(isinstance(v, StringValue) and v.value.strip() for v in args)):
-                fail("Supply one image path and alt text per opening, with optional chapter caption", field)
-            illustrations[target] = {"src": args[0].value, "alt": args[1].value,
-                                     "caption": args[2].value if len(args) == 3 else ""}
+                fail("Supply one cover and a path and alt text for each image, with optional chapter captions", field)
+            group = illustrations.setdefault(target, [])
+            suffix = f"__p{len(group)+1}" if group else ""
+            name = "cover_art" if cover else f"figure_{target}{suffix}"
+            group.append({"chapter": target, "id": name, "src": args[0].value, "alt": args[1].value,
+                          "caption": args[2].value if len(args) == 3 else ""})
         elif key in ("size", "bleed", "safe-inset", "min-font-size", "contrast-all", "theme", "proofread"):
             shared.append(field)
         elif key in ("type", "author", "language", "manuscript", "contents-title"):
@@ -105,11 +109,12 @@ def _parse(module, base):
 
 
 def _prepare_images(path, root, images, spec, brand):
-    refs = list(dict.fromkeys(item["src"] for item in images.values()))
+    items = [item for group in images.values() for item in group]
+    refs = list(dict.fromkeys(item["src"] for item in items))
     assets = stage_assets(path, root/"media", refs)
     ppi = brand.get("minimum_effective_ppi", DEFAULT_PRESS_PPI)
     width, height = spec.width-2*spec.inset, spec.height-2*spec.inset
-    for target, item in images.items():
+    for item in items:
         info = assets[item["src"]]
         if "no-opaque-samples" in info["warnings"]:
             # A faint watermark or very fine line art can vanish in the thumbnail.
@@ -118,7 +123,7 @@ def _prepare_images(path, root, images, spec, brand):
                     fail(f'No visible illustration in {item["src"]}')
         sw, sh = info["pixels"]
         # Preserve the full image and cap physical scale at the press limit.
-        scale = min(width/sw, height*(.45 if target is None else .3)/sh, 25.4/(ppi+.01))
+        scale = min(width/sw, height*(.45 if item["chapter"] is None else .3)/sh, 25.4/(ppi+.01))
         if min(sw, sh)*scale < 8:
             fail(f'Illustration too small at {ppi:g} ppi: {item["src"]}')
         item.update(width_mm=sw*scale, height_mm=sh*scale, effective_ppi=25.4/scale,
@@ -146,12 +151,22 @@ def _layout(settings, chapters, spec, style, body_pt, images, columns=None):
         out.append(f"    text {name} {{ at:{x:.6f}mm {y:.6f}mm; size:{width:.6f}mm {height:.6f}mm; "
                    f"font-family:{family}; font-size:{max(pt,small):.4f}pt; fill:{fill}; overflow:error; {props} }}")
 
-    def image(name, item, y):
-        width, height = item["width_mm"], item["height_mm"]
-        x = m+(w-width)/2
+    def image(item, y, height, x=m, slot=w):
+        name = item["id"]
+        width = item["width_mm"]*height/item["height_mm"]
+        x += (slot-width)/2
         out.append(f'    image {name} {{ at:{x:.6f}mm {y:.6f}mm; size:{width:.6f}mm {height:.6f}mm; '
                    f'src:asset({quote(item["src"])}); alt:{quote(item["alt"])}; fit:contain; }}')
-        return y+height
+
+    def render_row(row, y):
+        for cell in row.cells:
+            item, x = cell.item, m+cell.x
+            image(item, y, row.image_height, x, cell.width)
+            if cell.caption_height:
+                name = item["id"].replace("figure_", "caption_", 1)
+                text(name, y+row.image_height+2, cell.caption_height, small,
+                     f'content:{quote(item["caption"])}; text-align:center; line-height:1.25;',
+                     fill=accent, x=x, width=cell.width)
 
     def folio(name):
         text(name, bottom+3, header, small, "page-number:both; text-align:right;", fill=accent)
@@ -165,7 +180,7 @@ def _layout(settings, chapters, spec, style, body_pt, images, columns=None):
     text("cover_title", m+h*title_y, h*(.24 if cover else .48), min(w*.52, h*.45),
          f"font-weight:700; fit-text:{small}pt; content:{quote(spec.intent)};", family=display)
     if cover:
-        image("cover_art", cover, m+h*.35)
+        image(cover[0], m+h*.35, cover[0]["height_mm"])
     if "author" in settings:
         byline = .84 if cover else .76
         text("byline", m+h*byline, h*(.96-byline), 16, f'fit-text:{small}pt; content:{quote(settings["author"])};', fill=accent)
@@ -183,25 +198,25 @@ def _layout(settings, chapters, spec, style, body_pt, images, columns=None):
     stride = 2 if magazine else 1
     for c in chapters:
         chunks = columns[c.name] if columns else [c.body]
+        title_height = min(heading, 22 if magazine else 18) if c.name in images else heading
+        row_y = top+title_height+4
+        rows = []
+        if c.name in images:
+            rows = plan_rows(images[c.name], w, bottom-row_y-4-body_pt*1.1, bottom-top,
+                             style["body"], small)
+            if not magazine:
+                rows[0] = fit_opening(rows[0], c.body, w, bottom-row_y-4, style["body"], body_pt)
         for index in range(0, len(chunks), stride):
             suffix = f"__p{index//stride+1}" if index else ""
             out.append(f"  page section_{c.name}{suffix} {{")
             text(f"running_{c.name}{suffix}", m, header, small, "running-heading:1;", fill=accent)
-            title_height = min(heading, 22 if magazine else 18) if c.name in images else heading
             if not index:
                 text(f"heading_{c.name}", top, title_height, 32 if magazine else 22,
                      f"content:{quote(c.title)}; font-weight:700; heading-level:1; fit-text:{small}pt;", family=display)
             story_y = top if index and c.name in images else start
-            if not index and c.name in images:
-                item = images[c.name]
-                story_y = image("figure_"+c.name, item, top+title_height+4) + 2
-                if item["caption"]:
-                    height = small*1.1
-                    text("caption_"+c.name, story_y, height, small,
-                         f'content:{quote(item["caption"])}; text-align:center; line-height:1.25;', fill=accent)
-                    story_y += height+2
-                if bottom-story_y < body_pt*1.1:
-                    fail("Insufficient story space below illustration in " + c.name)
+            if not index and rows:
+                render_row(rows[0], row_y)
+                story_y = row_y+rows[0].height+4
             for side, copy in enumerate(chunks[index:index+stride]):
                 if columns and index + side:
                     copy = copy.lstrip("\r\n")
@@ -211,6 +226,14 @@ def _layout(settings, chapters, spec, style, body_pt, images, columns=None):
                 text(name, story_y, bottom-story_y, body_pt, f"{flow} line-height:1.4; content:{quote(copy)};",
                      x=m+side*(measure+gap), width=measure)
             folio(f"number_{c.name}{suffix}")
+            out.append("  }")
+        for number, page_rows in enumerate(gallery_pages(rows[1:], bottom-top), 1):
+            key = f"gallery_{c.name}__p{number}"
+            out.append(f"  page {key} {{")
+            text("label_"+key, m, header, small, "running-heading:1;", fill=accent)
+            for y, row in page_rows:
+                render_row(row, top+y)
+            folio("folio_"+key)
             out.append("  }")
     return "\n".join(out + ["}", ""])
 
@@ -315,6 +338,25 @@ def _checks(gir, spec, chapters):
     return "@brief " + quote(spec.intent) + " {\n  " + "\n  ".join(rules) + "\n}\n", chapter_pages, short
 
 
+def _placements(gir, images, chapters):
+    expected = [item for key in [None, *(c.name for c in chapters)] for item in images.get(key, [])]
+    figures = [(i, node) for i, page in enumerate(gir.pages, 1) for layer in page.layers
+               for node in layer.nodes if node.kind == "image"]
+    captions = {node.id: (i, node.content) for i, page in enumerate(gir.pages, 1)
+                for layer in page.layers for node in layer.nodes if node.id.startswith("caption_")}
+    if len(figures) != len(expected):
+        fail("Missing or duplicated publication illustration")
+    result = []
+    for item, (page, node) in zip(expected, figures):
+        if (node.id, node.alt, node.src) != (item["id"], item["alt"], item["src"]):
+            fail("Publication artwork changed during pagination")
+        if item["caption"] and captions.get(node.id.replace("figure_", "caption_", 1)) != (page, item["caption"]):
+            fail("Caption changed or separated from its illustration")
+        result.append({**item, "page": page, "x_mm": node.x_mm, "y_mm": node.y_mm,
+                       "width_mm": node.w_mm, "height_mm": node.h_mm, "effective_ppi": node.effective_ppi})
+    return result
+
+
 def publish(module, path, out, profile, critic):
     settings, chapters, spec, theme, images = _parse(module, path.parent)
     brand = read_profile(profile) if profile else {}
@@ -334,7 +376,6 @@ def publish(module, path, out, profile, critic):
         root.mkdir()
         if images:
             summary["assets"] = _prepare_images(path, root, images, spec, brand)
-            summary["illustrations"] = [{"chapter": key, **item} for key, item in images.items()]
         checks = root/"checks.gslbrief"
         candidates = []
         for pt in dict.fromkeys(max(spec.minimum, size) for size in (12, 11.5, 11, 10.5, 10, spec.minimum)):
@@ -372,6 +413,8 @@ def publish(module, path, out, profile, critic):
         if not report["passed"]:
             summary["diagnostics"] = report["diagnostics"]
             return summary
+        if images:
+            summary["illustrations"] = _placements(project.gir, images, chapters)
         for page in report["pages"]:
             file = Path(page["preview"])
             page["preview"] = str(file.relative_to(root))

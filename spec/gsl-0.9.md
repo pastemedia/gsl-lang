@@ -279,10 +279,31 @@ cover-image: "assets/press.jpg" "Four coloured ink bars on a navy ground";
 illustration: ink "assets/press.jpg" "Four register marks around horizontal process ink bars" "Cyan, magenta, yellow and black in printing order";
 ```
 
-- Use one optional cover image and one optional illustration per chapter. After `illustration:`, supply the chapter ID, project-relative raster path, nonempty alt text and optional short caption. For a manuscript, the chapter IDs are `part1`, `part2` and so on in heading order.
+- Use one optional cover image. Repeat `illustration` for each chapter in the order the pictures should appear. After `illustration:`, supply the chapter ID, project-relative raster path, nonempty alt text and optional short caption. For a manuscript, the chapter IDs are `part1`, `part2` and so on in heading order.
 - The composer centers the complete image inside the margins, at up to 45% of the available height on the cover and 30% on chapter openings. It scales down to meet the profile's minimum effective resolution (default 250 ppi). This preview rejects placements smaller than 8 mm on either axis and fully transparent illustrations.
-- A chapter image spans the column area above the story. GSL reserves room for a caption of up to two lines at the minimum type size. Longer captions can fail overflow checks. On continuation pages the text area extends up to the running head. Recompose after changing images, captions or copy.
-- The output contains local copies under `media/`. The report lists asset measurements and final placements in `assets` and `illustrations`. A null chapter identifies cover art. Captions are checked as approved text. Alt text becomes the tagged PDF figure description and an accessible label on the embedded EPUB image.
+- The output contains local copies under `media/`. The report lists asset measurements under `assets`. Each entry in `illustrations` gives the node ID, chapter, one-based page number, coordinates, final dimensions and effective resolution. A null chapter identifies cover art. Captions are checked as approved text. Alt text becomes the tagged PDF figure description and an accessible label on the embedded EPUB image.
+
+### Automatic chapter galleries
+
+Here is a chapter with three illustrations using project-local photographs.
+
+```gsl
+@version 0.9;
+@publication "Tidal pools" {
+    type: magazine;
+    language: "en";
+    chapter: pools "After the tide" "A shallow pool holds the last of the morning tide.";
+    illustration: pools "photos/edge.jpg" "Barnacles on submerged rock" "The waterline";
+    illustration: pools "photos/weed.jpg" "A frond of kelp" "Above the sand";
+    illustration: pools "photos/shells.jpg" "Three empty shells on the seabed" "Low tide";
+}
+```
+
+GSL compares rows of one, two and three images. It measures captions with the selected body font at the minimum size and weighs the number of rows, image scale and caption wrapping. Captions longer than three lines require a row of their own. An image and its caption always share a page. If no arrangement fits, generation fails without publishing a partial package.
+
+The first row sits between the heading and story. For short book chapters, GSL measures the entire story and can reduce the opening pictures by up to 45% to avoid a continuation page at the same type size. Continuation pages use the space up to the running head. Any remaining rows form gallery pages immediately after the chapter text, with running headings and folios. The planner balances the available space and can shrink the pictures in a gallery by up to 18% to avoid extra pages. Captions retain their type size. Recompose after changing images, captions or copy.
+
+`chapter_pages` lists story pages. Use `illustrations[].page` to locate the artwork. Contents links and bookmarks account for inserted gallery pages. The first illustrated node uses `figure_pools` in this example. Later IDs use `figure_pools__p2`, `figure_pools__p3` and so on, in declaration order.
 
 ## Compose from a local MCP agent
 
