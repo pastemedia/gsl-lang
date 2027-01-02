@@ -7,6 +7,8 @@ import math
 import re
 import shutil
 
+import regex
+
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .brief import parse_brief
 from .design_formats import PHYSICAL, constraints, defaults, design_policy, format_field
@@ -17,6 +19,7 @@ from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
 from .diagnostics import Diagnostic, GSLError
 from .parser import parse_source
 from . import motifs
+from .design_type import locale_field, plan_type, report_type
 from .photo_layout import plan_photo, valid_photo
 from .sdk import GSLProject
 from .gir import GIRNode
@@ -83,6 +86,8 @@ def parse_design(source, filename="<design>"):
                 fail(f"Duplicate or reserved ID {name}", field)
             names.add(name)
             elements.append(Element(key, name, values[1].value))
+        elif key in ("language", "direction"):
+            locale_field(field, options, fail)
         elif key == "motif":
             motifs.read_motif(field, options, fail)
         elif key == "palette-from":
@@ -117,6 +122,9 @@ def parse_design(source, filename="<design>"):
             rules.append(f"{key}: {' '.join(tokens)};")
         else:
             fail(f"Unknown design property {key}", field)
+    for key in ("language", "direction"):
+        if set(options.get(key, {})) - {None} - {e.name for e in elements if e.role in TEXT}:
+            fail(f"Expected a text ID for {key}", block)
     if "palette-from" in options and options["palette-from"] not in {e.name for e in elements if e.role in IMAGES}:
         fail("palette-from requires an image role in the design", block)
     if not 1 <= len(elements) <= 32:
@@ -191,6 +199,8 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
     photo = style.get("photo")
     art = style.get("illustration")
     boxes = art["boxes"] if art else frames(items, layout, spec, photo)
+    if layout == "split" and not art and style.get("reading_direction") == "rtl":
+        boxes = {key: (spec.width-x-w, y, w, h) for key, (x, y, w, h) in boxes.items()}
     bleed = spec.bleed
     size = f"{spec.width:.9f}mm {spec.height:.9f}mm"
     # Keep page and full-bleed geometry at the same precision for pixel sizes
@@ -244,6 +254,13 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
             pt = (sizes or {}).get(e.name, pt)
             weight = 700 if ratio > 1 else 400
             family = style["display" if weight == 700 else "body"]
+            setting = style.get("typography", {}).get(e.name)
+            if setting:
+                family = ", ".join(setting["families"])
+                if setting["language"]:
+                    box += f' language:{quote(setting["language"])};'
+                if setting["direction"] != "auto":
+                    box += f' direction:{setting["direction"]};'
             if art:
                 box += " line-height:1.25;"
             if formal or style.get("type") in ("flex-banner", "billboard") or (art and art["centered"]):
@@ -255,15 +272,22 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
     return "\n".join(lines + [" }", "}", ""])
 
 
-def measure_copy(copy, family, weight, pt, width):
+def measure_copy(copy, family, weight, pt, width, language=None, direction="auto", *, whole_words=False):
     """Height of a 1.25-spaced publishing frame, or None when too wide."""
     node = GIRNode("probe", "text", content=copy, font_family=family, font_weight=weight,
-                   font_size_pt=pt, line_height=1.25, w_mm=round(width, 6))
+                   font_size_pt=pt, line_height=1.25, w_mm=round(width, 6), language=language, direction=direction)
+    if whole_words:
+        node.font_features = "kern=1"  # Match the generated fit-text frame.
     layout_text(node, lambda code, message, span: fail(message))
-    if node.overflowed:
+    if node.overflowed or (whole_words and broken_words(node)):
         return None
     step = max(pt*25.4/72, max(6, round(pt*96/72))*25.4/96)*node.line_height
     return len(node.wrapped_lines)*step+.6
+
+
+# Unicode word boundaries allow breaks between Han characters while keeping
+# combining marks and cursive letters with the surrounding word.
+_INSIDE_WORD = regex.compile(r"(?<=\w)\B(?=\w)", regex.WORD)
 
 
 def broken_words(node):
@@ -276,8 +300,7 @@ def broken_words(node):
         if pos < 0:
             continue
         offset = pos + len(part)
-        if (0 < offset < len(original) and original[offset-1].isascii() and
-                original[offset-1].isalnum() and original[offset].isalnum()):
+        if 0 < offset < len(original) and _INSIDE_WORD.match(original, offset):
             count += 1
     return count
 
@@ -458,6 +481,10 @@ def _create(source, path, out, profile, critic, regions=None):
         style["type"] = options.get("type", "custom")
         if style["type"] in ("invitation", "certificate") and not brand.get("allowed_fonts"):
             style["display"] = "DejaVu Serif"
+        style["typography"] = plan_type(items, options, style, brand, TEXT)
+        lead = next((e.name for e in items if e.role == "headline"), next(iter(style["typography"]), None))
+        style["reading_direction"] = ("rtl" if lead and style["typography"][lead]["direction"] == "rtl"
+                                      else "ltr")
         roles = {e.name: e.role for e in items}
         reports, best = [], None
         layouts = ["stack", "split", "feature"]
@@ -524,6 +551,7 @@ def _create(source, path, out, profile, critic, regions=None):
                     sparse = 20*max(0., .62-span) + 20*(1-entry["motif"].get("image_prominence", 1.))
                 score = round(max(0, 70*fidelity + 25*visibility + 5*(layout == options.get("prefer"))
                                   - 10*breaks - sparse), 3)
+                entry["typography"] = report_type(nodes, style["typography"])
                 entry.update(contrast=report["contrast"], word_breaks=breaks, type_fidelity=round(fidelity, 4),
                              minimum_subject_visibility=visibility)
                 proof = Path(report["pages"][0]["preview"])

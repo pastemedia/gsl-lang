@@ -125,19 +125,19 @@ def coverage(project, details):
     return visible.histogram()[255]/(256*256)
 
 
-def _fit_width(measure, value, family, weight, size, minimum, width):
-    height = measure(value, family, weight, size, width)
+def _fit_width(measure, value, family, weight, size, minimum, width, language, direction):
+    height = measure(value, family, weight, size, width, language, direction)
     if height is not None:
         return size, height
     low, high = minimum, size
-    height = measure(value, family, weight, low, width)
+    height = measure(value, family, weight, low, width, language, direction)
     if height is None:
         return low, None
     for _ in range(9):
         candidate = round((low+high)/2, 4)
         if candidate <= low or candidate >= high:
             break
-        result = measure(value, family, weight, candidate, width)
+        result = measure(value, family, weight, candidate, width, language, direction)
         if result is None:
             high = candidate
         else:
@@ -170,8 +170,10 @@ def _fit(items, spec, style, options, region, side, after, measure, *, mixed=Tru
                 base = type_edge*(.49 if e.role == "headline" else .108*ratio)
                 pt = max(spec.minimum, round(base*scale, 4))
                 bold = ratio > 1
-                pt, h = _fit_width(measure, e.value, style["display" if bold else "body"],
-                                   700 if bold else 400, pt, spec.minimum, tw)
+                setting = style["typography"][e.name]
+                pt, h = _fit_width(measure, e.value, ", ".join(setting["families"]),
+                                   700 if bold else 400, pt, spec.minimum, tw,
+                                   setting["language"], setting["direction"])
                 if h is None:
                     break
                 heights[e.name], sizes[e.name] = h, pt
@@ -189,6 +191,8 @@ def _fit(items, spec, style, options, region, side, after, measure, *, mixed=Tru
     score, d, tw, th, used, gap, heights, sizes = max(choices, key=lambda c: c[0])
     if side:
         x, y, tx, ty = left, upper+(height-d)/2, left+d+pad, upper+(th-used)/2
+        if style["reading_direction"] == "rtl":
+            x, tx = left+width-d, left
     else:
         top = upper+(height-d-pad-used)/2
         x, y = left+(width-d)/2, top+(used+pad if after else 0)
@@ -201,7 +205,8 @@ def _fit(items, spec, style, options, region, side, after, measure, *, mixed=Tru
     for key, (color, segments) in layers:
         data = encode((op, [v*d/100 for v in coords]) for op, coords in segments)
         lines.append(f'  path {key} {{ at:{x:.6f}mm {y:.6f}mm; d:"{data}"; fill:{style[color]}; }}')
-    details = dict(name=name, placement="left" if side else "below" if after else "above",
+    position = "right" if style["reading_direction"] == "rtl" else "left"
+    details = dict(name=name, placement=position if side else "below" if after else "above",
                    layers=[key for key, _ in layers], bounds_mm=[x, y, d, d],
                    palette=[style[k] for k in ("ink", "accent", "paper")])
     return score, dict(boxes=boxes, sizes=sizes, lines=lines, centered=formal or not side), details
@@ -249,7 +254,9 @@ def plan(items, spec, style, options, layout, assets, ppi, photo=None):
     from .autonomous import TEXT, fail, measure_copy
     images = [e for e in items if e.role not in TEXT]
     copy = [e for e in items if e.role in TEXT]
-    measure = lru_cache(maxsize=1024)(measure_copy)
+    @lru_cache(maxsize=1024)
+    def measure(*args):
+        return measure_copy(*args, whole_words=True)
     edge = min(spec.width, spec.height)
     m, gap = max(edge*.055, spec.inset), edge*.035
     w, h = spec.width-2*m, spec.height-2*m
@@ -287,6 +294,9 @@ def plan(items, spec, style, options, layout, assets, ppi, photo=None):
             iw = max(b[0]+b[2] for b in boxes.values())-left
             ix, iy = m-left, m
             region = (m+iw+gap, m, w-iw-gap, h)
+            if style["reading_direction"] == "rtl":
+                ix += w-iw
+                region = (m, m, w-iw-gap, h)
         else:
             ih = max(b[1]+b[3] for b in boxes.values())-top
             ix, iy = m, m-top+(0 if after else h-ih)
@@ -318,8 +328,8 @@ def occupancy(project, details, spec):
         frames = text+[n for n in project.gir.pages[0].layers[0].nodes if n.kind == "image"]
         used = max(y+h, max(n.y_mm+n.h_mm for n in frames))-min(y, min(n.y_mm for n in frames))
         return min(1., used/(spec.height-2*spec.inset))
-    if details["placement"] == "left":
-        span = max(n.x_mm+n.w_mm for n in text)-x
+    if details["placement"] in ("left", "right"):
+        span = max(x+w, max(n.x_mm+n.w_mm for n in text))-min(x, min(n.x_mm for n in text))
         return min(1., span/(spec.width-2*spec.inset), max(h, max(n.y_mm+n.h_mm for n in text)
                    - min(n.y_mm for n in text))/(spec.height-2*spec.inset))
     top = min(y, min(n.y_mm for n in text))

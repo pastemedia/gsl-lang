@@ -7,7 +7,7 @@ from pypdf.generic import (
 )
 
 from ..diagnostics import Diagnostic, GSLError
-from ..typography import shaped
+from ..typography import shaped, rtl_language as _rtl_language
 
 
 def fail(message, node=None):
@@ -64,14 +64,6 @@ def validate(path, checker):
         fail(f"Cannot run veraPDF: {exc}")
     if result.returncode or not re.fullmatch(r"PASS [^\r\n]+ ua1", result.stdout.strip()):
         fail(f"PDF/UA-1 validation failed: {result.stdout} {result.stderr}")
-
-
-def _rtl_language(language):
-    parts = language.lower().split("-")
-    script = next((part for part in parts[1:] if len(part) == 4 and part.isalpha()), None)
-    if script:
-        return script in {"arab", "hebr", "thaa", "syrc", "nkoo", "adlm", "rohg"}
-    return parts[0] in {"ar", "he", "fa", "ur", "ps", "yi", "dv", "sd", "ug", "ckb"}
 
 
 def _readable(text):

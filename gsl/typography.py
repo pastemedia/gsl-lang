@@ -2,6 +2,14 @@
 from .diagnostics import Diagnostic, GSLError
 
 
+def rtl_language(language):
+    parts = language.lower().split("-")
+    script = next((part for part in parts[1:] if len(part) == 4 and part.isalpha()), None)
+    if script:
+        return script in {"arab", "hebr", "thaa", "syrc", "nkoo", "adlm", "rohg"}
+    return parts[0] in {"ar", "he", "fa", "ur", "ps", "yi", "dv", "sd", "ug", "ckb"}
+
+
 def is_rtl(direction, text):
     import unicodedata
     if direction != "auto":

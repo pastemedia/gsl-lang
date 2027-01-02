@@ -39,6 +39,31 @@ Use one to 32 elements with unique IDs. Each role takes an ID followed by quoted
 - Hard requirements include the specified size in millimetres, exact supplied copy, bleed, safe inset, minimum type size and contrast. Defaults are zero bleed, 5 mm inset, 9 pt minimum and 4.5 contrast. Print preflight and requested subject checks must pass.
 - Themes are `paper` (default), `midnight` and `forest`. Layout preferences are `stack`, `split`, `feature` and, for eligible briefs, `overlay` or `illustrated`.
 
+## Multilingual type
+
+In `@design` and `@campaign`, set a default language or direction for all copy and override individual text IDs. Settings can precede or follow the copy. GSL preserves the supplied words and does no translation.
+
+```gsl
+@version 0.9;
+@design "Gallery" {
+    size: 148mm 210mm;
+    language: "ar";
+    direction: auto;
+    language: venue "en";
+    direction: venue ltr;
+    headline: title "معرض الحروف";
+    price: admission "125";
+    body: venue "North Gallery";
+}
+```
+
+- Use quoted language tags such as `"ar"`, `"hi"` or `"mni-Mtei"`. GSL checks their form without consulting a language registry. Each default and each override may occur once per property.
+- Direction accepts `auto` (default), `rtl` or `ltr`. Automatic direction follows the first strong character. Neutral copy such as a price can inherit a right-to-left direction from its language. Split compositions mirror the column order for a right-to-left headline, or the first text role when there is no headline. Individual frames retain their own direction.
+- GSL probes installed fonts for the supplied text at the intended weight. It writes the selected fallback families into the editable source and checks the final shaped lines. With a brand profile, both declared and resolved families must be approved. Unapproved substitutions produce `GSL-PRE-FONT` and missing glyphs produce `GSL-PRE-023`. Font inspection requires Pango 1.50 or later. Fonts are local and are not bundled in the source package.
+- Each passing concept reports `typography` by text ID, with the language, resolved direction, requested family list (`families`), actual families (`resolved_families`) and missing glyph count. Layout scoring uses Unicode word boundaries. Illustrated layouts try smaller type within the specified minimum to avoid splitting words.
+
+Run `gsl create examples/briefs/languages.gsldesign --out exhibition-types` with DejaVu Sans, Noto Sans Devanagari and Noto Sans Meetei Mayek installed to reproduce the [four-script poster](../examples/briefs/languages.gsldesign).
+
 ## Vector illustrations
 
 For a text-only poster or invitation, the composer automatically tries an extra `illustrated` concept. Posters use a sunburst and invitations use a floral design. Add `prefer: illustrated;` to give this concept a ranking bonus or enable it on other formats, including briefs with raster images. The three standard alternatives remain available.

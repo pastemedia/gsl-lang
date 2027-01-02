@@ -15,6 +15,8 @@ from .color import contrast_ratio
 from .diagnostics import Diagnostic, ExitCode, GSLError
 from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi, source_size
 from .gir import GIRDocument, GIRNode, GIRPage
+from .typography import shaped
+from .font_runs import inspect_fonts
 
 
 @dataclass
@@ -215,9 +217,21 @@ def run_preflight(
 
         opacity = parent_opacity * node.opacity
         if opacity > 0 and families is not None and node.kind == "text":
-            for family in node.font_family.split(","):
+            declared = [f.strip() for f in node.font_family.split(",")]
+            resolved = []
+            if shaped(node):
+                try:
+                    lines = node.wrapped_lines or [node.content]
+                    resolved, _ = inspect_fonts(node, lines)
+                except GSLError as exc:
+                    errors.extend(exc.diagnostics)
+            seen = set()
+            for family in declared + resolved:
+                if family.casefold() in seen:
+                    continue
+                seen.add(family.casefold())
                 checks += 1
-                if family.strip().casefold() not in families:
+                if family.casefold() not in families:
                     errors.append(Diagnostic("GSL-PRE-FONT", "error",
                         f"Unapproved font family '{family.strip()}'", node.source_span, node.id))
         if opacity > 0 and palette is not None:

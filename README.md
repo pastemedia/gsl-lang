@@ -10,6 +10,8 @@ Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose u
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
+[Set multilingual type](spec/gsl-0.9.md#multilingual-type) with automatic reading direction and font selection. The [community exhibition poster](examples/briefs/languages.gsldesign) combines Arabic, Hindi, Meetei Mayek and English. GSL checks the fonts used for each line against your brand profile.
+
 [Compose editable vector illustrations](spec/gsl-0.9.md#vector-illustrations) with a built-in motif or custom paths. The [Harbour campaign](examples/briefs/harbour.gsldesign) adapts one sailboat design to portrait print and landscape screen formats.
 
 [Combine images, type and vector art](spec/gsl-0.9.md#mixed-artwork) in one brief. The [workshop poster](examples/a4_poster/press-motif.gsldesign) uses a protected image region and an editable sunburst.
