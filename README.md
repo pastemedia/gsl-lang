@@ -4,13 +4,15 @@
 
 ## GSL 0.9 semantic design preview
 
-Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose up to four candidate layouts, inspect their proofs and get editable 0.8 artwork with a checked PDF.
+Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose up to five candidate layouts, inspect their proofs and get editable 0.8 artwork with a checked PDF.
 
 ```bash
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
 [Compose editable vector illustrations](spec/gsl-0.9.md#vector-illustrations) with a built-in motif or custom paths. The [Harbour campaign](examples/briefs/harbour.gsldesign) adapts one sailboat design to portrait print and landscape screen formats.
+
+[Combine images, type and vector art](spec/gsl-0.9.md#mixed-artwork) in one brief. The [workshop poster](examples/a4_poster/press-motif.gsldesign) uses a protected image region and an editable sunburst.
 
 [Place copy over a photograph](spec/gsl-0.9.md#photo-overlays) with automatic crop selection, subject clearance and rendered contrast checks. An agent can [outline important details](spec/gsl-0.9.md#annotate-assets-through-mcp-or-python) using source coordinates, even without a detector. Try the [Open Press postcard](examples/a4_poster/press-overlay.gsldesign).
 

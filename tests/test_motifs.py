@@ -119,7 +119,7 @@ class Motifs(unittest.TestCase):
                        'motif:ink "M 0 0 L 99 99 L 11 66";',
                        'motif:ink "M 0 0 L 101 75 L 4 4 Z";',
                        'motif:ink "M 0 0 L 10 20 Z excess";',
-                       'motif:bloom; motif:arches;', 'motif:sunburst; hero:pic "pic.png";'):
+                       'motif:bloom; motif:arches;', 'motif:sunburst; prefer:illustrated;'):
             with self.subTest(fields=fields), self.assertRaises(GSLError):
                 parse_design('@design "Test" {size:100mm 150mm; headline:title "Test"; '+fields+'}')
         self.path.write_text('''@design "Test" {size:90mm 120mm; headline:title "TEST";

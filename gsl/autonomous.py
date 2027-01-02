@@ -126,6 +126,8 @@ def parse_design(source, filename="<design>"):
     if options.get("prefer") == "overlay" and not overlay_eligible(elements, options):
         fail("Overlay needs one hero and text only, outside formal designs", block)
     motifs.prepare(options, names, rules, any(e.role in IMAGES for e in elements), fail)
+    if "illustration" in options and not any(e.role in TEXT for e in elements):
+        fail("Include at least one text role with the motif", block)
     defaults(options, rules, fail)
     if not any(rule.startswith("proofread:") for rule in rules):
         rules.append("proofread: warn;")
@@ -191,15 +193,18 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
     boxes = art["boxes"] if art else frames(items, layout, spec, photo)
     bleed = spec.bleed
     size = f"{spec.width:.9f}mm {spec.height:.9f}mm"
-    lines = ["@version 0.8;", f"document art {{ size:{size}; bleed:{bleed:g}mm;", " page front {",
-             f"  rect paper {{ at:{-bleed:g}mm {-bleed:g}mm; size:{spec.width+2*bleed:g}mm {spec.height+2*bleed:g}mm; fill:{bg}; }}"]
+    # Keep page and full-bleed geometry at the same precision for pixel sizes
+    # whose millimetre equivalent is a recurring decimal.
+    ground = f"at:{-bleed:.9f}mm {-bleed:.9f}mm; size:{spec.width+2*bleed:.9f}mm {spec.height+2*bleed:.9f}mm;"
+    lines = ["@version 0.8;", f"document art {{ size:{size}; bleed:{bleed:.9f}mm;", " page front {",
+             f"  rect paper {{ {ground} fill:{bg}; }}"]
     formal = style.get("type") in ("invitation", "certificate")
     if formal and spec.inset >= 4:
         for i, distance in enumerate((spec.inset*.42, spec.inset*.62)):
             lines.append(f"  rect frame_{i} {{ at:{distance:.6f}mm {distance:.6f}mm; "
                          f"size:{spec.width-2*distance:.6f}mm {spec.height-2*distance:.6f}mm; "
                          f"fill:none; stroke:{accent}; stroke-width:{.45 if i == 0 else .15}mm; }}")
-    if art:
+    if art and not photo:
         lines.extend(art["lines"])
     for e in items:
         x, y, w, h = boxes[e.name]
@@ -214,6 +219,8 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
         lines.append(f"  // {e.role}")
         if e.role in IMAGES:
             fit = "cover" if e.role in ("hero", "supporting") else "contain"
+            if art and not photo:
+                fit = "contain"
             if photo:
                 box += f' crop-anchor:{photo["anchor"]};'
             lines.append(f"  image {e.name} {{ {box} src:asset({quote(e.value)}); fit:{fit}; }}")
@@ -223,7 +230,9 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
                 while any(i.name == panel for i in items):
                     panel += "_"
                 lines.append(f"  rect {panel} {{ at:{x:.6f}mm {y:.6f}mm; size:{w:.6f}mm {h:.6f}mm; "
-                             f"fill:{bg}; opacity:0.9; }}")
+                             f"fill:{bg}; opacity:{1 if art else 0.9}; }}")
+                if art:
+                    lines.extend(art["lines"])
         else:
             ratio = TEXT[e.role][0]
             pt = max(spec.minimum, min(spec.width, spec.height) * .108 * ratio)
@@ -437,6 +446,12 @@ def _create(source, path, out, profile, critic, regions=None):
             brief = _annotate(brief, regions, items, assets)
             spec = parse_brief(brief)
             (root / "regions.json").write_text(dumps(regions, indent=2), encoding="utf-8")
+        if "illustration" in options:
+            bindings = [f'  preserve-image: {e.name} "{assets[e.value]["sha256"]}";'
+                        for e in items if e.role in IMAGES]
+            if bindings:
+                brief = brief.rstrip()[:-1]+"\n".join(bindings)+"\n}\n"
+                spec = parse_brief(brief)
         rules.write_text(brief, encoding="utf-8")
         reference = next((e.value for e in items if e.name == options.get("palette-from")), None)
         style = direction(THEMES[options.get("theme", "paper")], brand, spec.contrast_all, assets, reference)
@@ -448,23 +463,27 @@ def _create(source, path, out, profile, critic, regions=None):
         layouts = ["stack", "split", "feature"]
         if overlay_eligible(items, options):
             layouts.append("overlay")
-        elif "illustration" in options and "motif" not in options:
+        if "illustration" in options and "motif" not in options:
             layouts.append("illustrated")
         for layout in layouts:
             entry = {"layout": layout, "passed": False}
             reports.append(entry)
             try:
                 ordered, palette = items, style
-                if "motif" in options or layout == "illustrated":
-                    plan, entry["motif"] = motifs.plan(items, spec, style, options, layout)
-                    palette = dict(style, illustration=plan)
-                elif layout == "overlay":
+                illustrated = "motif" in options or layout == "illustrated"
+                if layout == "overlay":
                     ordered = sorted(items, key=lambda e: e.role != "hero")
-                    plan = plan_photo(ordered[0], root, spec, style, brand)
-                    if not plan:
+                    photo = plan_photo(ordered[0], root, spec, style, brand, require_panel=illustrated)
+                    if not photo:
                         fail("No clear photo region meets subject and contrast requirements")
-                    entry["photo"] = plan
-                    palette = dict(style, photo=plan, ink=plan["ink"], accent=plan["ink"])
+                    entry["photo"] = photo
+                    palette = dict(style, photo=photo)
+                    if not illustrated:
+                        palette.update(ink=photo["ink"], accent=photo["ink"])
+                if illustrated:
+                    plan, entry["motif"] = motifs.plan(ordered, spec, style, options, layout, assets, ppi,
+                                                      entry.get("photo"))
+                    palette = dict(palette, illustration=plan)
                 project, changes = typeset(ordered, spec, palette, layout, root, ppi)
                 fixed, result = project.repair(brief=rules, profile=profile, auto_layout=True)
                 entry.update(diagnostics=result["diagnostics"], history=result["history"],
@@ -496,10 +515,13 @@ def _create(source, path, out, profile, critic, regions=None):
                 breaks = sum(broken_words(nodes[name]) for name in fonts)
                 sparse = 0.
                 if "motif" in entry:
+                    if "image_frames_mm" in entry["motif"]:
+                        entry["motif"]["image_frames_mm"] = {
+                            n.id: [n.x_mm, n.y_mm, n.w_mm, n.h_mm] for n in nodes.values() if n.kind == "image"}
                     entry["motif"]["visible_fraction"] = round(motifs.coverage(fixed, entry["motif"]), 6)
                     span = motifs.occupancy(fixed, entry["motif"], spec)
                     entry["motif"]["occupied_fraction"] = round(span, 4)
-                    sparse = 20*max(0., .62-span)
+                    sparse = 20*max(0., .62-span) + 20*(1-entry["motif"].get("image_prominence", 1.))
                 score = round(max(0, 70*fidelity + 25*visibility + 5*(layout == options.get("prefer"))
                                   - 10*breaks - sparse), 3)
                 entry.update(contrast=report["contrast"], word_breaks=breaks, type_fidelity=round(fidelity, 4),

@@ -1,0 +1,14 @@
+@version 0.9;
+@design "Open Press spring workshop" {
+    type: poster;
+    size: 148mm 210mm;
+    bleed: 3mm;
+    min-font-size: 10pt;
+    theme: midnight;
+    motif: sunburst;
+    hero: swatches "assets/press.jpg";
+    protect-region: front swatches color_bars 7% 12% 93% 58.5%;
+    headline: title "OPEN PRESS";
+    subheadline: workshop "Four colours, one print";
+    body: date "12 April   /   11 am";
+}

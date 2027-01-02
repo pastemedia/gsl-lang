@@ -41,9 +41,9 @@ Use one to 32 elements with unique IDs. Each role takes an ID followed by quoted
 
 ## Vector illustrations
 
-For a text-only poster or invitation, the composer automatically tries an extra `illustrated` concept. Posters use a sunburst and invitations use a floral design. Add `prefer: illustrated;` to give this concept a ranking bonus or enable it on other text-only formats. The three standard alternatives remain available.
+For a text-only poster or invitation, the composer automatically tries an extra `illustrated` concept. Posters use a sunburst and invitations use a floral design. Add `prefer: illustrated;` to give this concept a ranking bonus or enable it on other formats, including briefs with raster images. The three standard alternatives remain available.
 
-Use `motif` when the artwork must appear in every concept. Pick `arches`, `bloom` or `sunburst`, or supply your own layers as in the [Harbour campaign](../examples/briefs/harbour.gsldesign). With an explicit motif, `feature` places the artwork above the copy, `split` puts it on the left and `stack` puts it below. Choose one of these three preferences or let GSL rank them. Motifs currently require text roles without raster image roles.
+Use `motif` when the artwork must appear in every concept. Pick `arches`, `bloom` or `sunburst`, or supply your own layers as in the [Harbour campaign](../examples/briefs/harbour.gsldesign). For text with an explicit motif, `feature` places the artwork above the copy, `split` puts it on the left and `stack` puts it below. Choose one of these three preferences or let GSL rank them. A motif requires at least one text role. See [mixed artwork](#mixed-artwork) for layouts with photographs or logos.
 
 ```gsl
 @version 0.9;
@@ -67,9 +67,42 @@ gsl create examples/briefs/atrium.gsldesign --out atrium-proof
 gsl create examples/briefs/harbour.gsldesign --out harbour-proof
 ```
 
+## Mixed artwork
+
+Combine a motif with images and text in a single design or campaign. The [Open Press workshop example](../examples/a4_poster/press-motif.gsldesign) keeps the four-colour proof editable as a raster image and the sunburst as separate vector paths.
+
+```gsl
+@version 0.9;
+@design "Open Press spring workshop" {
+    type: poster;
+    size: 148mm 210mm;
+    min-font-size: 10pt;
+    theme: midnight;
+    motif: sunburst;
+    hero: swatches "assets/press.jpg";
+    protect-region: front swatches color_bars 7% 12% 93% 58.5%;
+    headline: title "OPEN PRESS";
+    subheadline: workshop "Four colours, one print";
+    body: date "12 April   /   11 am";
+}
+```
+
+Run `gsl create examples/a4_poster/press-motif.gsldesign --out workshop`. An explicit motif appears in every candidate. For an optional motif use `prefer: illustrated;` in place of the motif declaration. With a single hero this can produce up to five candidates, including both a standard overlay and a separate illustrated composition.
+
+| Layout | Image placement |
+| --- | --- |
+| `stack` | Above the illustration and copy |
+| `feature` | Below the illustration and copy |
+| `split` | Left of the illustration and copy |
+| `overlay` | A single hero covers the bleed. An opaque panel holds the motif and copy together. |
+
+For separate images, GSL measures grids in source order and compares four allocations of page space. It preserves source proportions with `contain`, respects effective resolution, caps the longer side of each logo at 32% of the short page edge and returns unused space to the copy and motif. The solver rejects layouts with missing, fully transparent or undersized pictures. The report gives the final `image_frames_mm` as x, y, width and height. The `image_area_fraction` and `image_prominence` fields describe the selected grid. Prominence measures how much of the desired area each role receives, with greater weight for hero and product shots. An illustrated concept loses up to 20 points for undersized imagery.
+
+For a full-bleed composition, the crop search reserves a panel clear of detected or annotated subjects. The panel uses the resolved paper color so motif layers retain their palette. If no such area fits, a separate-image layout can still pass. The usual overlay restrictions apply. GSL rechecks subject visibility after critic edits, rejects text that leaves its panel and checks separate image frames for collisions. The generated brief includes `preserve-image` checks to detect altered source files during later review and checked export.
+
 ## Photo overlays
 
-A single hero with one or more text roles and no other images adds a fourth concept automatically. Invitations and certificates with formal styling use the standard three layouts. Use `prefer: overlay;` to give the photo layout a ranking bonus. The other concepts remain eligible if a photo cannot cover the bleed at the required resolution or if no safe area is available.
+A single hero with one or more text roles and no other images adds an overlay concept automatically. Invitations and certificates with formal styling use the standard three layouts. Use `prefer: overlay;` to give the photo layout a ranking bonus. The other concepts remain eligible if a photo cannot cover the bleed at the required resolution or if no safe area is available.
 
 ```gsl
 @design "Museum event" {
@@ -84,7 +117,7 @@ A single hero with one or more text roles and no other images adds a fourth conc
 
 The example above requires a local portrait and the vision extra. To try a print job using the bundled artwork, run `gsl create examples/a4_poster/press-overlay.gsldesign --out postcard`.
 
-GSL tests up to five cover crops and samples candidate text areas on an oriented thumbnail. It excludes regions near detected subjects, scores the remaining space by area, luminance variation and estimated contrast, and chooses an ink from the allowed palette when supplied. If no direct placement qualifies, it tries a translucent panel using the paper color. Measured line heights determine the final copy spacing. The hero, optional panel and text remain editable.
+GSL tests up to five cover crops and samples candidate text areas on an oriented thumbnail. It excludes regions near detected subjects, scores the remaining space by area, luminance variation and estimated contrast, and chooses an ink from the allowed palette when supplied. For text alone, if no direct placement qualifies, it tries a translucent panel using the paper color. A required motif always uses an opaque panel. Measured line heights determine the final copy spacing. The hero, optional panel and text remain editable.
 
 The concept’s `photo` record describes the initial crop, region, ink and any backing panel in millimetres. The `contrast` array measures the final rendered text after corrections. GSL checks that the hero still covers the bleed and each detected subject retains at least 99% visibility after repair and visual feedback. Detection depends on the installed models and requested rules. Use explicit `protect-subject` rules to require detection. Always inspect the proof for unrecognized subjects and important background details.
 

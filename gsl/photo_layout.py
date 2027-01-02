@@ -53,7 +53,7 @@ def _blocked(subjects, boxes, region, placement_mm, margin):
     return False
 
 
-def plan_photo(hero, root, spec, style, brand):
+def plan_photo(hero, root, spec, style, brand, *, require_panel=False):
     path = root / hero.value
     rules = [r for r in spec.subjects if r.page == "front" and r.target == hero.name]
     subjects, failures = detect(path, root, rules)
@@ -111,7 +111,7 @@ def plan_photo(hero, root, spec, style, brand):
                                   estimated_ratio=round(ratio, 3), luminance_std=round(texture, 4))
         if abs(w-spec.width-2*b) < .001 and abs(h-spec.height-2*b) < .001:
             break
-    return result or fallback
+    return fallback if require_panel else result or fallback
 
 
 def valid_photo(project, report, spec):
