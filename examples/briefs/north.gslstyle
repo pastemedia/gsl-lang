@@ -1,0 +1,9 @@
+@style {
+    palette: #102735 #fff8e9 #ffd371;
+    display-font: "DejaVu Serif";
+    body-font: "DejaVu Sans";
+    density: balanced;
+    prefer: portrait display;
+    prefer: square stack;
+    prefer: landscape split;
+}

@@ -1,0 +1,9 @@
+@version 0.9;
+@campaign "North Gallery print weekend" {
+    output: poster 148mm 210mm 3mm;
+    output: screen 1080px 540px;
+    headline: event "NORTH";
+    subheadline: title "Print weekend";
+    body: date "16 May   /   10 am";
+    action: venue "North Gallery";
+}

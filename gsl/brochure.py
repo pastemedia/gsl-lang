@@ -6,9 +6,8 @@ from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .art_direction import direction
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
-from .autonomous import THEMES, fail, measure_copy, parse_design, quote, stage_assets
+from .autonomous import appearance, fail, measure_copy, parse_design, quote, stage_assets
 from .brand import read_profile
 from .page_review import refine_pages
 from .diagnostics import GSLError
@@ -65,10 +64,10 @@ def _parse(module):
     source = format_module(replace(module, items=[*module.items[:-1], design]))
     defaults = {"size": "297mm 210mm", "bleed": "3mm", "safe-inset": "6mm", "min-font-size": "10pt"}
     extra = "".join(f"{k}:{v};" for k, v in defaults.items() if not any(d.name == k for d in common))
-    _, options, _, spec = parse_design(source.rstrip()[:-1]+extra+'headline: title "Brochure";}', module.file)
+    _, options, _, spec = parse_design(source.rstrip()[:-1]+extra+'headline: title "Brochure";}', module.file, multipage=True)
     if options.get("pixels") or spec.inset <= 0:
         fail("Brochures require physical dimensions and a positive safe inset")
-    return fold, (tuck or 3.) if fold == "roll-fold" else 0., panels, images, spec, options.get("theme", "paper")
+    return fold, (tuck or 3.) if fold == "roll-fold" else 0., panels, images, spec, options
 
 
 def fold_plan(fold, tuck, spec):
@@ -214,7 +213,7 @@ def _fold_guide(root, report, sides, spec):
 
 
 def brochure(module, path, out, profile, critic):
-    fold, tuck, panels, images, spec, theme = _parse(module)
+    fold, tuck, panels, images, spec, options = _parse(module)
     sides = fold_plan(fold, tuck, spec)
     brand = read_profile(profile) if profile else {}
     summary = {"passed": False, "intent": spec.intent, "fold": fold, "tuck_mm": tuck,
@@ -223,7 +222,10 @@ def brochure(module, path, out, profile, critic):
         root = Path(temp)/"package"
         root.mkdir()
         assets = stage_assets(path, root/"media", [ref for ref, _ in images.values()])
-        style = direction(THEMES[theme], brand, spec.contrast_all, assets)
+        style = appearance(options, spec, brand, assets)
+        summary["style"] = style
+        if "style_choices" in options:
+            summary["style_choices"] = options["style_choices"]
         checks = root/"checks.gslbrief"
         try:
             source, rules = _compose(sides, panels, images, assets, spec, style,

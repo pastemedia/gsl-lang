@@ -52,7 +52,7 @@ def _inventory(root):
     return files
 
 
-def make_creation_server(design, profile=None, destination=None):
+def make_creation_server(design, profile=None, destination=None, *, style=None):
     from mcp.server.fastmcp import FastMCP, Image
 
     server = FastMCP("GSL Create", instructions=(
@@ -64,8 +64,13 @@ def make_creation_server(design, profile=None, destination=None):
     def inputs():
         source = design.read_bytes()
         brand = profile.read_bytes() if profile else b""
-        revision = sha256(sha256(source).digest()+sha256(brand).digest()).hexdigest()
+        preferences = style.read_bytes() if style else None
+        digest = sha256(sha256(source).digest()+sha256(brand).digest())
+        if preferences is not None:
+            digest.update(sha256(preferences).digest())
+        revision = digest.hexdigest()
         return {"source": source.decode(), "profile": brand.decode() if profile else None,
+                "style": preferences.decode() if preferences is not None else None,
                 "revision": revision, "delivery_enabled": destination is not None}
 
     def package(expected_package):
@@ -81,7 +86,7 @@ def make_creation_server(design, profile=None, destination=None):
 
     @server.tool()
     def gsl_design() -> dict[str, object]:
-        """Read the configured semantic source, optional brand profile and input revision."""
+        """Read the configured semantic source, optional brand profile, style and input revision."""
         return inputs()
 
     @server.tool(structured_output=False)
@@ -125,7 +130,7 @@ def make_creation_server(design, profile=None, destination=None):
             root = Path(workspace.name)/token
             critic = None if feedback is None else lambda request: feedback.get(request["proof_id"])
             try:
-                report = create(design, root, profile, critic=critic, regions=regions)
+                report = create(design, root, profile, critic=critic, regions=regions, style=style)
             except GSLError as exc:
                 return {"passed": False, "diagnostics": [d.to_dict() for d in exc.diagnostics]}
             if not report["passed"]:
@@ -163,6 +168,22 @@ def make_creation_server(design, profile=None, destination=None):
             if source is None:
                 raise ValueError("Pending proof needs a visual review")
             return {"source": read_checked(root, source).decode()}
+
+    @server.tool()
+    def gsl_style(expected_package: str, proof_id: str) -> dict[str, str]:
+        """Return reusable @style text for a passing concept or publication without writing a file."""
+        from .design_style import LAYOUTS, style_source
+        with lock:
+            root = package(expected_package)
+            if proof_id not in session["index"]:
+                raise ValueError("Unknown proof ID")
+            _, source = session["index"][proof_id]
+            if source is None or source.stem not in (*LAYOUTS, "design"):
+                raise ValueError("Choose a final concept or publication proof")
+            if _inventory(root) != session["inventory"]:
+                raise ValueError("Proof package changed. Recompose before extracting a style.")
+            concept = None if source.stem == "design" else source.stem
+            return {"style": style_source([root/source.parent], concept=concept)}
 
     if destination:
         @server.tool()

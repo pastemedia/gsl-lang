@@ -67,14 +67,17 @@ class CreationServerTests(unittest.TestCase):
             design = Path(folder)/"invite.gsldesign"
             design.write_text('@design "Opening" { size:120mm 180mm; headline: title "OPEN"; action: fee "Free"; }')
             out = Path(folder)/"result"
+            style = Path(folder)/"local.gslstyle"
+            style.write_text('@style {prefer: portrait feature;}')
             tools = await make_creation_server(design).list_tools()
             self.assertNotIn("gsl_deliver", [t.name for t in tools])
             params = StdioServerParameters(command=sys.executable, args=[
-                "-m", "gsl.mcp_server", str(design), "--create", "--out", str(out)])
+                "-m", "gsl.mcp_server", str(design), "--create", "--out", str(out), "--style", str(style)])
             async with stdio_client(params) as streams, ClientSession(*streams) as client:
                 await client.initialize()
                 info = (await client.call_tool("gsl_design")).structuredContent
                 self.assertTrue(info["delivery_enabled"])
+                self.assertEqual(info["style"], style.read_text())
                 stale = await client.call_tool("gsl_create", {"expected_revision": "old"})
                 self.assertTrue(stale.isError)
                 result = await client.call_tool("gsl_create", {"expected_revision": info["revision"]})
@@ -89,9 +92,17 @@ class CreationServerTests(unittest.TestCase):
                 png = base64.b64decode((await client.call_tool("gsl_preview", proof)).content[0].data)
                 source = (await client.call_tool("gsl_source", proof)).structuredContent["source"]
                 self.assertIn("OPEN", source)
+                saved = (await client.call_tool("gsl_style", proof)).structuredContent["style"]
+                self.assertIn("prefer: portrait feature;", saved)
+                self.assertNotIn("OPEN", saved)
+                style.write_text('@style {prefer: split;}')
+                self.assertTrue((await client.call_tool("gsl_style", proof)).isError)
+                self.assertTrue((await client.call_tool("gsl_deliver", args)).isError)
+                style.write_text(info["style"])
                 staged = next(Path(folder).glob("*/" + report["package"] + "/design.pdf"))
                 original = staged.read_bytes()
                 staged.write_bytes(b"changed")
+                self.assertTrue((await client.call_tool("gsl_style", proof)).isError)
                 self.assertTrue((await client.call_tool("gsl_deliver", args)).isError)
                 self.assertFalse(out.exists())
                 staged.write_bytes(original)

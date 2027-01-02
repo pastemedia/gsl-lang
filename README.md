@@ -10,6 +10,13 @@ Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose u
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
+[Reuse an approved style](spec/gsl-0.9.md#reusable-design-styles) across designs and publications. Try the [North Gallery campaign](examples/briefs/north.gsldesign) with its [style file](examples/briefs/north.gslstyle). Save the choices you want an AI agent to use again.
+
+```bash
+gsl create examples/briefs/north.gsldesign --style examples/briefs/north.gslstyle --out north-proof
+gsl save-style north-proof --out gallery.gslstyle
+```
+
 [Fit a headline and supporting copy](spec/gsl-0.9.md#display-typography) to a poster, leaflet or campaign. GSL measures the words, compares spacing in rendered proofs and keeps the headline prominent through visual corrections. Try the [Print Lab workshop](examples/briefs/print-lab.gsldesign).
 
 [Set multilingual type](spec/gsl-0.9.md#multilingual-type) with automatic reading direction and font selection. The [community exhibition poster](examples/briefs/languages.gsldesign) combines Arabic, Hindi, Meetei Mayek and English. GSL checks the fonts used for each line against your brand profile.

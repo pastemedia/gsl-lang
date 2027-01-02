@@ -18,7 +18,7 @@ from .brand import read_profile
 from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
 from .diagnostics import Diagnostic, GSLError
 from .parser import parse_source
-from . import display_type, motifs
+from . import design_style, display_type, motifs
 from .design_type import locale_field, plan_type, report_type
 from .photo_layout import plan_photo, valid_photo
 from .sdk import GSLProject
@@ -58,13 +58,16 @@ def fail(message, item=None):
     raise GSLError([Diagnostic("GSL-DESIGN-001", "error", message, getattr(item, "span", None))])
 
 
-def parse_design(source, filename="<design>"):
+def parse_design(source, filename="<design>", *, multipage=False):
     items = parse_source(source, filename).items
     if items and isinstance(items[0], Directive) and items[0].name == "version":
         version = items.pop(0)
         if (len(version.args) != 1 or not isinstance(version.args[0], NumberValue)
                 or version.args[0].raw != "0.9" or version.args[0].unit or version.body is not None):
             fail("Expected @version 0.9 for a semantic design", version)
+    settings = None
+    if items and isinstance(items[0], Directive) and items[0].name == "style":
+        settings = design_style.read_style(items.pop(0))
     if len(items) != 1 or not isinstance(items[0], Directive) or items[0].name != "design":
         fail('Expected @design "intent" { ... }')
     block = items[0]
@@ -96,7 +99,7 @@ def parse_design(source, filename="<design>"):
             options[key] = values[0].name
         elif key in ("theme", "prefer", "density"):
             allowed = {"theme": THEMES, "density": display_type.DENSITIES,
-                       "prefer": ("stack", "split", "feature", "overlay", "illustrated", "display")}[key]
+                       "prefer": design_style.LAYOUTS}[key]
             if (key in options or len(values) != 1 or not isinstance(values[0], IdentValue)
                     or values[0].name not in allowed):
                 fail(f"Expected one {key} from {', '.join(allowed)}", field)
@@ -136,6 +139,13 @@ def parse_design(source, filename="<design>"):
         fail("Overlay needs one hero and text only, outside formal designs", block)
     if ("density" in options or options.get("prefer") == "display") and not display_type.eligible(elements, options):
         fail("Display type and density require one leading headline and one to nine supporting text roles without a motif", block)
+    if settings and not multipage:
+        # Resolve orientation after format defaults but before adding a
+        # preferred illustration or falling back to the format's layout.
+        sizing = list(rules)
+        defaults(dict(options), sizing, fail)
+        dims = parse_brief('@brief "Size" { ' + ' '.join(sizing) + ' }')
+        design_style.apply_layout(settings, elements, options, dims)
     motifs.prepare(options, names, rules, any(e.role in IMAGES for e in elements), fail)
     if "illustration" in options and not any(e.role in TEXT for e in elements):
         fail("Include at least one text role with the motif", block)
@@ -154,7 +164,25 @@ def parse_design(source, filename="<design>"):
         spec = parse_brief(brief)
     if "pixels" in options and spec.bleed:
         fail("Screen artwork cannot specify bleed", block)
+    if settings:
+        options["preferences"] = settings
+        if multipage:
+            skipped = {key: "multi-page" for key in ("prefer", "density") if key in settings}
+            options["style_choices"] = dict(orientation=design_style.shape(spec.width, spec.height),
+                                            applied={}, skipped=skipped)
     return elements, options, brief, spec
+
+
+def appearance(options, spec, brand, assets, *, reference=None, book=False):
+    style = direction(THEMES[options.get("theme", "paper")], brand, spec.contrast_all, assets, reference)
+    if not brand.get("allowed_fonts"):
+        if options.get("type") in ("invitation", "certificate"):
+            style["display"] = "DejaVu Serif"
+        if book:
+            style["body"] = "DejaVu Serif"
+    if "preferences" in options:
+        design_style.apply_appearance(options["preferences"], options, spec, style, brand)
+    return style
 
 
 def overlay_eligible(items, options):
@@ -406,7 +434,7 @@ def _annotate(brief, regions, items, assets):
     return brief.rstrip()[:-1] + "\n".join(lines) + "\n}\n"
 
 
-def create(path, out, profile=None, *, critic=None, regions=None):
+def create(path, out, profile=None, *, critic=None, regions=None, style=None):
     """Stage candidates privately and publish only a verified package."""
     path, out = Path(path).resolve(), Path(out).absolute()
     try:
@@ -414,6 +442,10 @@ def create(path, out, profile=None, *, critic=None, regions=None):
             fail("Choose a new output directory")
         source = path.read_text(encoding="utf-8")
         module = parse_source(source, str(path))
+        if style is not None:
+            from .formatter import format_module
+            module = design_style.attach(module, style)
+            source = format_module(module)
         if regions and any(isinstance(d, Directive) and d.name in ("brochure", "publication", "catalogue")
                            for d in module.items):
             fail("Asset regions require a design or campaign")
@@ -453,7 +485,29 @@ def stage_assets(path, root, refs, pixels=None):
 
 
 def _create(source, path, out, profile, critic, regions=None):
+    report = _compose_design(source, path, out, profile, critic, regions)
+    if report["passed"] or "style_choices" not in report:
+        return report
+    # Retry only technical failures. Never bypass or repeat a visual review.
+    concepts = report["concepts"]
+    if any("visual_reviews" in c for c in concepts):
+        return report
+    applied = report["style_choices"]["applied"]
+    fonts = {k: applied[k] for k in ("display-font", "body-font") if k in applied}
+    errors = {d["code"] for c in concepts for d in c.get("diagnostics", [])}
+    if not fonts or not errors.intersection({"GSL-FIT-001", "GSL-PRE-020", "GSL-PRE-023"}):
+        return report
+    return _compose_design(source, path, out, profile, critic, regions,
+                           retry={"fonts": fonts, "diagnostics": sorted(errors)})
+
+
+def _compose_design(source, path, out, profile, critic, regions, retry=None):
     items, options, brief, spec = parse_design(source, str(path))
+    if retry:
+        options["style_choices"]["retry"] = retry
+        for key in retry["fonts"]:
+            del options["preferences"][key]
+            options["style_choices"]["skipped"][key] = "font-fit"
     pixels = options.get("pixels")
     profile = Path(profile) if profile else None
     brand = read_profile(profile) if profile else {}
@@ -480,10 +534,8 @@ def _create(source, path, out, profile, critic, regions=None):
                 spec = parse_brief(brief)
         rules.write_text(brief, encoding="utf-8")
         reference = next((e.value for e in items if e.name == options.get("palette-from")), None)
-        style = direction(THEMES[options.get("theme", "paper")], brand, spec.contrast_all, assets, reference)
+        style = appearance(options, spec, brand, assets, reference=reference)
         style["type"] = options.get("type", "custom")
-        if style["type"] in ("invitation", "certificate") and not brand.get("allowed_fonts"):
-            style["display"] = "DejaVu Serif"
         style["typography"] = plan_type(items, options, style, brand, TEXT)
         lead = next((e.name for e in items if e.role == "headline"), next(iter(style["typography"]), None))
         style["reading_direction"] = ("rtl" if lead and style["typography"][lead]["direction"] == "rtl"
@@ -587,6 +639,8 @@ def _create(source, path, out, profile, critic, regions=None):
                 entry.update(diagnostics=[d.to_dict() for d in exc.diagnostics])
         summary = {"passed": bool(best), "intent": spec.intent, "concepts": reports,
                    "roles": roles, "style": style, "assets": assets, "policy": design_policy(options, spec)}
+        if "style_choices" in options:
+            summary["style_choices"] = options["style_choices"]
         if best:
             _, layout, winner = best
             summary["selected"] = layout

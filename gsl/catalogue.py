@@ -7,9 +7,8 @@ from math import ceil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .art_direction import direction
 from .ast_nodes import Declaration, Directive, NumberValue, StringValue
-from .autonomous import THEMES, fail, measure_copy, parse_design, quote, stage_assets
+from .autonomous import appearance, fail, measure_copy, parse_design, quote, stage_assets
 from .brand import read_profile
 from .content_checks import parse_price
 from .formatter import format_module
@@ -105,10 +104,10 @@ def _parse(module, path):
     source = format_module(replace(module, items=[*module.items[:-1], design]))
     defaults = {"size": "210mm 297mm", "safe-inset": "12mm", "min-font-size": "10pt"}
     extra = "".join(f"{k}:{v};" for k, v in defaults.items() if not any(d.name == k for d in fields))
-    _, options, _, spec = parse_design(source.rstrip()[:-1]+extra+'headline: title "Catalogue";}', module.file)
+    _, options, _, spec = parse_design(source.rstrip()[:-1]+extra+'headline: title "Catalogue";}', module.file, multipage=True)
     if options.get("pixels") or spec.inset <= 0:
         fail("Use a physical catalogue size and positive safe inset")
-    return items, spec, options.get("theme", "paper"), columns, currency, language
+    return items, spec, options, columns, currency, language
 
 
 def _plan(items, spec, style, columns, assets, ppi):
@@ -223,7 +222,7 @@ def _compose(items, spec, style, grid, assets, ppi):
 
 
 def catalogue(module, path, out, profile, critic):
-    items, spec, theme, columns, currency, language = _parse(module, path)
+    items, spec, options, columns, currency, language = _parse(module, path)
     brand = read_profile(profile) if profile else {}
     ppi = brand.get("minimum_effective_ppi", DEFAULT_PRESS_PPI)
     with TemporaryDirectory(dir=out.parent) as temp:
@@ -232,7 +231,7 @@ def catalogue(module, path, out, profile, critic):
         assets = stage_assets(path, root/"media", [p.image for p in items if p.image])
         if any("no-opaque-samples" in a["warnings"] for a in assets.values()):
             fail("Use visible product photographs")
-        style = direction(THEMES[theme], brand, spec.contrast_all, assets)
+        style = appearance(options, spec, brand, assets)
         grid = _plan(items, spec, style, columns, assets, ppi)
         source, brief, products = _compose(items, spec, style, grid, assets, ppi)
         checks = root/"checks.gslbrief"
@@ -242,6 +241,8 @@ def catalogue(module, path, out, profile, critic):
                                 previews=root/("proof-0" if critic is not None else "proof"))
         summary = dict(passed=False, intent=spec.intent, grid=grid, products=products, currency=currency,
                        assets=assets, style=style, diagnostics=report["diagnostics"])
+        if "style_choices" in options:
+            summary["style_choices"] = options["style_choices"]
         if not report["passed"]:
             return summary
         selected = refine_pages(project, report, summary, critic, spec, checks, profile)

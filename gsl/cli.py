@@ -160,6 +160,11 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("input", type=Path)
     create.add_argument("--out", type=Path, required=True)
     create.add_argument("--profile", type=Path)
+    create.add_argument("--style", type=Path, help="Apply a reusable @style to a design or campaign")
+    save = sub.add_parser("save-style", help="Save preferences from selected reviewed designs")
+    save.add_argument("packages", type=Path, nargs="+")
+    save.add_argument("--concept", help="Select a passing layout instead of the winner")
+    save.add_argument("--out", type=Path, required=True)
     visual = create.add_mutually_exclusive_group()
     visual.add_argument("--critic", type=Path, help="Trusted local executable receiving proof JSON on stdin")
     visual.add_argument("--feedback", type=Path, help="Agent visual feedback JSON keyed by proof ID")
@@ -347,11 +352,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(analyse_directory(args.directory), ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS)
 
+        if args.command == "save-style":
+            from .design_style import save_style
+            settings = save_style(args.packages, args.out, concept=args.concept)
+            print(json.dumps({"passed": True, "style": settings}, ensure_ascii=False, indent=2))
+            return int(ExitCode.SUCCESS)
+
         if args.command == "create":
             from .autonomous import create
             from .design_critic import command_critic, file_critic
             critic = command_critic(args.critic) if args.critic else file_critic(args.feedback) if args.feedback else None
-            result = create(args.input, args.out, args.profile, critic=critic)
+            result = create(args.input, args.out, args.profile, critic=critic, style=args.style)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return int(ExitCode.SUCCESS if result["passed"] else ExitCode.PREFLIGHT_FAILURE)
 
@@ -629,7 +640,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return int(ExitCode.UNSUPPORTED_OUTPUT)
     except GSLError as exc:
-        if args.command in ("review", "repair", "create", "analyse-assets"):
+        if args.command in ("review", "repair", "create", "save-style", "analyse-assets"):
             print(json.dumps({"passed": False, "pages": [], "diagnostics": [d.to_dict() for d in exc.diagnostics]}, ensure_ascii=False))
             return int(exc.exit_code)
         as_json = getattr(args, "as_json", False)

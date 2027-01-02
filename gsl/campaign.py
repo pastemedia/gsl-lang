@@ -9,6 +9,7 @@ from .ast_nodes import Declaration, Directive, IdentValue, NumberValue
 from .autonomous import _create, fail, parse_design
 from .formatter import format_module
 from .design_formats import PHYSICAL
+from .design_style import shape
 
 
 def _outputs(module):
@@ -45,7 +46,7 @@ def _outputs(module):
         source = format_module(replace(module, items=[*module.items[:-1], design]))
         _, options, _, spec = parse_design(source, module.file)
         if "prefer" not in options:
-            choice = "split" if spec.width > spec.height * 1.2 else "feature" if spec.height > spec.width * 1.2 else "stack"
+            choice = {"landscape": "split", "portrait": "feature", "square": "stack"}[shape(spec.width, spec.height)]
             source = source.rstrip()[:-1] + f"  prefer: {choice};\n}}\n"
         yield name, source, options.get("pixels")
 

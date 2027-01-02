@@ -8,9 +8,8 @@ import re
 
 from PIL import Image
 
-from .art_direction import direction
 from .ast_nodes import Declaration, Directive, IdentValue, StringValue
-from .autonomous import THEMES, fail, parse_design, quote, stage_assets
+from .autonomous import appearance, fail, parse_design, quote, stage_assets
 from .brand import read_profile
 from .page_review import refine_pages
 from .color import contrast_ratio
@@ -100,12 +99,12 @@ def _parse(module, base):
     source = format_module(replace(module, items=[*module.items[:-1], design]))
     defaults = {"size": "148mm 210mm" if kind == "book" else "210mm 297mm", "safe-inset": "14mm"}
     extra = "".join(f"{k}: {v};" for k, v in defaults.items() if not any(d.name == k for d in shared))
-    _, options, _, spec = parse_design(source.rstrip()[:-1] + extra + 'headline: cover_title "Title";}', module.file)
+    _, options, _, spec = parse_design(source.rstrip()[:-1] + extra + 'headline: cover_title "Title";}', module.file, multipage=True)
     if options.get("pixels") or min(spec.width, spec.height) - 2*spec.inset < 45:
         fail("A publication needs physical dimensions and at least 45mm inside the margins")
     if illustrations.keys() - {None, *(c.name for c in chapters)}:
         fail("Illustration references an unknown chapter", block)
-    return settings, chapters, spec, options.get("theme", "paper"), illustrations
+    return settings, chapters, spec, options, illustrations
 
 
 def _prepare_images(path, root, images, spec, brand):
@@ -358,11 +357,9 @@ def _placements(gir, images, chapters):
 
 
 def publish(module, path, out, profile, critic):
-    settings, chapters, spec, theme, images = _parse(module, path.parent)
+    settings, chapters, spec, options, images = _parse(module, path.parent)
     brand = read_profile(profile) if profile else {}
-    style = direction(THEMES[theme], brand, spec.contrast_all, {})
-    if settings["type"] == "book" and not brand.get("allowed_fonts"):
-        style["body"] = "DejaVu Serif"
+    style = appearance(options, spec, brand, {}, book=settings["type"] == "book")
     def on_white(color):
         return contrast_ratio(tuple(bytes.fromhex(color[1:])), (255, 255, 255))
 
@@ -371,6 +368,9 @@ def publish(module, path, out, profile, critic):
         style["interior_"+role] = style[role] if on_white(style[role]) >= spec.contrast_all else darkest
     language = settings.get("language", "und")
     summary = {"passed": False, "title": spec.intent, "type": settings["type"], "attempts": []}
+    summary["style"] = style
+    if "style_choices" in options:
+        summary["style_choices"] = options["style_choices"]
     with TemporaryDirectory(dir=out.parent) as tmp, detection_session():
         root = Path(tmp)/"package"
         root.mkdir()
