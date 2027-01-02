@@ -30,6 +30,8 @@ gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 
 [Connect a visual critic](spec/gsl-0.9.md#visual-feedback-and-verified-corrections) with `--feedback`, a Python callback or a trusted local adapter to review proofs and request verified corrections. [Multi-page corrections](spec/gsl-0.9.md#multi-page-visual-correction) recheck the entire book, magazine or brochure and keep the last approved revision if any page scores lower.
 
+[Run GSL DesignBench](benchmarks/designbench.md) to check creation, repair and rejection of invalid artwork. Compare proof sheets and source revisions across runs. The default suite uses 20 cases, with 980 additional generated variations available.
+
 ## Design with an AI assistant
 
 Give ChatGPT, Codex, Gemini, Antigravity or another assistant the [portable GSL design guide](spec/ai-design.md) and your brief. An agent with shell and image access can write GSL, inspect every page, correct the source and export a PDF. GSL runs locally and needs no model key. The assistant supplies the design judgment and runs the correction loop.
