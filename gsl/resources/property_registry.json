@@ -986,6 +986,14 @@
       "description": "Local frame length or sibling frame reference",
       "inherited": false
     },
+    "text-orientation": {
+      "type": "enum",
+      "applies_to": ["text", "span"],
+      "values": ["upright", "mixed", "sideways"],
+      "default": "upright",
+      "description": "Orient words within vertical text columns",
+      "inherited": false
+    },
     "writing-mode": {
       "type": "enum",
       "applies_to": ["text"],

@@ -1,0 +1,21 @@
+@version 0.8;
+document transit {
+  size: 96mm 116mm;
+  page departure {
+    rect paper { at: 0mm 0mm; size: 96mm 116mm; fill: #fcf6e9; }
+    rect stripe { at: 86mm 12mm; size: 1mm 92mm; fill: #bc442b; }
+    text story {
+      at: 12mm 12mm; size: 70mm 92mm;
+      font-family: "Noto Sans CJK JP"; font-size: 7mm; line-height: 2;
+      writing-mode: vertical-rl; text-orientation: mixed;
+      language: "ja"; fill: #183c50;
+      span station { content: "東京"; ruby: "とうきょう"; fill: #a63925; }
+      span time { content: "駅を08:30に出発。"; }
+      span train { content: "Hikari"; text-orientation: sideways; language: "en"; fill: #a63925; }
+      span view { content: "の窓から見える富士山は、まだ雪をかぶっている。"; }
+      span platform { content: "次は"; }
+      span destination { content: "京都"; ruby: "きょうと"; fill: #a63925; }
+      span stop { content: "。"; }
+    }
+  }
+}

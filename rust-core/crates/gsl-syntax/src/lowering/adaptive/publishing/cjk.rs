@@ -1,16 +1,20 @@
-//! Upright CJK grid. A ruby base and its reading are one break unit.
+//! CJK grid. A ruby base and its reading are one break unit.
 use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
 struct Unit {
     run: usize,
+    sideways_cells: Option<usize>,
     base: Vec<String>,
     reading: Vec<String>,
 }
 
 impl Unit {
     fn advance(&self, em: f64) -> f64 {
-        (2 * self.base.len()).max(self.reading.len()) as f64 * em / 2.
+        self.sideways_cells
+            .unwrap_or_else(|| (2 * self.base.len()).max(self.reading.len())) as f64
+            * em
+            / 2.
     }
     fn newline(&self) -> bool {
         matches!(
@@ -21,8 +25,44 @@ impl Unit {
     fn can_follow(&self, previous: &Self) -> bool {
         !"」』）］】〉》〕。、！？：；ーぁぃぅぇぉっゃゅょァィゥェォッャュョ"
             .contains(self.base[0].chars().next().unwrap())
-            && !"「『（［【〈《〔".contains(previous.base.last().unwrap().chars().next().unwrap())
+            && !"「『（［【〈《〔"
+                .contains(previous.base.last().unwrap().chars().next_back().unwrap())
     }
+}
+
+fn orientation<'a>(node: &'a NodeAst, default: &'a str) -> Result<&'a str, String> {
+    match get(&node.props, "text-orientation").unwrap_or(default) {
+        value @ ("mixed" | "upright" | "sideways") => Ok(value),
+        _ => Err("Expected text-orientation: upright, mixed or sideways".into()),
+    }
+}
+
+fn latin(g: &str) -> bool {
+    let c = g.chars().next().unwrap();
+    c.is_ascii_alphanumeric() || (('\u{c0}'..='\u{24f}').contains(&c) && c.is_alphabetic())
+}
+
+// An internal connector belongs to the same shaped word as its neighbours.
+fn sideways_end(base: &[String], start: usize, orientation: &str) -> Option<usize> {
+    let mut i = start + 1;
+    if orientation == "sideways" && !base[start].trim().is_empty() {
+        while i < base.len() && !base[i].trim().is_empty() {
+            i += 1;
+        }
+    } else if orientation == "mixed" && latin(&base[start]) {
+        while i < base.len() {
+            if latin(&base[i]) {
+                i += 1;
+            } else if "-./:'’_".contains(&base[i]) && i + 1 < base.len() && latin(&base[i + 1]) {
+                i += 2;
+            } else {
+                break;
+            }
+        }
+    } else {
+        return None;
+    }
+    Some(i)
 }
 
 struct Line {
@@ -182,7 +222,7 @@ impl Composer {
         let exclusion = self.exclusions.remove(&n.id);
         n.props
             .retain(|p| !matches!(p.key.as_str(), "@grid-mode" | "wrap-around" | "wrap-gap"));
-        let breaks = compose(n, mode, targets, exclusion.as_ref())?;
+        let breaks = compose(self, n, mode, targets, exclusion.as_ref())?;
         if !breaks.is_empty() {
             self.inline_breaks.insert(n.id.clone(), breaks);
         }
@@ -191,6 +231,7 @@ impl Composer {
 }
 
 fn compose(
+    composer: &mut Composer,
     n: &mut NodeAst,
     mode: &str,
     targets: &mut [&mut NodeAst],
@@ -203,6 +244,7 @@ fn compose(
     };
     let (em, leading) = metrics(n)?;
     let horizontal = mode == "horizontal-tb";
+    let default = orientation(n, "upright")?;
     let mut regions = Vec::new();
     for frame in std::iter::once(&*n).chain(targets.iter().map(|t| &**t)) {
         let [w, h] = dimensions(frame)?;
@@ -262,26 +304,20 @@ fn compose(
         }
         apply_kerning(&mut run)?;
         run.props.retain(|p| p.key != "text-transform");
-        let features = get(&run.props, "font-features")
-            .unwrap_or("")
-            .trim_matches('"');
-        let features = if horizontal {
-            if features.is_empty() {
-                "kern=1".to_owned()
-            } else {
-                features.to_owned()
-            }
-        } else {
-            format!("{features},vert=1,vrt2=1")
-        };
-        set(
-            &mut run.props,
-            "font-features",
-            format!("\"{}\"", features.trim_start_matches(',')),
-        );
+        let orient = orientation(span, default)?;
+        set(&mut run.props, "direction", "ltr".into());
+        if get(&run.props, "font-features").is_none_or(|v| v.trim_matches('"').is_empty()) {
+            set(&mut run.props, "font-features", "\"kern=1\"".into());
+        }
         let base: Vec<_> = text.graphemes(true).map(str::to_owned).collect();
         count += base.len();
+        if count > 10000 {
+            return Err("Too many CJK glyphs".into());
+        }
         if let Some(value) = get(&span.props, "ruby") {
+            if orient == "sideways" {
+                return Err("Use upright or mixed orientation for ruby".into());
+            }
             let ruby = crate::string_content(value);
             if !value.starts_with('"')
                 || !value.ends_with('"')
@@ -296,15 +332,32 @@ fn compose(
             count += reading.len();
             units.push(Unit {
                 run: index,
+                sideways_cells: None,
                 base,
                 reading,
             });
         } else {
-            units.extend(base.into_iter().map(|g| Unit {
-                run: index,
-                base: vec![g],
-                reading: vec![],
-            }));
+            let mut i = 0;
+            while i < base.len() {
+                let (word, sideways_cells) = if let Some(end) = sideways_end(&base, i, orient) {
+                    let word = base[i..end].concat();
+                    if crate::is_rtl("auto", &word) {
+                        return Err("Sideways text requires a left-to-right word".into());
+                    }
+                    let width = composer.layout(&run, &word, 0.)?.width;
+                    i = end;
+                    (word, Some((width / em * 2. - 1e-8).ceil().max(1.) as usize))
+                } else {
+                    i += 1;
+                    (base[i - 1].clone(), None)
+                };
+                units.push(Unit {
+                    run: index,
+                    sideways_cells,
+                    base: vec![word],
+                    reading: vec![],
+                });
+            }
         }
         if count > 10000 {
             return Err("Too many CJK glyphs".into());
@@ -365,7 +418,25 @@ fn compose(
                             (axis, position)
                         };
                         let mut part = fragment(run, format!("{}__{}", run.id, children.len()));
-                        resize(&mut part, size, size);
+                        // Rotation uses the text-box center, so keep the pivot
+                        // centered on the vertical slot reserved for the word.
+                        let width = if unit.sideways_cells.is_some() {
+                            set(&mut part.props, "rotate", "90deg".into());
+                            advance
+                        } else {
+                            if !horizontal {
+                                let features =
+                                    get(&run.props, "font-features").unwrap().trim_matches('"');
+                                set(
+                                    &mut part.props,
+                                    "font-features",
+                                    format!("\"{features},vert=1,vrt2=1\""),
+                                );
+                            }
+                            size
+                        };
+                        let x = x - (width - size) / 2.;
+                        resize(&mut part, width, size);
                         for (key, value) in [
                             ("at", format!("{x}mm {y}mm")),
                             ("font-size", format!("{size}mm")),
@@ -640,6 +711,63 @@ mod tests {
             pair(&nodes[2].children[0].props, "at").unwrap(),
             Some([6., 3.])
         );
+    }
+
+    #[test]
+    fn mixed_words_and_span_overrides() {
+        let doc = crate::parse_document(
+            r#"@version 0.8; document d {page p {
+            text t {size:60mm 90mm; font-size:5mm; writing-mode:vertical-lr; text-orientation:mixed;
+            span first {content:"朝08:30。Café";}
+            span logo {text-orientation:upright;content:"AB";}
+            span name {text-orientation:sideways;content:"S+T";}
+            span note {content:"東";ruby:"ひがし";}}
+        }}"#,
+        )
+        .unwrap();
+        let parts = &doc.pages[0].layers[0].nodes[0].children;
+        let rotated: Vec<_> = parts
+            .iter()
+            .filter(|g| get(&g.props, "rotate") == Some("90deg"))
+            .map(content)
+            .collect();
+        assert_eq!(rotated, ["08:30", "Café", "S+T"]);
+        assert_eq!(
+            parts.iter().map(content).collect::<String>(),
+            "朝08:30。CaféABS+T東ひがし"
+        );
+        assert_eq!(content(&parts[4]), "A");
+        let [x, _] = pair(&parts[1].props, "at").unwrap().unwrap();
+        let [w, h] = dimensions(&parts[1]).unwrap();
+        assert!((x + (w - h) / 2.).abs() < 1e-7);
+    }
+
+    #[test]
+    fn sideways_tokens_move_intact_and_reject_invalid_modes() {
+        let compile = |body: &str| {
+            crate::parse_document(&format!(
+                "@version 0.8; document d {{page p {{ {body} }} }}"
+            ))
+        };
+        let story = r#"text t {size:5mm 20mm; font-size:5mm; writing-mode:vertical-rl;
+            text-orientation:mixed; paginate:true; content:"あいうGSL";}"#;
+        let doc = compile(story).unwrap();
+        assert_eq!(doc.pages.len(), 2);
+        assert_eq!(content(&doc.pages[1].layers[0].nodes[0].children[0]), "GSL");
+        for bad in [
+            story.replace("mixed", "unknown"),
+            story.replace("vertical-rl", "horizontal-tb"),
+            story.replace("20mm", "4mm"),
+            story
+                .replace("mixed", "sideways")
+                .replace("あいうGSL", "سلام"),
+            story.replace("mixed", "sideways").replace(
+                r#"content:"あいうGSL";"#,
+                r#"span a {content:"東";ruby:"ひがし";}"#,
+            ),
+        ] {
+            assert!(compile(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

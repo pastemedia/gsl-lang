@@ -240,6 +240,7 @@ class NativeInterop(unittest.TestCase):
             paged.write_text((examples / "ruby.gsl").read_text().replace("102mm 56mm;", "102mm 16mm; paginate:true;"))
             pdf = Path(tmp) / "reader.pdf"
             for src, expected in (
+                (examples / "transit.gsl", ["東京とうきょう駅を08:30に出発。Hikariの窓から見える富士山は、まだ雪をかぶっている。次は京都きょうと。"]),
                 (examples / "waves.gsl", ["海辺うみべの町に朝が来た。遠くから聞こえる波の音に耳を澄ます。白波しらなみが砂浜に小さな貝殻を残して、ゆっくりと引いていく。"]),
                 (examples / "harvest.gsl", ["秋の夕暮れ、田園でんえんの向こうの空を、群れ", "をなした渡り鳥わたりどりが南へ飛んでいく。"]),
                 (examples / "river.gsl", ["川に朝が来る。", "日本橋にほんばしをくぐり、小さな舟が東京湾とうきょうわんへ向かう。"]),
@@ -259,6 +260,22 @@ class NativeInterop(unittest.TestCase):
                     self.assertEqual(len(doc.pages), len(expected))
                     layouts.append([(g.id, round(g.x_mm, 4), round(g.y_mm, 4))
                                     for f in frames for g in f.children])
+                    if src.name == "transit.gsl":
+                        sideways = [g for g in frames[0].children if g.rotate_deg == 90]
+                        self.assertEqual([g.content for g in sideways], ["08:30", "Hikari"])
+                        self.assertEqual(sideways[1].language, "en")
+                        if shutil.which("pdftotext"):
+                            result = ET.fromstring(subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"]))
+                            words = {w.text: w.attrib for w in result.iter() if w.tag.endswith("}word")}
+                            for label in ("08:30", "Hikari"):
+                                box = words[label]
+                                width = float(box["xMax"]) - float(box["xMin"])
+                                height = float(box["yMax"]) - float(box["yMin"])
+                                self.assertGreater(height, width)
+                        for g in sideways:
+                            self.assertNotIn("vert=", g.font_features)
+                            self.assertGreaterEqual(g.y_mm + (g.h_mm - g.w_mm) / 2, -1e-6)
+                            self.assertLessEqual(g.y_mm + (g.h_mm + g.w_mm) / 2, frames[0].h_mm + 1e-6)
                     reader = PdfReader(pdf)
                     self.assertEqual(len(reader.pages), len(expected))
                     readings = {page.indirect_reference.idnum: "" for page in reader.pages}
@@ -272,6 +289,8 @@ class NativeInterop(unittest.TestCase):
                         elif isinstance(obj, dict):
                             if obj.get("/S") == "/Span":
                                 readings[obj.raw_get("/Pg").idnum] += obj["/ActualText"]
+                                if obj["/ActualText"] in ("08:30", "Hikari"):
+                                    self.assertEqual(obj["/A"]["/WritingMode"], "/LrTb")
                             collect(obj.get("/K"))
 
                     collect(reader.trailer["/Root"]["/StructTreeRoot"])

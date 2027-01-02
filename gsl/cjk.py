@@ -1,4 +1,5 @@
-"""Upright CJK grid. Measure atomic groups in half-em units."""
+"""CJK grid. Measure atomic groups in half-em units."""
+import math
 from dataclasses import replace
 
 import regex
@@ -6,6 +7,7 @@ import regex
 from .ast_nodes import StringValue
 from .layout import keyword
 from .publishing import paragraph_limits, reject
+from .typography import is_rtl, layout
 
 _OPEN = "「『（［【〈《〔"
 _CLOSE = "」』）］】〉》〕。、！？：；ーぁぃぅぇぉっゃゅょァィゥェォッャュョ"
@@ -18,8 +20,39 @@ _PARAGRAPH = {"\n", "\r", "\r\n", "\x85", "\u2029"}
 _BREAK = _PARAGRAPH | {"\u2028"}
 
 
+_ORIENTATIONS = ("upright", "mixed", "sideways")
+
+
+def _latin(g):
+    c = g[0]
+    return c.isascii() and c.isalnum() or "\u00c0" <= c <= "\u024f" and c.isalpha()
+
+
+def _groups(base, orientation):
+    """Keep words shaped as a unit. A connector belongs only between letters or digits."""
+    i = 0
+    while i < len(base):
+        start = i
+        i += 1
+        if orientation == "sideways" and not base[start].isspace():
+            while i < len(base) and not base[i].isspace():
+                i += 1
+        elif orientation == "mixed" and _latin(base[start]):
+            while i < len(base):
+                if _latin(base[i]):
+                    i += 1
+                elif base[i] in "-./:'’_" and i + 1 < len(base) and _latin(base[i+1]):
+                    i += 2
+                else:
+                    break
+        else:
+            yield base[start], False
+            continue
+        yield "".join(base[start:i]), True
+
+
 def _can_break(units, pos):
-    return units[pos][1][0][0] not in _CLOSE and units[pos-1][1][-1][0] not in _OPEN
+    return units[pos][1][0][0] not in _CLOSE and units[pos-1][1][-1][-1] not in _OPEN
 
 
 def _line(units, start, measure, em, *, lookahead=False):
@@ -90,6 +123,7 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
     em = frame.font_size_pt * 25.4 / 72
     horizontal = mode == "horizontal-tb"
     fields = compiler.layout_fields[id(frame)]
+    default = keyword(fields, "text-orientation", "upright", _ORIENTATIONS)
     paginate = keyword(fields, "paginate", "false", ("true", "false")) == "true"
     if paginate and (targets or not frame.id):
         reject(frame, "Use a named CJK story with either pagination or linked frames")
@@ -121,19 +155,32 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
         if (abs(run.font_size_pt - frame.font_size_pt) > 1e-7 or run.direction == "rtl"
                 or (_UNSUPPORTED | {"next-frame", "paginate", "widows", "orphans", "wrap-around", "wrap-gap"}) & fields.keys() or not run.content):
             reject(run, "Use nonempty upright spans at the frame font size")
+        orientation = keyword(fields, "text-orientation", default, _ORIENTATIONS)
         base = regex.findall(r"\X", run.content)
         count += len(base)
+        if count > 10000:
+            reject(frame, "Too many CJK glyphs")
         if "ruby" in fields:
+            if orientation == "sideways":
+                reject(run, "Use upright or mixed orientation for ruby")
             values = fields["ruby"].values
             if (len(values) != 1 or not isinstance(values[0], StringValue)
                     or not values[0].value.strip() or any(c.isspace() for c in run.content + values[0].value)):
                 reject(run, "Use one quoted ruby reading and base without whitespace")
             reading = regex.findall(r"\X", values[0].value)
             count += len(reading)
-            units.append((run, base, reading, max(2 * len(base), len(reading))))
+            units.append((run, base, reading, max(2 * len(base), len(reading)), False))
             annotated = True
         else:
-            units.extend((run, [g], [], 2) for g in base)
+            for word, sideways in _groups(base, orientation):
+                cells = 2
+                if sideways:
+                    if is_rtl("auto", word):
+                        reject(run, "Sideways text requires a left-to-right word")
+                    shaped = replace(run, direction="ltr", font_features=run.font_features or "kern=1")
+                    width = layout(shaped, word)[1].get_size()[0] / 131072
+                    cells = max(1, math.ceil(width * 2 - 1e-8))
+                units.append((run, [word], [], cells, sideways))
         if count > 10000:
             reject(frame, "Too many CJK glyphs")
 
@@ -155,9 +202,9 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
             # Recompute after backtracking over prohibited punctuation breaks.
             row = units[start:end]
             cursor = inset + (available - sum(u[3] for u in row) * em / 2) * align[frame.text_align]
-            for run, base, reading, cells in row:
+            for run, base, reading, cells, sideways in row:
                 advance = cells * em / 2
-                features = (run.font_features or "kern=1") if horizontal else (run.font_features + ",vert=1,vrt2=1").strip(",")
+                features = (run.font_features or "kern=1") if horizontal or sideways else (run.font_features + ",vert=1,vrt2=1").strip(",")
                 for role, glyphs, size, axis in (("RB", base, em, base_axis), ("RT", reading, em / 2, ruby_axis)):
                     first = cursor + (advance - len(glyphs) * size) / 2
                     for i, glyph in enumerate(glyphs):
@@ -166,8 +213,12 @@ def compose_grid(frame, runs, compiler, mode, targets=()):
                             continue
                         position = first + i * size
                         x, y = (position, axis) if horizontal else (axis, position)
+                        # Text rotates about its center. Keep that center at the
+                        # middle of the reserved vertical slot.
+                        width = advance if sideways else size
+                        x -= (width - size) / 2
                         part = replace(run, id=f"{run.id}__{len(children)}", content=glyph,
-                                       x_mm=x, y_mm=y, w_mm=size, h_mm=size,
+                                       x_mm=x, y_mm=y, w_mm=width, h_mm=size, rotate_deg=90 if sideways else 0,
                                        font_size_pt=size * 72 / 25.4, line_height=1, text_align="center",
                                        font_features=features,
                                        direction="ltr", paragraph_direction="ltr" if paragraph else None,

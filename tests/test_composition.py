@@ -118,6 +118,32 @@ class CompositionTests(unittest.TestCase):
         self.assertAlmostEqual(horizontal.children[0].x_mm, 6)
         self.assertAlmostEqual(horizontal.children[0].y_mm, 3)
 
+    def test_mixed_words_and_span_overrides(self):
+        story = """text t {size:60mm 90mm; font-size:5mm; writing-mode:vertical-lr; text-orientation:mixed;
+                   span first {content:"朝08:30。Café";}
+                   span logo {text-orientation:upright;content:"AB";}
+                   span name {text-orientation:sideways;content:"S+T";}
+                   span note {content:"東";ruby:"ひがし";}}"""
+        doc = GIRDocument.from_json(project(story).compile(True).to_json())
+        parts = doc.pages[0].layers[0].nodes[0].children
+        self.assertEqual([g.content for g in parts if g.rotate_deg == 90], ["08:30", "Café", "S+T"])
+        self.assertEqual("".join(g.reading_text for g in parts), "朝08:30。CaféABS+T東ひがし")
+        self.assertEqual(parts[4].content, "A")
+        word = parts[1]
+        self.assertAlmostEqual(word.x_mm + (word.w_mm - word.h_mm) / 2, 0)
+
+    def test_sideways_tokens_move_intact_and_reject_invalid_modes(self):
+        story = """text t {size:5mm 20mm; font-size:5mm; writing-mode:vertical-rl;
+                   text-orientation:mixed; paginate:true; content:"あいうGSL";}"""
+        pages = project(story).compile(True).pages
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(pages[1].layers[0].nodes[0].children[0].content, "GSL")
+        for bad in (story.replace("mixed", "unknown"), story.replace("vertical-rl", "horizontal-tb"),
+                    story.replace("20mm", "4mm"), story.replace("mixed", "sideways").replace("あいうGSL", "سلام"),
+                    story.replace("mixed", "sideways").replace('content:"あいうGSL";', 'span a {content:"東";ruby:"ひがし";}')):
+            with self.subTest(bad=bad), self.assertRaises(GSLError):
+                project(bad).compile(True)
+
     def test_vertical_columns_and_limits(self):
         frame = 'text t {size:40mm 15mm; font-size:5mm; writing-mode:vertical-lr; content:"がきく。";}'
         group = project(frame).compile(True).pages[0].layers[0].nodes[0]

@@ -742,6 +742,8 @@ class SemanticCompiler:
             mode = keyword(decls, "writing-mode", "horizontal-tb",
                            ("horizontal-tb", "vertical-rl", "vertical-lr"))
             vertical = mode != "horizontal-tb"
+            if not inline_run and not vertical and "text-orientation" in decls:
+                reject(gn, "Text orientation requires vertical writing")
             if inline_run and "writing-mode" in decls:
                 reject(gn, "Set writing-mode on the frame")
             if "ruby" in decls and not inline_run:
@@ -808,6 +810,8 @@ class SemanticCompiler:
                 for span in spans:
                     run = self._compile_graphic_node(replace(span, kind="text"), span_style, local_vars,
                                                      inline_run=True)
+                    if not vertical and "text-orientation" in self.layout_fields[id(run)]:
+                        reject(run, "Text orientation requires vertical writing")
                     runs.append(run)
                 grid = vertical or any("ruby" in self.layout_fields[id(run)] for run in runs)
                 if grid:

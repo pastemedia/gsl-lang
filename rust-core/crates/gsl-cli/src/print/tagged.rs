@@ -486,9 +486,9 @@ impl Tags {
             .as_str()
             .or_else(|| v["children"][0]["text"]["direction"].as_str())
             .unwrap_or("auto");
-        elem.vertical = paint
-            .inline
-            .is_some_and(|g| g["writing_mode"] == "vertical-rl");
+        elem.vertical = paint.inline.is_some_and(|g| {
+            g["writing_mode"] == "vertical-rl" && v["rotate_deg"].as_f64() != Some(90.)
+        });
         elem.rtl = gsl_syntax::is_rtl(direction, text.unwrap_or_default());
         elem.language = v["language"].as_str().map(str::to_owned);
         elem.rank = v["reading_order"].as_u64();
@@ -770,13 +770,27 @@ pub(super) fn render(job: &Job, lang: &str, title: &str, ua: bool) -> Result<Vec
                     .unwrap_or(12.) as f32;
                 let x = inset + left;
                 let y = h - inset - top - size * 0.85;
-                let width = pt(g["w_mm"].as_f64().unwrap_or_default()).max(size);
+                let width = pt(g["w_mm"].as_f64().unwrap_or_default());
+                // Keep the invisible text position aligned with the outlined
+                // word when a vertical story rotates it about the box center.
+                let matrix = if paint.inline.is_some() && v["rotate_deg"].as_f64() == Some(90.) {
+                    [
+                        0.,
+                        -width,
+                        size,
+                        0.,
+                        x + width * 0.5 - size * 0.35,
+                        h - inset - top + (width - size) * 0.5,
+                    ]
+                } else {
+                    [width.max(size), 0., 0., size, x, y]
+                };
                 stream
                     .save_state()
                     .begin_text()
                     .set_font(Name(b"GSLAnchor"), 1.)
                     .set_text_rendering_mode(pdf_writer::types::TextRenderingMode::Invisible)
-                    .set_text_matrix([width, 0., 0., size, x, y])
+                    .set_text_matrix(matrix)
                     .show(pdf_writer::Str(b" "))
                     .end_text()
                     .restore_state();

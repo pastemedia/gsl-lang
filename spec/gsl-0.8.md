@@ -109,11 +109,32 @@ text story {
 ```
 
 - In the default `horizontal-tb` mode, a span with `ruby` selects a CJK grid for the entire frame. Other horizontal frames keep ordinary paragraph layout. In `vertical-rl` the first column is at the right and subsequent columns move left. In `vertical-lr` they move right. Both advance from top to bottom.
-- Each extended grapheme cluster within a span occupies an upright em square. In vertical frames the compiler requests the font's `vert` and `vrt2` alternates. Latin text stays upright. Use a font with Japanese vertical forms. A line separator (U+2028) starts another line or column.
+- By default each extended grapheme cluster within a span occupies an upright em square. In vertical frames the compiler requests the font's `vert` and `vrt2` alternates for upright text. Use a font with Japanese vertical forms. A line separator (U+2028) starts another line or column.
 - A quoted `ruby` reading sits above horizontal text or to the right of vertical text in half-size type. Keep both base and reading free of spaces and breaks. The pair moves together and the shorter sequence is centered along the longer one. Line or column pitch follows `line-height` with a minimum of 1 em, or 1.6 em throughout a frame with readings.
-- Automatic breaks avoid common opening brackets at line or column ends and closing punctuation, small kana and prolonged sound marks at the beginning. These are basic Japanese break rules. Full vertical font metrics and mixed sideways text remain future work.
+- Automatic breaks avoid common opening brackets at line or column ends and closing punctuation, small kana and prolonged sound marks at the beginning. These are basic Japanese break rules. Full vertical font metrics remain future work.
 - Use one base type size. Set `text-align` to `start`, `center` or `end` to align each line or column after wrapping. Horizontal frames also accept `left` and `right`. Notes, explicit column counts and paragraph spacing controls are unsupported in this mode. Each story can contain up to 10,000 clusters including readings.
 - GIR keeps source order with `writing_mode` on the group and `ruby_id` and `ruby_role` on annotated glyphs. Tagged PDF groups each base and reading under `Ruby` as `RB` then `RT`. PDF 1.7 provides `TbRl` for vertical right-to-left columns and has no equivalent for vertical left-to-right columns. Test pronunciation and navigation with the intended reader.
+
+### Sideways words in vertical text
+
+The [Transit example](../examples/adaptive/transit.gsl) mixes a departure time and a Latin train name with Japanese text. In Studio, set **Vertical text orientation** in story settings or override it in the span settings.
+
+```gsl
+text departure {
+  at: 12mm 12mm; size: 70mm 92mm;
+  writing-mode: vertical-rl; text-orientation: mixed;
+  font-family: "Noto Sans CJK JP"; font-size: 7mm; language: "ja";
+  span station { content: "東京"; ruby: "とうきょう"; }
+  span time { content: "駅を08:30に出発。"; }
+  span train { content: "Hikari"; language: "en"; text-orientation: sideways; }
+}
+```
+
+- `upright` is the default. Each character stays upright, including Latin letters and numbers.
+- `mixed` rotates Latin letters and ASCII digits clockwise as words. It recognizes basic Latin and letters in U+00C0–U+024F, including their combining marks. Internal hyphens, periods, slashes, colons, apostrophes and underscores stay with the surrounding letters and numbers. Other characters and annotated ruby groups stay upright.
+- `sideways` rotates each whitespace-delimited left-to-right word 90 degrees clockwise. Put a ruby annotation in a separate upright or mixed span.
+
+These controls apply to `vertical-rl` and `vertical-lr`. Each word is shaped within its span, measured and centered in a slot rounded up to the next half em. It moves as a unit across columns, frames and pages. If a word cannot fit anywhere, shorten it, enlarge the frame or split it into spans at an acceptable break. The resulting GIR uses rotated text boxes. Tagged PDF keeps the word in source order with its original spelling and language.
 
 ### Wrapping CJK text around artwork
 

@@ -342,6 +342,13 @@ impl Composer {
         {
             return Err("Set writing-mode on the frame and ruby on a span".into());
         }
+        if !vertical
+            && std::iter::once(&*n)
+                .chain(n.children.iter())
+                .any(|s| get(&s.props, "text-orientation").is_some())
+        {
+            return Err("Text orientation requires vertical writing".into());
+        }
         let grid = vertical || n.children.iter().any(|s| get(&s.props, "ruby").is_some());
         if balance || optical || kashida || grid {
             if auto(n) || ((balance || optical) && get(&n.props, "wrap-around").is_some()) {

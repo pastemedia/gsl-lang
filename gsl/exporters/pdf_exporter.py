@@ -162,10 +162,6 @@ def _draw_node_pdf(
         return
     eff_op = max(0.0, min(1.0, parent_opacity * node.opacity))
 
-    marked = False
-    if tags is not None:
-        from .pdf_tags import begin, needs_anchor
-        marked = begin(c, tags, node, eff_op, parent)
     if plates and node.plate in plates:
         plate = plates[node.plate]
         plate_ink = plate.ink_name
@@ -188,6 +184,12 @@ def _draw_node_pdf(
         c.translate(rcx, rcy)
         c.rotate(-node.rotate_deg)
         c.translate(-rcx, -rcy)
+    # Keep the same transform at BDC and EMC so ActualText selection
+    # follows the rotated word in readers that use the closing matrix.
+    marked = False
+    if tags is not None:
+        from .pdf_tags import begin, needs_anchor
+        marked = begin(c, tags, node, eff_op, parent)
     if marked and eff_op > 0 and needs_anchor(node):
         # Poppler needs a text-showing operator inside the ActualText sequence.
         size = node.font_size_pt
@@ -425,9 +427,9 @@ def _draw_node_pdf(
                 tags=None if marked else tags, parent=node,
             )
 
-    c.restoreState()
     if marked:
         c.addLiteral("EMC")
+    c.restoreState()
 
 
 def draw_page(c, gir, page, trim_x, trim_top_y, font_policy, resources, tags=None):

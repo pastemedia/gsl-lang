@@ -110,6 +110,8 @@ Try [Dictionaries](examples/adaptive/dictionaries.gsl) for styled multilingual h
 
 Open [Thread](examples/adaptive/thread.gsl) to see styled Arabic and English text flow between linked frames of different widths across two pages.
 
+Try [Transit](examples/adaptive/transit.gsl) to mix [sideways words and upright Japanese](spec/gsl-0.8.md#sideways-words-in-vertical-text) with ruby readings.
+
 Open [Waves](examples/adaptive/waves.gsl) to try [CJK text wrapping around artwork](spec/gsl-0.8.md#wrapping-cjk-text-around-artwork). Change the gap in Studio to see how both vertical text and ruby clear a curved outline.
 
 Try [Harvest](examples/adaptive/harvest.gsl) to see how widow and orphan limits distribute vertical Japanese text across pages. Open [River](examples/adaptive/river.gsl) in Studio to follow a vertical story across two pages. Use **Text flow** to switch between [linked frames and automatic pagination](spec/gsl-0.8.md#continuing-cjk-stories).
