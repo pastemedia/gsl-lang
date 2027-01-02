@@ -141,6 +141,14 @@ def _patterned_stroke(overlay, node, color, ppi, offset_x, offset_y):
     overlay.alpha_composite(stroke)
 
 
+def _composite_paint(canvas, overlay):
+    # Alpha-zero pixels leave the destination unchanged. Use actual painted
+    # bounds so rotated glyphs, stroke overhangs and clipped groups survive.
+    bounds = overlay.getbbox()
+    if bounds:
+        canvas.alpha_composite(overlay, dest=bounds[:2], source=bounds)
+
+
 def _draw_node(
     canvas: Image.Image,
     node: GIRNode,
@@ -356,7 +364,7 @@ def _draw_node(
         blended = _composite_blend(canvas, overlay, node.blend)
         canvas.paste(blended, (0, 0))
     else:
-        canvas.alpha_composite(overlay)
+        _composite_paint(canvas, overlay)
 
 
 def page_image(page: GIRPage, base_dir: str, ppi: float, include_bleed: bool = False, *, transparent: bool = False) -> Image.Image:
@@ -373,7 +381,10 @@ def page_image(page: GIRPage, base_dir: str, ppi: float, include_bleed: bool = F
         if layer.blend and layer.blend != "normal":
             canvas = _composite_blend(canvas, layer_img, layer.blend)
         else:
-            canvas.alpha_composite(layer_img)
+            if layer_img.getchannel("A").getextrema()[0] == 255:
+                canvas = layer_img
+            else:
+                _composite_paint(canvas, layer_img)
 
     return canvas
 

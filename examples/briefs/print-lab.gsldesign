@@ -1,0 +1,12 @@
+@version 0.9;
+@design "Community letterpress workshop" {
+    type: poster;
+    size: 210mm 297mm;
+    bleed: 3mm;
+    theme: midnight;
+    prefer: display;
+    headline: event "PRINT LAB";
+    subheadline: activity "Letterpress workshop";
+    body: date "12 May   /   10 am";
+    action: place "North Gallery";
+}

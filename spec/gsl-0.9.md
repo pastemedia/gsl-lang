@@ -37,7 +37,41 @@ Use one to 32 elements with unique IDs. Each role takes an ID followed by quoted
 - Use `protect-subject: front chair product "photos/reference.png";` to require a specific product. [Detection and visibility](ai-design.md#protect-faces-products-and-logos) require the optional vision extra. A role alone does not force a detector.
 - Use [`protect-region`](ai-design.md#protect-an-annotated-image-region) with source percentages to protect a rectangle or polygon without a detector. A campaign reuses the same source coordinates across sizes.
 - Hard requirements include the specified size in millimetres, exact supplied copy, bleed, safe inset, minimum type size and contrast. Defaults are zero bleed, 5 mm inset, 9 pt minimum and 4.5 contrast. Print preflight and requested subject checks must pass.
-- Themes are `paper` (default), `midnight` and `forest`. Layout preferences are `stack`, `split`, `feature` and, for eligible briefs, `overlay` or `illustrated`.
+- Themes are `paper` (default), `midnight` and `forest`. Layout preferences are `stack`, `split`, `feature` and, for eligible briefs, `display`, `overlay` or `illustrated`.
+
+## Display typography
+
+When the brief calls for a bold headline, give GSL the approved words in reading order. The `display` concept fits the headline and supporting copy as a group, with an editable accent rule between them. Use `prefer: display;` to give this candidate the usual preference bonus.
+
+```gsl
+@version 0.9;
+@design "Workshop poster" {
+    type: poster;
+    size: 210mm 297mm;
+    theme: midnight;
+    prefer: display;
+    density: balanced;
+    headline: event "PRINT LAB";
+    subheadline: activity "Letterpress workshop";
+    body: date "12 May   /   10 am";
+    action: place "North Gallery";
+}
+```
+
+Run `gsl create examples/briefs/print-lab.gsldesign --out lab`. Compare `lab/display/page-0001.png` with the other proofs. The selected artwork is in `lab/design.gsl`.
+
+- Start with one headline followed by one to nine supporting text elements. Photos and required motifs use their own composition methods. The composer automatically tries display type for eligible posters and leaflets, and for custom sizes with at least three text elements. In other eligible designs and campaigns, request `prefer: display;` or set `density`.
+- The planner tests several headline heights, measures shaped lines and scales the supporting frames together. It protects the minimum type size, keeps the headline at least 25% larger than each supporting frame and checks the order around the divider. The display concept avoids splitting words and leaving short final lines such as a lone “am” after a time. Authored line breaks are exempt from the short-line check. A visual edit that violates these checks is rejected. Other concepts remain available if display type cannot fit.
+- `density: airy;` gives the text more breathing room. The default is `balanced`. Use `dense` for more prominent text and smaller gaps. These are preferences. Safe insets, minimum type size and supplied copy still apply.
+- In a comparison that includes display type, each passing text-only concept without a motif reports `spacing`. The composer measures the painted fraction of the safe area inside text frames and the largest vertical gap between painted rows as a fraction of trim height. It excludes the divider and frame decorations. These measurements describe the proof at preview resolution and are approximate.
+
+| Density | Target text coverage | Gap before penalty |
+| --- | --- | --- |
+| Airy | 5–10% | 26% |
+| Balanced | 12–23% | 20% |
+| Dense | 17–32% | 14% |
+
+The ranking deducts one point per percentage point outside the target coverage and 0.3 points per percentage point above the gap threshold, capped at 18 total. Illustrated layouts keep their separate motif coverage checks. A visual critic can still favor a different composition.
 
 ## Multilingual type
 
@@ -148,9 +182,9 @@ The concept’s `photo` record describes the initial crop, region, ink and any b
 
 ## Selection and review
 
-The solver allocates weighted tracks using roles and copy length. Stack retains source order. Split places the highest-weight element on the left. Feature gives it a top band. Remaining elements keep their order. Small or symmetrical inputs can produce equivalent layouts.
+The solver allocates weighted tracks using roles and copy length. Stack retains source order. Split places the highest-weight element in the leading column. Feature gives it a top band. Remaining elements keep their order. Small or symmetrical inputs can produce equivalent layouts.
 
-The composer checks wrapped text for breaks within ASCII words, tries smaller sizes above the minimum and can reduce image dimensions by about a quarter to meet effective resolution requirements. It never upscales the source pixels. Existing layout and subject repair runs on each draft. Each passing candidate receives a second review and a rendered PNG proof.
+The composer checks wrapped text for breaks within words using Unicode boundaries, tries smaller sizes above the minimum and can reduce image dimensions by about a quarter to meet effective resolution requirements. It never upscales the source pixels. Existing layout and subject repair runs on each draft. Each passing candidate receives a second review and a rendered PNG proof.
 
 The ranking gives up to 70 points for retaining intended type sizes, 25 for minimum subject visibility (full credit without detections), and 5 for matching the preferred layout. Each remaining detected word split costs 10 points. Ties follow candidate order. This is a deterministic ranking heuristic. Inspect the proofs for creative quality, meaning, script-specific wrapping and reading order.
 

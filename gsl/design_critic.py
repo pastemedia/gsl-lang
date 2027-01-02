@@ -12,6 +12,7 @@ from PIL import Image
 from .diagnostics import Diagnostic, GSLError
 from .sdk import GSLProject
 from .photo_layout import valid_photo
+from .display_type import check_display
 from .motifs import check_composition, coverage
 
 
@@ -168,6 +169,11 @@ def refine(project, report, entry, critic, roles, rules, profile, spec):
                 record["rejected"] = checked["diagnostics"]
                 break
             # Brief safe-inset checks cover text. Keep every image inside it too.
+            if layout == "display":
+                problem = check_display(candidate, roles)
+                if problem:
+                    record["rejected"] = [{"message": problem}]
+                    break
             nodes = candidate.gir.pages[0].layers[0].nodes
             if "motif" in entry:
                 problem = check_composition(candidate, entry["motif"], roles)

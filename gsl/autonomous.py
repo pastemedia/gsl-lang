@@ -18,7 +18,7 @@ from .brand import read_profile
 from .image_resolution import DEFAULT_PRESS_PPI, effective_ppi
 from .diagnostics import Diagnostic, GSLError
 from .parser import parse_source
-from . import motifs
+from . import display_type, motifs
 from .design_type import locale_field, plan_type, report_type
 from .photo_layout import plan_photo, valid_photo
 from .sdk import GSLProject
@@ -94,8 +94,9 @@ def parse_design(source, filename="<design>"):
             if key in options or len(values) != 1 or not isinstance(values[0], IdentValue):
                 fail("Expected one image ID for palette-from", field)
             options[key] = values[0].name
-        elif key in ("theme", "prefer"):
-            allowed = THEMES if key == "theme" else ("stack", "split", "feature", "overlay", "illustrated")
+        elif key in ("theme", "prefer", "density"):
+            allowed = {"theme": THEMES, "density": display_type.DENSITIES,
+                       "prefer": ("stack", "split", "feature", "overlay", "illustrated", "display")}[key]
             if (key in options or len(values) != 1 or not isinstance(values[0], IdentValue)
                     or values[0].name not in allowed):
                 fail(f"Expected one {key} from {', '.join(allowed)}", field)
@@ -133,6 +134,8 @@ def parse_design(source, filename="<design>"):
         fail("Formal artwork reserves frame_0 and frame_1", block)
     if options.get("prefer") == "overlay" and not overlay_eligible(elements, options):
         fail("Overlay needs one hero and text only, outside formal designs", block)
+    if ("density" in options or options.get("prefer") == "display") and not display_type.eligible(elements, options):
+        fail("Display type and density require one leading headline and one to nine supporting text roles without a motif", block)
     motifs.prepare(options, names, rules, any(e.role in IMAGES for e in elements), fail)
     if "illustration" in options and not any(e.role in TEXT for e in elements):
         fail("Include at least one text role with the motif", block)
@@ -262,7 +265,7 @@ def compose(items, spec, style, layout, sizes=None, scales=None, offsets=None):
                 if setting["direction"] != "auto":
                     box += f' direction:{setting["direction"]};'
             if art:
-                box += " line-height:1.25;"
+                box += " line-height:1.12;" if layout == "display" and e.role == "headline" else " line-height:1.25;"
             if formal or style.get("type") in ("flex-banner", "billboard") or (art and art["centered"]):
                 box += " text-align:center;"
             color = accent if e.role in ("action", "offer", "price") else ink
@@ -488,6 +491,12 @@ def _create(source, path, out, profile, critic, regions=None):
         roles = {e.name: e.role for e in items}
         reports, best = [], None
         layouts = ["stack", "split", "feature"]
+        display = display_type.eligible(items, options) and (
+            "density" in options or options.get("prefer") == "display" or style["type"] in ("poster", "leaflet")
+            or (style["type"] == "custom" and len(items) >= 3))
+        if display:
+            style["density"] = options.get("density", "balanced")
+            layouts.append("display")
         if overlay_eligible(items, options):
             layouts.append("overlay")
         if "illustration" in options and "motif" not in options:
@@ -498,6 +507,8 @@ def _create(source, path, out, profile, critic, regions=None):
             try:
                 ordered, palette = items, style
                 illustrated = "motif" in options or layout == "illustrated"
+                if layout == "display":
+                    palette = dict(style, illustration=display_type.plan(items, style, spec))
                 if layout == "overlay":
                     ordered = sorted(items, key=lambda e: e.role != "hero")
                     photo = plan_photo(ordered[0], root, spec, style, brand, require_panel=illustrated)
@@ -524,6 +535,10 @@ def _create(source, path, out, profile, critic, regions=None):
                 if layout == "overlay" and not valid_photo(fixed, report, spec):
                     fail("Overlay must retain full bleed and visible subjects")
                 review_roles = dict(roles)
+                if layout == "display":
+                    problem = display_type.check_display(fixed, roles)
+                    if problem:
+                        fail(problem)
                 if "motif" in entry:
                     problem = motifs.check_composition(fixed, entry["motif"], roles)
                     if problem:
@@ -540,7 +555,12 @@ def _create(source, path, out, profile, critic, regions=None):
                 fidelity = sum(ratios)/len(ratios) if ratios else 1.
                 visibility = min((s["visible"] for s in report["subjects"]), default=1.)
                 breaks = sum(broken_words(nodes[name]) for name in fonts)
+                proof = Path(report["pages"][0]["preview"])
                 sparse = 0.
+                if display and "motif" not in entry:
+                    entry["spacing"] = display_type.proof_spacing(proof, spec, [nodes[k] for k in fonts],
+                                                                  style["density"])
+                    sparse = entry["spacing"]["penalty"]
                 if "motif" in entry:
                     if "image_frames_mm" in entry["motif"]:
                         entry["motif"]["image_frames_mm"] = {
@@ -554,7 +574,6 @@ def _create(source, path, out, profile, critic, regions=None):
                 entry["typography"] = report_type(nodes, style["typography"])
                 entry.update(contrast=report["contrast"], word_breaks=breaks, type_fidelity=round(fidelity, 4),
                              minimum_subject_visibility=visibility)
-                proof = Path(report["pages"][0]["preview"])
                 entry["technical_score"] = score
                 if critic is not None:
                     score = round((score + entry["visual_score"])/2, 3)

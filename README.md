@@ -10,6 +10,8 @@ Give an agent [semantic roles, copy and constraints](spec/gsl-0.9.md). Compose u
 gsl create examples/briefs/exhibition.gsldesign --out exhibition-proof
 ```
 
+[Fit a headline and supporting copy](spec/gsl-0.9.md#display-typography) to a poster, leaflet or campaign. GSL measures the words, compares spacing in rendered proofs and keeps the headline prominent through visual corrections. Try the [Print Lab workshop](examples/briefs/print-lab.gsldesign).
+
 [Set multilingual type](spec/gsl-0.9.md#multilingual-type) with automatic reading direction and font selection. The [community exhibition poster](examples/briefs/languages.gsldesign) combines Arabic, Hindi, Meetei Mayek and English. GSL checks the fonts used for each line against your brand profile.
 
 [Compose editable vector illustrations](spec/gsl-0.9.md#vector-illustrations) with a built-in motif or custom paths. The [Harbour campaign](examples/briefs/harbour.gsldesign) adapts one sailboat design to portrait print and landscape screen formats.
