@@ -327,6 +327,10 @@
       <output id="objectSize"></output>
       <div id="paintPanel" role="group" aria-label="Appearance" hidden>
         <label>Fill <input data-key="fill" type="color"></label>
+        <label>Stroke <input data-key="stroke" type="color"></label>
+        <label><input id="noStroke" type="checkbox" style="width:auto"> No stroke</label>
+        <label>Width (mm) <input data-key="stroke-width" type="number" min="0" max="10000" step="any" required></label>
+        <label>Corner (mm) <input data-key="radius" type="number" min="0" max="10000" step="any" required></label>
         <label>Opacity <input data-key="opacity" type="number" min="0" max="1" step="any" required></label>
         <label>Rotation (°) <input data-key="rotate" type="number" min="-360" max="360" step="any" required></label>
       </div>
@@ -335,6 +339,11 @@
         <label>Link <input data-key="href" placeholder="#target or https://…"></label>
         <label>Footnote <textarea data-key="footnote" rows="2" required></textarea></label>
         <label>Endnote <textarea data-key="endnote" rows="2" required></textarea></label>
+        <label>Heading level <input data-key="heading-level" type="number" min="1" max="6" required></label>
+        <label>Running level <input data-key="running-heading" type="number" min="1" max="6" required></label>
+        <label>Numbering <select data-key="page-number"><option value="current">Current</option><option value="total">Total</option><option value="both">Current / total</option></select></label>
+        <label>Heading ID <input data-key="title-ref" required></label>
+        <label>Page or object ID <input data-key="page-ref" required></label>
         <label>Family <input id="typeFamily" data-key="font-family" list="fontNames" required></label>
         <datalist id="fontNames"><option>Noto Sans</option><option>Noto Serif</option><option>DejaVu Sans</option><option>DejaVu Serif</option><option>Liberation Sans</option></datalist>
         <label>Size (pt) <input data-key="font-size" type="number" min="0.1" max="1000" step="any" required></label>
@@ -1509,19 +1518,25 @@ const typePanel = document.getElementById("typePanel");
 const paintPanel = document.getElementById("paintPanel");
 const typeFields = [...objectPanel.querySelectorAll("[data-key]")];
 const objectStyles = new Map();
+const noStroke = document.getElementById("noStroke");
+const strokeColor = paintPanel.querySelector('[data-key="stroke"]');
+strokeColor.oninput = () => { noStroke.checked = false; };
 let typeKeys = {};
 function showType(id) {
   const style = objectStyles.get(id);
   const text = style?.text;
   const keys = Object.hasOwn(typeKeys,id) ? typeKeys[id] : [];
   typePanel.hidden = !text;
-  paintPanel.hidden = !style || !keys.includes("opacity") && !keys.includes("fill") && !keys.includes("rotate");
+  paintPanel.hidden = !style || ![...paintPanel.querySelectorAll("[data-key]")].some(el => keys.includes(el.dataset.key));
+  noStroke.parentElement.hidden = noStroke.disabled = !keys.includes("stroke");
+  noStroke.checked = !style?.stroke;
+  noStroke.defaultChecked = noStroke.checked;
   for (const input of typeFields) {
     const key = input.dataset.key;
     input.disabled = !style || !keys.includes(key);
-    if (["footnote","endnote","content","href"].includes(key)) input.parentElement.hidden = input.disabled;
+    if (["footnote","endnote","content","href","heading-level","running-heading","page-number","title-ref","page-ref","stroke","stroke-width","radius"].includes(key)) input.parentElement.hidden = input.disabled;
     const prop = key.replace("-","_") + (["font-size","letter-spacing"].includes(key) ? "_pt" : "");
-    const value = style?.[key] ?? text?.[prop];
+    const value = key === "stroke" ? style?.stroke || "#000000" : style?.[key] ?? text?.[prop];
     input.value = typeof value === "number" ? Number(value.toFixed(5)) : value ?? "";
     input.dataset.original = input.value;
   }
@@ -1569,8 +1584,10 @@ function listObjects(page, sizes, typography, literals) {
     group.label = layer.id || "Page";
     function add(node, prefix) {
       if (node.id) {
-        const fill = node.fill?.space === "rgb" ? "#" + node.fill.channels.map(c => Math.round(c).toString(16).padStart(2,"0")).join("") : "#000000";
-        objectStyles.set(node.id,{ text:node.text, fill, opacity:node.opacity, rotate:node.rotate_deg, ...literals?.[node.id] });
+        const rgb = paint => paint?.space === "rgb" ? "#" + paint.channels.map(c => Math.round(c).toString(16).padStart(2,"0")).join("") : null;
+        const fill = rgb(node.fill) || "#000000";
+        const stroke = rgb(node.stroke);
+        objectStyles.set(node.id,{ text:node.text, fill, stroke, "stroke-width":node.stroke_width_mm, radius:node.radius_mm, opacity:node.opacity, rotate:node.rotate_deg, ...literals?.[node.id] });
       }
       if (node.id) group.append(new Option(prefix + node.id, node.id));
       for (const child of node.children || []) add(child, prefix + "↳ ");
@@ -1594,9 +1611,14 @@ objectPanel.onsubmit = event => {
   if (resizable.has(id) && (objectW.valueAsNumber !== frame.w_mm || objectH.valueAsNumber !== frame.h_mm))
     changes.size = [objectW.valueAsNumber,objectH.valueAsNumber];
   for (const input of typeFields) {
+    if (input === strokeColor && !input.disabled) {
+      if (noStroke.checked !== noStroke.defaultChecked || !noStroke.checked && input.value !== input.dataset.original)
+        changes.stroke = noStroke.checked ? "none" : input.value;
+      continue;
+    }
     if (input.disabled || input.value === input.dataset.original) continue;
     const key = input.dataset.key;
-    changes[key] = input.value + (key === "rotate" ? "deg" : ["font-size","letter-spacing"].includes(key) ? "pt" : "");
+    changes[key] = input.value + (key === "rotate" ? "deg" : ["stroke-width","radius"].includes(key) ? "mm" : ["font-size","letter-spacing"].includes(key) ? "pt" : "");
   }
   if (Object.keys(changes).length)
     editFrame({id, request:previewRequest, source:renderedSource, revision:renderedRevision}, changes);

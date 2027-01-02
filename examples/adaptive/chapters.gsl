@@ -1,0 +1,26 @@
+@version 0.8;
+document coast {
+  size: 120mm 95mm;
+  page opening {
+    rect panel { at: 9mm 9mm; size: 102mm 76mm; radius: 5mm; fill: #e5f4ef; stroke: #146559; stroke-width: 0.6mm; }
+    text title { at: 16mm 21mm; size: 88mm 17mm; font-size: 26pt; font-weight: 700; fill: #146559; content: "Coastal walks"; }
+    text jump { at: 16mm 57mm; size: 88mm 10mm; content: "Explore  /  "; title-ref: bay; fill: #095694; }
+  }
+  page trail {
+    text header { at: 10mm 7mm; size: 100mm 7mm; running-heading: 1; font-size: 10pt; fill: #146559; }
+    text chapter { at: 10mm 19mm; size: 100mm 12mm; heading-level: 1; content: "North shore"; font-size: 19pt; }
+    text story { at: 10mm 36mm; size: 100mm 31mm; font-size: 12pt; line-height: 1.4; paginate: true; content: "Leave the harbour by the east gate.
+Take the steps up to the headland.
+Follow the old stone wall to the stile.
+Look for the lighthouse across the water.
+At the fork, take the lower path.
+Cross the bridge above the stream.
+The next bend opens onto the bay."; }
+    text folio { at: 10mm 80mm; size: 100mm 7mm; page-number: both; text-align: right; }
+  }
+  page finish {
+    text section { at: 10mm 7mm; size: 100mm 7mm; running-heading: 1; font-size: 10pt; fill: #146559; }
+    text bay { at: 10mm 19mm; size: 100mm 12mm; heading-level: 2; content: "Shelter Bay"; font-size: 19pt; }
+    text back { at: 10mm 45mm; size: 100mm 10mm; content: "Return to  /  "; title-ref: chapter; fill: #095694; }
+  }
+}

@@ -87,6 +87,25 @@ class Layout(unittest.TestCase):
 
 
 class Publishing(unittest.TestCase):
+    def test_running_headings_reset_and_use_final_heading_on_page(self):
+        source = """@version 0.8; document d {size:100mm 100mm;
+          page a {
+            text h {size:80mm 10mm; running-heading:2;}
+            text first {size:80mm 10mm; heading-level:2; content:"First";}
+            text last {size:80mm 10mm; heading-level:2; content:"Last";}
+          }
+          page b {
+            text prefix {size:80mm 10mm; running-heading:2; content:"Section ";}
+            text chapter {size:80mm 10mm; heading-level:1; content:"Reset";}
+          }
+        }"""
+        pages = GSLProject(source).compile(True).pages
+        self.assertEqual([p.layers[0].nodes[0].content for p in pages], ["Last", "Section "])
+        for setting in ("running-heading:0;", "running-heading:2.5;", "title-ref:t;",
+                        "running-heading:1; page-number:both;", 'title-ref:t; href:"#p";'):
+            with self.subTest(setting=setting), self.assertRaises(GSLError):
+                compile_nodes(f"text t {{ size:80mm 10mm; {setting} }}")
+
     def test_reader_notes_and_links(self):
         source = """@version 0.8; document d {size:100mm 100mm;
         page p {text a {size:60mm 10mm;content:"A";footnote:"First";}

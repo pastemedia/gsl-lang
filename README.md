@@ -71,6 +71,12 @@ rust-core/target/debug/gsl-cli pdf examples/adaptive/contents.gsl --out guide.pd
 
 Mark headings with `heading-level: 1;` through `6` and add an empty text frame with `toc: true;`. Use `page-number: both;` for the current page and total. Use `page-ref: dawn;` to append the final page number of the object named `dawn`. See [publishing fields](spec/gsl-0.8.md#contents-and-page-references).
 
+### Chapter headers and links
+
+Try [Chapters](examples/adaptive/chapters.gsl) in Rust Studio. A frame with `running-heading: 1;` displays the current chapter title and repeats on continuation pages. Use `title-ref: bay;` to insert a clickable heading title that updates when the heading changes. See [running headers and title references](spec/gsl-0.8.md#running-headers-and-title-references).
+
+Choose **panel** under **Layers** to adjust stroke color, width and corner radius. Choose **jump** to edit the title reference.
+
 ### Reader PDFs and notes
 
 Open **Reader** in Rust Studio to try the [lake fieldbook](examples/adaptive/reader.gsl). Its two contents pages link to the final page numbers. Headings become nested PDF bookmarks. Select **reading** on page 3 to edit the text and footnote, or **project** on page 4 to change the web address. **Apply** updates the source and preview together.

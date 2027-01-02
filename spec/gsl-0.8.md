@@ -148,6 +148,20 @@ text pointer { size: 80mm 8mm; content: "See page "; page-ref: chapter_title; }
 
 Use one publishing field per plain text frame. Keep these frames separate from spans, columns, linked frames and the paginating story. The compiler emits resolved text and navigation data into GIR.
 
+### Running headers and title references
+
+The [Chapters example](../examples/adaptive/chapters.gsl) shows a header that follows a story onto a new page and a forward link that follows a heading when it moves.
+
+```gsl
+text header { at: 10mm 7mm; size: 100mm 7mm; running-heading: 1; }
+text chapter { at: 10mm 19mm; size: 100mm 12mm; heading-level: 1; content: "North shore"; }
+text jump { at: 10mm 45mm; size: 100mm 10mm; content: "Read "; title-ref: chapter; }
+```
+
+- `running-heading` accepts a level from 1 to 6. The compiler processes all headings on the page in document order before filling the header. The last heading at each level remains active on later pages until a heading at that level or a higher rank replaces it. A new level 1 heading clears levels 2 through 6. If the requested level has no active title, only the authored prefix appears.
+- Top-level running headers repeat automatically on continuation pages, like page numbers. Add a header to each authored page that needs one or use a master.
+- `title-ref` appends the named heading’s title, with whitespace collapsed, to any supplied prefix. It creates an internal link in interactive PDFs. Forward references work. The target must be a heading. Use a separate frame for `page-ref` or `href`.
+
 ## Notes and PDF links
 
 The [Reader example](../examples/adaptive/reader.gsl) combines both kinds of notes with a two-page contents list.
@@ -214,6 +228,8 @@ The default address is `http://127.0.0.1:8765`. Use `--port 0` for an available 
 
 - Choose **Poster** and select the `square` variant to see the grid reflow. Clear the variant to return to the base design.
 - Choose **Motion** and press **Play**, pause or scrub the ten-second timeline. The gold band crosses the center at one second.
+- Choose **Chapters** to try publishing and shape controls. Select **jump** to change its heading target. On page 2, select **header** to change its running level or **folio** to change the page-number format. Existing heading levels and page reference targets can also be edited. Use source view to add new publishing fields.
+- Select **panel** to set an RGB stroke, remove it with **No stroke**, or change the stroke width and corner radius in millimetres. Stroke edits apply to rectangles, circles, ellipses and paths. Corner rounding applies to rectangles.
 - Choose **Reader** to edit literal text, existing footnotes or endnotes, and text links. Studio displays the authored text before generated numbers and markers. The appearance controls for text and vector shapes accept a solid RGB fill, opacity between 0 and 1, and rotation from −360° to 360°. Choose **Apply** to commit multiple changes as one undo step.
 - Choose **Contents** and select a text frame under **Layers** to edit typography. Family takes one font name. Size and tracking use points, weight uses 100–900, and line height is a multiplier from 0.5 to 5. Select left, center or right alignment. **Apply** commits the changed fields together, and **Undo** restores the previous source. Missing properties are inserted into the text block. Computed expressions, generated copies, variants and timeline samples are read-only.
 - Choose **Journal** to switch pages, inspect the GIR or drag the emblem. Dragging changes literal `at` coordinates on the default artboard at time zero in 0.5 mm steps. Use **Layers** to select a named object on the current page and inspect its dimensions. Enter X and Y in millimetres and choose **Apply** to place it precisely. Both dragging and numeric edits update the source and share its undo history. For literal `size` pairs, edit W and H in millimetres. A blue corner handle on eligible top-level frames snaps to 0.5 mm during resizing. **Align to page** aligns the unrotated frame to the trim edges or centers it on one axis. Alignment applies pending size and position edits together. Undo restores both. Edit computed positions and managed children in the source pane.

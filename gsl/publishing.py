@@ -10,6 +10,9 @@ from .layout import keyword
 from .typography import layout, wrap
 
 
+NAVIGATION_FIELDS = frozenset({"heading-level", "toc", "page-number", "page-ref", "title-ref", "running-heading"})
+
+
 def valid_web_link(url):
     return (isinstance(url, str) and url.isascii() and url.isprintable() and "\\" not in url
             and re.fullmatch(r"https?://[^/?#\s]+[^\s]*", url) is not None)
@@ -68,7 +71,7 @@ def repeat_numbers(page, layers, suffix, compiler):
         copies = []
         for node in source.nodes:
             fields = compiler.layout_fields.get(id(node), {})
-            if "page-number" in fields:
+            if "page-number" in fields or "running-heading" in fields:
                 copy = replace(node, id=node.id + suffix)
                 compiler.layout_fields[id(copy)] = fields
                 copies.append(copy)
@@ -96,8 +99,7 @@ def collect_notes(pages, compiler):
             if not keys:
                 continue
             key = keys.pop()
-            if (keys or fields.keys() & {"heading-level", "toc", "page-number", "page-ref",
-                                        "columns", "next-frame"} or node.kind != "text"
+            if (keys or fields.keys() & (NAVIGATION_FIELDS | {"columns", "next-frame"}) or node.kind != "text"
                     or (key != "endnotes" and keyword(fields, "paginate", "false", ("true", "false")) == "true")):
                 reject(node, "Use a plain text frame for notes")
             values = fields[key].values
@@ -155,7 +157,7 @@ def expand_contents(pages, compiler):
                 if "toc" in fields and keyword(fields, "paginate", "false", ("true", "false")) == "true":
                     if (node.content or node.kind != "text" or node not in layer.nodes or
                             keyword(fields, "toc", "", ("true",)) != "true" or
-                            fields.keys() & {"heading-level", "page-number", "page-ref", "next-frame", "columns"}):
+                            fields.keys() & ((NAVIGATION_FIELDS - {"toc"}) | {"next-frame", "columns"})):
                         reject(node, "Use one empty top-level contents frame")
                     frames.append((i, page, layer, node))
                 if "heading-level" in fields:
@@ -207,7 +209,10 @@ def resolve_navigation(pages, compiler):
     targets, headings, generated = {}, [], []
     ambiguous = set()
     links = []
+    titles = {}
+    running = [""] * 6
     for number, page in enumerate(pages, 1):
+        headers = []
         if page.id in targets:
             ambiguous.add(page.id)
         targets[page.id] = number
@@ -221,13 +226,13 @@ def resolve_navigation(pages, compiler):
             fields = compiler.layout_fields.get(id(node), {})
             if "href" in fields:
                 values = fields["href"].values
-                if (node.kind != "text" or "page-ref" in fields or "toc" in fields or len(values) != 1
+                if (node.kind != "text" or fields.keys() & {"page-ref", "title-ref", "toc"} or len(values) != 1
                         or not isinstance(values[0], StringValue)):
-                    reject(node, "Use a quoted href on text without page-ref or toc")
+                    reject(node, "Use a quoted href on text without page-ref, title-ref or toc")
                 links.append((node, values[0].value))
             if "toc" in fields and keyword(fields, "paginate", "false", ("true", "false")) == "true":
                 continue
-            keys = fields.keys() & {"heading-level", "toc", "page-number", "page-ref"}
+            keys = fields.keys() & NAVIGATION_FIELDS
             if not keys:
                 continue
             if (len(keys) != 1 or node.kind != "text" or node.children or "columns" in fields
@@ -237,18 +242,27 @@ def resolve_navigation(pages, compiler):
             values = fields[key].values
             if len(values) != 1:
                 reject(node, f"Expected one value for {key}")
-            if key == "heading-level":
+            if key in ("heading-level", "running-heading"):
                 level = values[0]
                 if (not isinstance(level, NumberValue) or level.unit or level.raw not in
-                        ("1", "2", "3", "4", "5", "6") or not node.content.strip()):
-                    reject(node, "Expected heading-level 1 through 6 and a title")
+                        ("1", "2", "3", "4", "5", "6") or (key == "heading-level" and not node.content.strip())):
+                    reject(node, "Expected level 1 through 6 and a nonempty heading title")
+                if key == "running-heading":
+                    headers.append((node, int(level.value) - 1))
+                    continue
                 node.bookmark_level = int(level.value)
                 title = " ".join(node.content.split())
+                titles[node.id] = title
+                running[node.bookmark_level - 1] = title
+                running[node.bookmark_level:] = [""] * (6 - node.bookmark_level)
                 headings.append("  " * (int(level.value) - 1) + f"{title}  ·  {number}")
             else:
                 if not isinstance(values[0], IdentValue):
                     reject(node, f"Expected identifier for {key}")
                 generated.append((node, number, key, values[0].name))
+        for node, depth in headers:
+            node.content += running[depth]
+            compiler.remeasure(node, final=True)
     for node, url in links:
         if url.startswith("#") and url[1:] in targets and url[1:] not in ambiguous:
             node.link_page = targets[url[1:]]
@@ -262,6 +276,11 @@ def resolve_navigation(pages, compiler):
                 reject(node, "Use toc: true on an empty frame")
             contents_text(node, headings, compiler)
             continue
+        elif key == "title-ref":
+            if value not in titles or value in ambiguous:
+                reject(node, f"Expected a unique heading ID for title-ref '{value}'")
+            node.link_page = targets[value]
+            node.content += titles[value]
         elif key == "page-ref":
             if value not in targets or value in ambiguous:
                 reject(node, f"Unknown or ambiguous page-ref target '{value}'")
@@ -291,7 +310,7 @@ def paginate(pages, compiler):
                 found = True
                 if "toc" in fields:
                     continue
-                if fields.keys() & {"heading-level", "toc", "page-number", "page-ref"}:
+                if fields.keys() & NAVIGATION_FIELDS:
                     reject(frame, "Generated fields cannot paginate")
                 if (frame.kind != "text" or not frame.id or "next-frame" in fields
                         or "columns" in fields or frame.w_mm <= 0 or line_mm(frame) <= 0):

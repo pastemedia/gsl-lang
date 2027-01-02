@@ -252,7 +252,7 @@ fn scope_references(nodes: &mut [NodeAst], id: &str) -> Result<(), String> {
                 }
                 continue;
             }
-            if matches!(p.key.as_str(), "next-frame" | "page-ref") && names.contains(&p.value) {
+            if matches!(p.key.as_str(), "next-frame" | "page-ref" | "title-ref") && names.contains(&p.value) {
                 p.value = format!("{id}__{}", p.value);
                 continue;
             }

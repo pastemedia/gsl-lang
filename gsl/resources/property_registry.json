@@ -1210,6 +1210,22 @@
       "inherited": false,
       "default": null
     },
+    "running-heading": {
+      "type": "number",
+      "min": 1,
+      "max": 6,
+      "description": "Append the current heading title at this level.",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": null
+    },
+    "title-ref": {
+      "type": "ident",
+      "description": "Append a heading title and link to its page.",
+      "applies_to": ["text"],
+      "inherited": false,
+      "default": null
+    },
     "page-ref": {
       "type": "ident",
       "description": "Append the page number of a page or object ID.",

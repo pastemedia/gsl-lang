@@ -4,6 +4,14 @@ use gsl_syntax::{length_mm, tokenize_with_offsets, TokenKind as K};
 use std::{collections::HashMap, ops::Range};
 
 const PAINT_KEYS: [&str; 3] = ["fill", "opacity", "rotate"];
+const SHAPE_KEYS: [&str; 3] = ["stroke", "stroke-width", "radius"];
+const PUBLISHING_KEYS: [&str; 5] = [
+    "heading-level",
+    "running-heading",
+    "page-number",
+    "page-ref",
+    "title-ref",
+];
 const TYPE_KEYS: [&str; 10] = [
     "content",
     "href",
@@ -85,7 +93,17 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                     let start = offsets[i] + 1;
                     geometry.typography = PAINT_KEYS
                         .into_iter()
-                        .chain(TYPE_KEYS.into_iter().filter(|_| kind == "text"))
+                        .chain(
+                            TYPE_KEYS
+                                .into_iter()
+                                .chain(PUBLISHING_KEYS)
+                                .filter(|_| kind == "text"),
+                        )
+                        .chain(
+                            SHAPE_KEYS
+                                .into_iter()
+                                .filter(|k| kind != "text" && (*k != "radius" || kind == "rect")),
+                        )
                         .map(|k| (k, start..start))
                         .collect();
                 }
@@ -104,7 +122,7 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
                     continue;
                 };
                 let key = tokens[i - 1].lexeme.as_str();
-                if matches!(key, "page-ref" | "toc") {
+                if matches!(key, "page-ref" | "title-ref" | "toc") {
                     block.geometry.typography.remove("href");
                 }
                 if let Some(range) = block.geometry.typography.get_mut(key) {
@@ -151,7 +169,9 @@ pub(super) fn index(source: &str) -> Result<(Index, Vec<String>), String> {
             K::RBrace => {
                 let mut block = stack.pop().ok_or("Unmatched closing brace")?;
                 block.geometry.typography.retain(|key, range| {
-                    range.start != range.end || !matches!(*key, "content" | "footnote" | "endnote")
+                    range.start != range.end
+                        || (!PUBLISHING_KEYS.contains(key)
+                            && !matches!(*key, "content" | "footnote" | "endnote"))
                 });
                 for (id, mut pos) in block.children {
                     if block.managed {
@@ -194,6 +214,9 @@ pub(super) fn literals<'a>(
                 .typography
                 .iter()
                 .filter_map(|(&key, range)| {
+                    if PUBLISHING_KEYS.contains(&key) {
+                        return Some((key, source.get(range.clone())?));
+                    }
                     let value = source
                         .get(range.clone())?
                         .strip_prefix('"')?
@@ -231,7 +254,26 @@ fn type_literal(key: &str, raw: &str) -> Result<String, String> {
         {
             Ok(format!(r#""{value}""#))
         }
-        "fill"
+        "heading-level" | "running-heading"
+            if matches!(value, "1" | "2" | "3" | "4" | "5" | "6") =>
+        {
+            Ok(value.into())
+        }
+        "page-number" if matches!(value, "current" | "both" | "total") => Ok(value.into()),
+        "title-ref" | "page-ref" => {
+            let tokens = gsl_syntax::tokenize(value)?;
+            if tokens
+                .first()
+                .is_some_and(|t| t.kind == K::Ident && t.lexeme == value)
+            {
+                Ok(value.into())
+            } else {
+                Err("Expected a single target identifier".into())
+            }
+        }
+        "stroke-width" | "radius" => numeric(0., 10000., "mm"),
+        "stroke" if value == "none" => Ok(value.into()),
+        "fill" | "stroke"
             if value.len() == 7
                 && value.starts_with('#')
                 && value[1..].bytes().all(|c| c.is_ascii_hexdigit()) =>
@@ -262,7 +304,7 @@ pub(super) fn apply(
 ) -> Result<String, String> {
     let geo = positions.get(id).ok_or("Expected an unmanaged frame")?;
     let mut replacements = Vec::new();
-    if ops.is_empty() || ops.len() > 2 + TYPE_KEYS.len() + PAINT_KEYS.len() {
+    if ops.is_empty() || ops.len() > 2 + geo.typography.len() {
         return Err("Expected one frame edit".into());
     }
     let mut seen = std::collections::HashSet::new();

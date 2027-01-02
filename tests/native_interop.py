@@ -34,6 +34,25 @@ def native(command, source, *options):
 
 
 class NativeInterop(unittest.TestCase):
+    def test_chapters_after_pagination(self):
+        src = ROOT / "examples/adaptive/chapters.gsl"
+        pages = json.loads(native("gir", src))["document"]["pages"]
+        py = GSLProject(src.read_text()).compile(True).pages
+        self.assertEqual(len(pages), 4)
+        for page, other in zip(pages, py, strict=True):
+            self.assertEqual([(n["text"]["content"], n["text"].get("link_page", 0))
+                              for n in page["layers"][0]["nodes"] if n["kind"] == "text"],
+                             [(n.content, n.link_page) for n in other.layers[0].nodes if n.kind == "text"])
+        self.assertEqual(py[0].layers[0].nodes[-1].content, "Explore  /  Shelter Bay")
+        self.assertEqual(py[2].layers[0].nodes[-2].content, "North shore")
+        self.assertEqual(py[3].layers[0].nodes[-1].link_page, 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "chapters.pdf"
+            native("pdf", src, "--out", pdf)
+            reader = PdfReader(pdf, strict=True)
+            action = reader.pages[0].annotations[0].get_object()["/A"]
+            self.assertEqual(action["/D"][0].idnum, reader.pages[3].indirect_reference.idnum)
+
     def test_reader_navigation(self):
         src = ROOT / "examples/adaptive/reader.gsl"
         pages = json.loads(native("gir", src))["document"]["pages"]

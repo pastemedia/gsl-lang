@@ -1,7 +1,7 @@
 //! Resolve generated text after pagination and before final text measurement.
 use super::{content, get, set, transformed, DocumentAst, HashMap, NodeAst};
 
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 10] = [
     "footnote",
     "footnotes",
     "endnote",
@@ -10,6 +10,8 @@ const FIELDS: [&str; 8] = [
     "toc",
     "page-number",
     "page-ref",
+    "title-ref",
+    "running-heading",
 ];
 
 pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String> {
@@ -17,12 +19,13 @@ pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String>
     if let Some(raw) = get(&n.props, "href") {
         if n.kind != "text"
             || has("page-ref")
+            || has("title-ref")
             || has("toc")
             || !raw.starts_with('"')
             || !raw.ends_with('"')
             || crate::string_content(raw).contains('"')
         {
-            return Err("Use a quoted href on text without page-ref or toc".into());
+            return Err("Use a quoted href on text without page-ref, title-ref or toc".into());
         }
     }
     let count = FIELDS.iter().filter(|key| has(key)).count();
@@ -49,6 +52,9 @@ pub(in crate::lowering::adaptive) fn validate(n: &NodeAst) -> Result<(), String>
             ));
         }
     }
+    if let Some(raw) = get(&n.props, "running-heading") {
+        level(raw)?;
+    }
     if let Some(value) = get(&n.props, "toc")
         .or_else(|| get(&n.props, "footnotes"))
         .or_else(|| get(&n.props, "endnotes"))
@@ -67,7 +73,10 @@ pub(super) fn repeat_numbers(source: &crate::PageAst, extra: &mut [crate::PageAs
             let mut numbers = layer
                 .nodes
                 .iter()
-                .filter(|n| get(&n.props, "page-number").is_some())
+                .filter(|n| {
+                    get(&n.props, "page-number").is_some()
+                        || get(&n.props, "running-heading").is_some()
+                })
                 .map(|n| {
                     let mut copy = n.clone();
                     copy.id.push_str(&suffix);
@@ -97,12 +106,23 @@ pub(super) fn repeat_numbers(source: &crate::PageAst, extra: &mut [crate::PageAs
     }
 }
 
-pub(super) fn headings(doc: &DocumentAst) -> Result<Vec<(String, usize)>, String> {
-    let mut lines = Vec::new();
+fn level(raw: &str) -> Result<usize, String> {
+    match raw {
+        "1" | "2" | "3" | "4" | "5" | "6" => Ok((raw.as_bytes()[0] - b'1') as usize),
+        _ => Err("Expected a heading level from 1 through 6".into()),
+    }
+}
 
+struct Heading {
+    page: usize,
+    id: String,
+    depth: usize,
+    title: String,
+}
+
+fn collect_headings(doc: &DocumentAst) -> Result<Vec<Heading>, String> {
+    let mut result = vec![];
     for (i, page) in doc.pages.iter().enumerate() {
-        let number = i + 1;
-
         let mut stack: Vec<_> = page
             .layers
             .iter()
@@ -111,21 +131,33 @@ pub(super) fn headings(doc: &DocumentAst) -> Result<Vec<(String, usize)>, String
             .collect();
         while let Some(n) = stack.pop() {
             if let Some(raw) = get(&n.props, "heading-level") {
-                let level = raw
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| (1..=6).contains(n))
-                    .ok_or("Invalid heading level")?;
-                let title = transformed(n)
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                lines.push((format!("{}{title}", "  ".repeat(level - 1)), number));
+                result.push(Heading {
+                    page: i + 1,
+                    id: n.id.clone(),
+                    depth: level(raw)?,
+                    title: transformed(n)
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                });
             }
             stack.extend(n.children.iter().rev());
         }
     }
-    Ok(lines)
+    Ok(result)
+}
+
+impl Heading {
+    fn indented(&self) -> String {
+        format!("{}{}", "  ".repeat(self.depth), self.title)
+    }
+}
+
+pub(super) fn headings(doc: &DocumentAst) -> Result<Vec<(String, usize)>, String> {
+    Ok(collect_headings(doc)?
+        .iter()
+        .map(|h| (h.indented(), h.page))
+        .collect())
 }
 
 pub(super) fn resolve(doc: &mut DocumentAst) -> Result<(), String> {
@@ -141,12 +173,20 @@ pub(super) fn resolve(doc: &mut DocumentAst) -> Result<(), String> {
             nodes.extend(&n.children);
         }
     }
-    let toc = headings(doc)?
-        .into_iter()
-        .map(|(title, num)| format!("{title}  ·  {num}"))
+    let headings = collect_headings(doc)?;
+    let titles: HashMap<_, _> = headings.iter().map(|h| (h.id.as_str(), h)).collect();
+    let toc = headings
+        .iter()
+        .map(|h| format!("{}  ·  {}", h.indented(), h.page))
         .collect::<Vec<_>>()
         .join("\n");
+    let mut running = [None; 6];
+    let mut pending = headings.iter().peekable();
     for (i, page) in doc.pages.iter_mut().enumerate() {
+        while let Some(h) = pending.next_if(|h| h.page == i + 1) {
+            running[h.depth] = Some(h.title.as_str());
+            running[h.depth + 1..].fill(None);
+        }
         let mut stack: Vec<_> = page.layers.iter_mut().flat_map(|l| &mut l.nodes).collect();
         while let Some(n) = stack.pop() {
             if get(&n.props, "footnotes").is_some() || get(&n.props, "endnotes").is_some() {
@@ -174,6 +214,14 @@ pub(super) fn resolve(doc: &mut DocumentAst) -> Result<(), String> {
             let generated = if get(&n.props, "toc").is_some() {
                 set(&mut n.props, "@toc", "true".into());
                 Some(toc.clone())
+            } else if let Some(raw) = get(&n.props, "running-heading") {
+                running[level(raw)?].map(str::to_owned)
+            } else if let Some(target) = get(&n.props, "title-ref") {
+                let h = titles
+                    .get(target)
+                    .ok_or_else(|| format!("Expected heading ID for title-ref '{target}'"))?;
+                set(&mut n.props, "@link-page", h.page.to_string());
+                Some(h.title.clone())
             } else if let Some(target) = get(&n.props, "page-ref") {
                 let number = targets
                     .get(target)
@@ -212,6 +260,8 @@ mod tests {
             r#"footnote:"missing";"#,
             r#"href:"https://example.org" "bad";"#,
             r#"endnote:"missing";"#,
+            "title-ref:t;",
+            "running-heading:7;",
             "heading-level:0;",
             "heading-level:7;",
             "page-ref:missing;",

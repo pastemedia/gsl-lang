@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.8.0 (unreleased)
+- Added running headers and linked heading titles in Rust and Python, with a Chapters example.
+- Rust Studio can edit heading levels, running headers, page numbering, reference targets, shape strokes and rectangle corners.
 - Added numbered footnotes and endnotes, multi-page contents, nested PDF bookmarks and clickable text links to Rust and Python. Python interactive PDF export requires pypdf 4 or later.
 - Added the Reader example and Rust Studio controls for text, note text, hyperlinks, fill, opacity and rotation.
 - Added automatic tables of contents, final page numbering and page references in Rust and Python.

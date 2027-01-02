@@ -211,7 +211,7 @@ pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error + Sen
             _ => return Err(format!("Unexpected Studio option {arg}").into()),
         }
     }
-    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Reader":include_str!("../../../../examples/adaptive/reader.gsl"),"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
+    let mut examples = json!({"Poster":POSTER,"Motion":MOTION,"Journal":JOURNAL,"Chapters":include_str!("../../../../examples/adaptive/chapters.gsl"),"Reader":include_str!("../../../../examples/adaptive/reader.gsl"),"Contents":include_str!("../../../../examples/adaptive/contents.gsl"),"Pagination":include_str!("../../../../examples/adaptive/paginate.gsl"),
         "Workshop pass":include_str!("../../../../examples/vdp_certificates/pass.gsl"),
         "Certificate":include_str!("../../../../examples/vdp_certificates/certificate.gsl")});
     if let Some(path) = &input {
@@ -284,6 +284,35 @@ mod tests {
             body["patches"][0]["property"] = json!(key);
             body["patches"][0]["value"] = json!(value);
             assert!(compile(&body, true, None).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn chapter_inspector_only_changes_authored_fields() {
+        let src = include_str!("../../../../examples/adaptive/chapters.gsl");
+        let initial = compile(&json!({"source":src}), false, None).unwrap();
+        assert_eq!(initial["literals"]["jump"]["title-ref"], "bay");
+        let edit = |id: &str, key: &str, value: &str| {
+            compile(
+                &json!({"source":src,"expected_revision":initial["revision"],
+                "patches":[{"op":"set-prop","node_id":id,"property":key,"value":value}]}),
+                true,
+                None,
+            )
+        };
+        let changed = edit("jump", "title-ref", "chapter").unwrap();
+        let text = &changed["gir"]["document"]["pages"][0]["layers"][0]["nodes"][2]["text"];
+        assert_eq!(text["content"], "Explore  /  North shore");
+        assert_eq!(text["link_page"], 2);
+        for (id, key, value) in [
+            ("panel", "radius", "-1mm"),
+            ("panel", "stroke-width", "NaNmm"),
+            ("panel", "stroke", "#f00"),
+            ("jump", "title-ref", "bay;opacity:0"),
+            ("jump", "radius", "2mm"),
+            ("title", "heading-level", "1"),
+        ] {
+            assert!(edit(id, key, value).is_err(), "{key}");
         }
     }
 
