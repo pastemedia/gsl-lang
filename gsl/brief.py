@@ -6,7 +6,7 @@ from pathlib import Path
 from .ast_nodes import Declaration, Directive, IdentValue, NumberValue, StringValue
 from .diagnostics import Diagnostic, GSLError
 from .display import node_frames
-from .spacing import Frame, Spacing, spacing_issues
+from .spacing import Composition, Frame, Spacing, composition_issues, spacing_issues
 from .visual import Contrast, check_contrast
 from .parser import parse_source
 from .preflight import run_preflight
@@ -24,6 +24,8 @@ class Brief:
     bleed: float
     spacing: tuple[Spacing, ...] = ()
     contrast: tuple[Contrast, ...] = ()
+    compositions: tuple[Composition, ...] = ()
+    contrast_all: float | None = None
 
 
 def read_brief(path: Path) -> Brief:
@@ -48,7 +50,29 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     props = {}
     rules = []
     contrasts = []
+    compositions = []
+    contrast_all = None
     for decl in block.body or []:
+        if isinstance(decl, Declaration) and decl.name in {"row", "stack"}:
+            values = decl.values
+            alignments = {"left", "center", "right"} if decl.name == "stack" else {"top", "center", "bottom"}
+            if (len(values) < 5 or not all(isinstance(v, IdentValue) for v in values[:2] + values[3:])
+                    or values[1].name not in alignments or not isinstance(values[2], NumberValue)
+                    or values[2].unit != "mm" or not isfinite(values[2].value) or values[2].value < 0):
+                reject(f"Expected {decl.name} with page ID, alignment ({', '.join(sorted(alignments))}), "
+                       "nonnegative mm gap and at least two frame IDs", decl)
+            ids = tuple(v.name for v in values[3:])
+            if len(set(ids)) != len(ids):
+                reject("Each frame may appear only once in a sequence", decl)
+            compositions.append(Composition(decl.name, values[0].name, values[1].name, values[2].value, ids, decl.span))
+            continue
+        if isinstance(decl, Declaration) and decl.name == "contrast-all":
+            values = decl.values
+            if (contrast_all is not None or len(values) != 1 or not isinstance(values[0], NumberValue)
+                    or values[0].unit or not 1 <= values[0].value <= 21):
+                reject("Expected a single contrast-all ratio from 1 to 21", decl)
+            contrast_all = values[0].value
+            continue
         if isinstance(decl, Declaration) and decl.name == "contrast":
             values = decl.values
             if (len(values) not in (2, 3) or not all(isinstance(v, IdentValue) for v in values[:-1])
@@ -71,7 +95,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
                                  first.name, second.name, gap.value, decl.span))
             continue
         if not isinstance(decl, Declaration) or decl.name not in {"size", "copy", "safe-inset", "min-font-size", "pages", "bleed"}:
-            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, contrast, clearance, above or left-of", decl)
+            reject("Expected size, copy, safe-inset, min-font-size, pages, bleed, row, stack, contrast, contrast-all, clearance, above or left-of", decl)
         if decl.name in props:
             reject(f"Duplicate {decl.name}", decl)
         props[decl.name] = decl.values
@@ -100,7 +124,7 @@ def parse_brief(source: str, filename: str = "<brief>") -> Brief:
     if "copy" in props and (not copy or any(not isinstance(v, StringValue) or not v.value.strip() for v in copy)):
         reject("Expected quoted nonempty copy strings", block)
     return Brief(block.args[0].value, w, h, tuple(v.value for v in copy), inset, minimum, int(pages), bleed,
-                 tuple(rules), tuple(contrasts))
+                 tuple(rules), tuple(contrasts), tuple(compositions), contrast_all)
 
 
 def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
@@ -109,6 +133,7 @@ def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
     issues = [*report.errors, *report.warnings]
     copy = []
     targets = {name for rule in brief.spacing for name in (rule.first, rule.second)}
+    targets.update(name for rule in brief.compositions for name in rule.ids)
     pages = []
 
     def error(code, message, node=None):
@@ -141,9 +166,10 @@ def check_brief(brief, gir, *, report=None, measurements=None, palette=None):
             if margin < brief.inset - .001:
                 error("004", f"Keep text frame at least {brief.inset:g}mm inside trim (now {margin:g}mm)", node)
     issues.extend(spacing_issues(brief.spacing, pages))
-    if brief.contrast:
+    issues.extend(composition_issues(brief.compositions, pages))
+    if brief.contrast or brief.contrast_all is not None:
         try:
-            results, errors = check_contrast(gir, brief.contrast, palette)
+            results, errors = check_contrast(gir, brief.contrast, palette, brief.contrast_all)
             issues.extend(errors)
             if measurements is not None:
                 measurements.extend(results)

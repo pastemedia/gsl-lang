@@ -56,9 +56,15 @@ def _edits(project, report):
     moved = set()
     for diagnostic in report["diagnostics"]:
         rule = diagnostic.get("spacing")
-        if not rule:
+        layout = diagnostic.get("composition")
+        if layout:
+            key = layout["page"], diagnostic["node_id"]
+            move = layout["move_mm"]
+        elif rule:
+            key = rule["page"], rule["second"]
+            move = rule["move_second_mm"]
+        else:
             continue
-        key = rule["page"], rule["second"]
         if key not in targets or key in moved:
             continue
         node, direct, _ = targets[key]
@@ -68,13 +74,13 @@ def _edits(project, report):
         values = at[0].values
         if any(not isinstance(v, NumberValue) or v.unit != "mm" for v in values):
             continue
-        for value, delta in zip(values, rule["move_second_mm"]):
+        for value, delta in zip(values, move):
             if delta:
                 start, _ = bounds(value.span)
                 number = f"{value.value + delta:.6f}".rstrip("0").rstrip(".")
                 edits.append((start, start + len(value.raw), number))
         moved.add(key)
-        changes.append({"page": key[0], "node_id": key[1], "move_mm": rule["move_second_mm"]})
+        changes.append({"page": key[0], "node_id": key[1], "move_mm": move})
 
     if not moved:
         for measurement in report["contrast"]:

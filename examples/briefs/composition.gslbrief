@@ -1,0 +1,9 @@
+@brief "Gallery invitation with aligned event details, a bold title and readable copy." {
+  size: 148mm 105mm;
+  bleed: 3mm;
+  safe-inset: 8mm;
+  min-font-size: 11pt;
+  row: front center 5mm event date;
+  contrast-all: 4.5;
+  copy: "FORM / FIELD" "12 OCTOBER" "OPEN STUDIOS";
+}

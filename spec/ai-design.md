@@ -87,7 +87,7 @@ gsl review corrected.gsl --brief brief.gslbrief --profile gallery.gslbrand --pre
 
 Omit `--profile` when no profile is supplied. To guard against edits made since a previous review, pass its `revision` as `--expected-revision`. The CLI reviews the default layout. Check other variants separately before delivery.
 
-The command makes up to four correction passes. It first adjusts the second text frame of an explicit spacing rule when that frame has a direct page or layer placement with two literal millimeter coordinates. It then remeasures contrast on the updated layout. It can replace a simple opaque RGB text fill or add a local fill override for inherited color. It reuses a matching brand token from the project when possible. It leaves locked layers, imported nodes, shared definitions, calculated positions, spot and CMYK inks alone.
+The command makes up to four correction passes. It first adjusts misplaced row and stack members or the second text frame of an explicit spacing rule when that frame has a direct page or layer placement with two literal millimeter coordinates. It then remeasures contrast on the updated layout. It can replace a simple opaque RGB text fill or add a local fill override for inherited color. It reuses a matching brand token from the project when possible. It leaves locked layers, imported nodes, shared definitions, calculated positions, spot and CMYK inks alone.
 
 Every pass recompiles and rechecks the artwork. The JSON records `input_revision`, `attempted_changes` and the last review. Only a passing result creates an output, including an unchanged copy if the draft passed initially. Existing files are never replaced. On failure, inspect the remaining diagnostics. The last attempted revision may differ from the input. Start subsequent edits from the original source and its revision. Check the final preview for visual issues outside the brief, especially new overlaps with unrelated objects.
 
@@ -159,6 +159,34 @@ Both commands also accept JSON preflight profiles. Valid keys are `name`, `allow
 ## Fit variable copy without losing words
 
 For a plain title, set a preferred size and a readable lower bound, for example `font-size: 42pt; fit-text: 18pt 1;`. The last number keeps the title on one line. Use `fit-text: 18pt;` to allow wrapping. The frame needs a fixed size or a resolved grid or flex cell. Keep the minimum at or above the brief's `min-font-size`. If the compiler reports that the text cannot fit, give the frame more space or allow more lines. Preserve exact copy. Use linked frames for long articles.
+
+## Compose rows and stacks from a brief
+
+Use a sequence when a set of existing frames needs a common alignment and **exact** spacing. Add these declarations to a Python GSL brief for a page called `front`.
+
+```gsl
+stack: front left 4mm series title venue date;
+row: front center 5mm event price;
+contrast-all: 4.5;
+contrast: front title 3;
+```
+
+- `stack` places the named frames from top to bottom. Choose `left`, `center` or `right`.
+- `row` places the frames from left to right. Choose `top`, `center` or `bottom`.
+- The first ID anchors the sequence. Give the page ID, alignment, gap in millimeters and at least two distinct frame IDs. The gap may be zero. Each position uses the preceding frame's planned far edge, so several misplaced frames can be corrected in one pass.
+- Review measures page-aligned bounding boxes including rotation. Alignment applies to frame edges or centers. Text alignment inside each frame stays unchanged. Missing or unsized frames produce `GSL-BRIEF-009`. Misplaced frames produce `GSL-BRIEF-010` with a `composition.move_mm` displacement in page coordinates.
+- `contrast-all` checks nonblank visible text across all pages. A specific `contrast` rule overrides the default for that text. Use this on short jobs or allow time for additional renders per frame on long publications.
+
+The AI supplies the artwork and initial sizes. Repair can move directly placed, unlocked text with literal millimeter coordinates. It keeps the anchor fixed within its sequence and leaves object sizes and painting order unchanged. Use separate spacing rules for surrounding artwork. Review the proposed moves against intentional overlaps and the safe area. A failed final review withholds the output.
+
+Try the [film poster](../examples/briefs/stack.gsl) and its [brief](../examples/briefs/stack.gslbrief). On a draft copy, change the title position to `15mm 131mm` and its fill to `#ffffff`. The following command restores the stack and selects the dark blue from the brand palette.
+
+```bash
+gsl repair draft.gsl --brief examples/briefs/stack.gslbrief \
+  --profile examples/briefs/tide.gslbrand --out corrected.gsl
+```
+
+The [invitation brief with a row](../examples/briefs/composition.gslbrief) works with [invitation.gsl](../examples/briefs/invitation.gsl).
 
 ## Specify spacing that the agent must preserve
 

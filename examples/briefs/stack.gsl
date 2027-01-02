@@ -1,0 +1,31 @@
+@version 0.8;
+document festival {
+  size: 148mm 210mm;
+  bleed: 3mm;
+  safe-inset: 10mm;
+  page front {
+    rect stock { at: -3mm -3mm; size: 154mm 216mm; fill: #f8eed9; }
+    rect sky { at: -3mm -3mm; size: 154mm 114mm; fill: #152a42; }
+    circle sun { at: 74mm 64mm; radius: 43mm; fill: #ff6940; }
+    rect water { at: 0mm 71mm; size: 148mm 40mm; fill: #152a42; }
+    rect wave { at: 31mm 74mm; size: 86mm 5mm; fill: #ff6940; }
+    rect ripple { at: 36mm 83mm; size: 76mm 4mm; fill: #ff6940; }
+    rect glow { at: 46mm 92mm; size: 56mm 3mm; fill: #ff6940; }
+    text series {
+      at: 12mm 122mm; size: 124mm 8mm; content: "THE HARBOUR SERIES    /    04";
+      font-family: "DejaVu Sans"; font-size: 12pt; letter-spacing: 1pt; fill: #152a42;
+    }
+    text title {
+      at: 12mm 134mm; size: 124mm 25mm; content: "LOW TIDE";
+      font-family: "DejaVu Sans"; font-size: 54pt; font-weight: 700; fill: #152a42;
+    }
+    text venue {
+      at: 12mm 163mm; size: 114mm 10mm; content: "Sound and film at the old pier";
+      font-family: "DejaVu Sans"; font-size: 19pt; fill: #152a42;
+    }
+    text date {
+      at: 12mm 177mm; size: 100mm 10mm; content: "24 AUGUST    /    19:30";
+      font-family: "DejaVu Sans"; font-size: 16pt; font-weight: 700; fill: #152a42;
+    }
+  }
+}

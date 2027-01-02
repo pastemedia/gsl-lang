@@ -97,3 +97,67 @@ def spacing_issues(rules, pages):
                 "or adjust its layout, then recheck the page",
                 page=page, rule=rule, distance=distance, delta=delta,
             )
+
+
+@dataclass(frozen=True)
+class Composition:
+    mode: str
+    page: str
+    align: str
+    gap: float
+    ids: tuple[str, ...]
+    span: SourceSpan
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompositionDiagnostic(Diagnostic):
+    rule: Composition
+    delta: complex
+
+    def to_dict(self):
+        data = super().to_dict()
+        data["composition"] = {
+            "page": self.rule.page, "mode": self.rule.mode, "anchor": self.rule.ids[0],
+            "align": self.rule.align, "gap_mm": self.rule.gap,
+            "move_mm": [round(self.delta.real, 6), round(self.delta.imag, 6)],
+        }
+        return data
+
+
+def composition_issues(rules, pages):
+    """Lay out page-space bounding boxes from the fixed first frame in each sequence."""
+    for rule in rules:
+        matches = [frames for page, frames in pages if page == rule.page]
+        if len(matches) != 1:
+            yield Diagnostic("GSL-BRIEF-009", "error", f"Expected one page named {rule.page}", rule.span)
+            continue
+        frames = matches[0]
+        invalid = [name for name in rule.ids if name not in frames or not frames[name].supports_spacing()]
+        if invalid:
+            yield Diagnostic("GSL-BRIEF-009", "error",
+                             f"Expected visible sized frames on {rule.page}: {', '.join(invalid)}", rule.span)
+            continue
+        vertical = rule.mode == "stack"
+        fraction = {"left": 0, "top": 0, "center": .5, "right": 1, "bottom": 1}[rule.align]
+        for index, name in enumerate(rule.ids):
+            frame = frames[name]
+            corners = frame.corners()
+            main = [p.imag if vertical else p.real for p in corners]
+            cross = [p.real if vertical else p.imag for p in corners]
+            edge = min(cross) + fraction * (max(cross) - min(cross))
+            if index == 0:
+                guide = edge
+                cursor = max(main) + rule.gap
+                continue
+            advance, shift = cursor - min(main), guide - edge
+            cursor += max(main) - min(main) + rule.gap
+            if max(abs(advance), abs(shift)) <= .001:
+                continue
+            delta = complex(shift, advance) if vertical else complex(advance, shift)
+            yield CompositionDiagnostic(
+                "GSL-BRIEF-010", "error",
+                f"Page {rule.page}, {name} is out of position in the {rule.align}-aligned {rule.mode}",
+                frame.node.source_span, name,
+                f"Move {name} by ({delta.real:+.6f}, {delta.imag:+.6f}) mm in page coordinates",
+                rule=rule, delta=delta,
+            )

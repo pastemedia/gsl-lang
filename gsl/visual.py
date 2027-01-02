@@ -94,7 +94,7 @@ def _measure(page, base_dir, ppi, image, target, rule, palette):
         target.source_span, target.id, hint)
 
 
-def check_contrast(gir, rules, palette=None):
+def check_contrast(gir, rules, palette=None, default_ratio=None):
     """Resolve unambiguous text selectors and reuse the final render within a page."""
     measurements, issues = [], []
     targets = {rule.target for rule in rules}
@@ -103,7 +103,7 @@ def check_contrast(gir, rules, palette=None):
         for layer in page.layers:
             if layer.visible and layer.opacity > 0:
                 for node, _, _ in text_frames(layer.nodes):
-                    if node.id in targets:
+                    if default_ratio is not None or node.id in targets:
                         matches.setdefault(node.id, []).append((index, node))
     by_page = {}
     for rule in rules:
@@ -116,6 +116,13 @@ def check_contrast(gir, rules, palette=None):
         else:
             index, node = found[0]
             by_page.setdefault(index, []).append((node, rule))
+    if default_ratio is not None:
+        explicit = {(index, id(node)) for index, checks in by_page.items() for node, _ in checks}
+        for occurrences in matches.values():
+            for index, node in occurrences:
+                if (index, id(node)) not in explicit and node.content.strip():
+                    rule = Contrast(gir.pages[index].id, node.id, default_ratio, node.source_span)
+                    by_page.setdefault(index, []).append((node, rule))
     for index, checks in by_page.items():
         page = gir.pages[index]
         ppi = 1200 * 25.4 / max(page.trim_box.w_mm, page.trim_box.h_mm)
